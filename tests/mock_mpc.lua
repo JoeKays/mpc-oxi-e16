@@ -43,14 +43,22 @@ function M.qlink(o)
     q.setps[#q.setps + 1] = p
     return true
   end
+  q.SetValue = function(v)
+    q.setvs = q.setvs or {}
+    q.setvs[#q.setvs + 1] = v
+    return true
+  end
   -- enum mode (o.grid = number of values, o.texts = their value texts):
   -- the MPC snaps an enum's knob to whole values and one hardware detent
   -- (127/36 of the position range) turns exactly ONE value, however big
   -- the twist delta is (the 08:44 field log: Twist 3.53 -> one value, an
-  -- escalated Twist 10.58 -> three values). o.stuckAfter = K: only the
-  -- first K twists apply, later ones are recorded but dropped -- the
-  -- device loses a detent while its state is mid-update, and pollQ's
-  -- +5-tick verification then sees "no movement".
+  -- escalated Twist 10.58 -> three values). The twist unit scales with
+  -- the sequence length (V106: v units = v*1296/(127*S) values, o.seqBars
+  -- in bars); the default 36 keeps the historical enum calibration exactly
+  -- (36/127 = 1296/(127*36)). o.stuckAfter = K: only the first K twists
+  -- apply, later ones are recorded but dropped -- the device loses a
+  -- detent while its state is mid-update, and pollQ's +5-tick verification
+  -- then sees "no movement".
   if o.grid then
     local n = o.grid
     local idx = math.floor((o.pos or 0) / 127 * (n - 1) + 0.5)
@@ -63,8 +71,56 @@ function M.qlink(o)
       q.twists[#q.twists + 1] = d
       applied = applied + 1
       if o.stuckAfter == nil or applied <= o.stuckAfter then
-        idx = math.max(0, math.min(n - 1, idx + math.floor(d * 36 / 127 + 0.5)))
+        idx = math.max(0, math.min(n - 1,
+            idx + math.floor(d * 1296 / (127 * (o.seqBars or 36)) + 0.5)))
       end
+      return true
+    end
+    -- an enum whose SetValue is the LATTICE INDEX, 0-based (CURRENT
+    -- TRACK: the 11:50/12:01 field logs -- the lattice is the WHOLE
+    -- mixer channel list, tracks + 8 submixes + 4 returns + 16
+    -- masters + the main out pair on top, so grid = tracks + 29, value
+    -- N = mixer channel N+1) snaps the index straight to it, like the
+    -- real device
+    q.SetValue = function(v)
+      q.setvs = q.setvs or {}
+      q.setvs[#q.setvs + 1] = v
+      idx = math.max(0, math.min(n - 1, math.floor(v + 0.5)))
+      return true
+    end
+  end
+  -- playhead mode (o.playhead): the position is TICKS on the 24-tick text
+  -- grid -- the real device's [bar : beat : tick] text only ever shows
+  -- 24-tick steps (96 per beat, 384 per bar). The twist unit is the
+  -- 10:50/10:51 field law: ONE UNIT = 24 TICKS = 1/16 BAR AT ANY
+  -- SEQUENCE LENGTH (at BARS 126 the 43.9012 coarse moved 1,056 =
+  -- 44 units, at BARS 1489 the 661.78 moved 15,888 = 662 units, and
+  -- the S-scaled V108 beat 3.0868 landed on 3 units = 72 ticks) --
+  -- the S-scaled unit and the 163-bar cap of V104-V108 were analysis
+  -- artifacts. The 0..127 read spans the SEQUENCE (position 127 =
+  -- [S:4:72] at every length, 10:50: BARS 126 too), not the 128-bar
+  -- timeline. GetPosition returns the scaled position over the whole
+  -- sequence. o.ticks0 sets the start.
+  if o.playhead then
+    local S = o.seqBars or 126
+    local unit = 24                -- ticks per twist unit (1/16 bar, flat)
+    local hi = S * 384 - 24
+    local ticks = o.ticks0 or 0
+    q.GetPosition = function()
+      return math.min(127, math.floor(ticks * 127 / hi))
+    end
+    q.GetValueString = function()
+      local off = ticks % 384
+      return string.format("%d : %d : %02d",
+          math.floor(ticks / 384) + 1, math.floor(off / 96) + 1, off % 96)
+    end
+    q.ValueString = nil          -- qval prefers the property: keep it off
+    q.Twist = function(d)
+      q.twists = q.twists or {}
+      q.twists[#q.twists + 1] = d
+      ticks = ticks + d * unit
+      ticks = math.max(0, math.min(hi,
+          math.floor(ticks / 24 + 0.5) * 24))
       return true
     end
   end
@@ -115,10 +171,17 @@ function M.new(cfg)
   m.qlinks = qlinks
   m.qlink = function(phys) return qlinks[phys] end
 
+  -- cfg.ntracks: how many normalTracks slots EXIST (the rest stay nil,
+  -- like the real mixer's unused slots -- V112: the CURRENT TRACK
+  -- channel count walks exactly the existing ones, e.g. the user's 14
+  -- tracks + 8 submixes + 4 returns + 16 masters = 42 channels)
   local tracks = {}
+  local nt = cfg.ntracks or 16
   for i = 0, 15 do
-    tracks[i] = cfg.tracks and cfg.tracks[i + 1]
-      or M.track("Trk" .. string.char(65 + i), 0.5, 0x40E080)
+    if i < nt then
+      tracks[i] = cfg.tracks and cfg.tracks[i + 1]
+        or M.track("Trk" .. string.char(65 + i), 0.5, 0x40E080)
+    end
   end
   m.tracks = tracks
 

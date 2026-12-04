@@ -28,12 +28,12 @@ end
 
 -- A Q-page scenario: qlinkspecs keyed by LOGICAL slot (0..15); physical
 -- placement follows the script's QROT. Unlisted slots are unassigned.
-local function qscenario(qlinkspecs)
+local function qscenario(qlinkspecs, ntracks)
   local phys = {}
   for slot, spec in pairs(qlinkspecs) do
     phys[M.QROT[slot + 1]] = M.qlink(spec)
   end
-  local m = M.new{ qlinks = phys }
+  local m = M.new{ qlinks = phys, ntracks = ntracks }
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()               -- page 1 state push
@@ -296,7 +296,7 @@ H.test("sweep end: the title slot's text, value and NAME flush LONE, one per dri
   })
   m.pair(0, 8192 + 16)
   m.pair(0, 8192 + 16)          -- the deliberate turn: off -> on, lastTurn = 0
-  H.eq(m.textstr(0), "on  ", "the turn tick itself pushes the fresh 4-char text")
+  H.eq(m.textstr(0), "On  ", "the turn tick itself pushes the fresh 4-char text")
   local loneText, loneStream, loneName = 0, 0, 0
   for t = 1, 130 do             -- ticks 17..146: the qsN (100) and 125-tick sweeps complete
     local before = #m.out
@@ -358,10 +358,10 @@ H.test("a push toggles a boolean: Twist, immediate state, full streams", functio
   H.eq(#q.twists, 1, "Twist once")
   H.eq(q.twists[1], 127, "off -> on twists the whole range")
   H.eq(m.value(0), 16383, "the new state lights the full ring at once")
-  H.eq(m.textstr(0), "on  ", "value text 'on'")
+  H.eq(m.textstr(0), "On  ", "value text 'On'")
   m.ticks(2)                       -- the push's text push occupied the wire, the streams
                                     -- pend and flush LONE over the next two ticks
-  H.eq(m.fullvalue(0), "on          ", "full value stream 'on' + padding")
+  H.eq(m.fullvalue(0), "On          ", "full value stream 'On' + padding")
   H.eq(m.fullname(0), "Quantize    ", "full name stream 'Quantize' + padding")
 end)
 
@@ -434,37 +434,837 @@ H.test("EV MODE: three deliberate clicks step one value, swallowed clicks twist 
   H.eq(q.twists[3] < 0, true, "the backward twist is negative")
 end)
 
-H.test("an enum never escalates: a lost detent cannot triple the step", function()
+H.test("a wide enum with the grid taught never goes absolute: the ladder is bounded", function()
   -- the 08:44 field log: one click on Osc Range jumped 16' -> 2'. The MPC
   -- reports an enum's new position late (or drops the detent while its state
   -- is mid-update), pollQ's +5-tick verification saw "no movement" and
   -- tripled the step -- and on an enum one detent IS one whole value, so
   -- the next click turned THREE values at once. qsnap (the smallest ring
   -- travel a real value change ever moved) recognises the snapping
-  -- parameter and keeps the step at one value: the lost detent is retried,
-  -- never amplified. grid = 6 values (one detent = one value), stuckAfter = 1:
-  -- only the first twist applies (16' -> 8'), the device drops every later one
+  -- parameter: while the knob rests, the ring-follow branch (every 5th
+  -- tick) anchors qlastp at the resting position, so the first APPLIED
+  -- move already measures the full item travel and teaches qsnap the
+  -- 25.4 grid. From there a swallowed detent climbs the WIDE-ITEM LADDER
+  -- (bounded at 3.6x, exactly one item boundary per retry) -- never the
+  -- unbounded escalation, never the absolute mode. grid = 6 values,
+  -- stuckAfter = 2: the first two twists apply (teaching the grid), the
+  -- device then drops every later one
   local m = qscenario({
     [0] = { name = "Osc 3 Range", pos = 50.8, grid = 6,
-            texts = { "LFO", "32'", "16'", "8'", "4'", "2'" }, stuckAfter = 1 },
+            texts = { "LFO", "32'", "16'", "8'", "4'", "2'" }, stuckAfter = 2 },
   })
   local q = m.qlinks[M.QROT[1]]
-  m.pair(0, 8192 + 8)            -- one click: 16' -> 8', the one applied detent
-  m.ticks(10)                    -- the value text change teaches qsnap the grid
-  H.eq(#q.twists, 1, "the first click twisted once")
-  H.eq(math.abs(q.twists[1] - 127 / 36) < 0.01, true, "the twist is exactly one detent")
-  -- the device now drops every detent, but each click must STILL twist one
-  -- detent -- never the tripled step, never the absolute mode
+  m.pair(0, 8192 + 8)            -- click 1: 16' -> 8' (anchors qlastp, d = 0)
+  m.ticks(10)
+  m.pair(0, 8192 + 8)            -- click 2: 8' -> 4' (teaches qsnap the 25.4 grid)
+  m.ticks(10)
+  H.eq(#q.twists, 2, "both healthy clicks twisted once")
+  for k = 1, 2 do
+    H.eq(math.abs(q.twists[k] - 127 / 36) < 0.01, true, "twist " .. k .. " is one detent")
+  end
+  -- the device now drops every detent: the first retry is still one detent
+  -- (its eval then climbs the ladder), the next retries ride the ladder
+  -- 1x -> 3.0x -> 3.6x cap -- never the absolute mode
   for _ = 1, 3 do
     m.ticks(16)                  -- past the account reset so each pair is one click
     m.pair(0, 8192 + 8)
   end
-  H.eq(#q.twists, 4, "every click twisted, none went to the absolute mode")
-  for k = 2, #q.twists do
+  H.eq(#q.twists, 5, "every click twisted, none went to the absolute mode")
+  local one = 127 / 36
+  H.eq(math.abs(q.twists[3] - one) < 0.01, true,
+       "the first swallowed click still twists one detent")
+  H.eq(math.abs(q.twists[4] - 3 * one) < 0.01, true,
+       "the second retry climbs the ladder to 3.0x")
+  H.eq(math.abs(q.twists[5] - 3.6 * one) < 0.01, true,
+       "twist 5 stays at the 3.6x ladder cap")
+  H.eq(q.setps, nil, "the absolute mode never engaged")
+end)
+
+H.test("a fine grid (CurT-style) never escalates: a dead window is readback lag", function()
+  -- the 18:37 field log: Cur TRACK on the MPC main screen is 32 tracks on
+  -- a 4-position lattice (positions 3, 7,  11, ...), one detent always
+  -- crosses one bucket, and GetPosition trailed FOUR events behind -- the
+  -- dead evals escalated (three tracks per click) and latched the
+  -- absolute mode whose 1-position steps then needed four detents per
+  -- track. Three consecutive observations on one lattice confirm the
+  -- grid (qfine); from there a dead window is readback lag and the step
+  -- stays at one detent, no matter how many detents the device appears
+  -- to swallow
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 3 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 3 do              -- three healthy clicks: the lattice confirms
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  H.eq(#q.twists, 3, "three healthy clicks twisted")
+  for k = 1, 3 do
+    H.eq(math.abs(q.twists[k] - 127 / 36) < 0.01, true, "twist " .. k .. " is one detent")
+  end
+  -- the device now drops every detent: on a fine grid that is readback
+  -- lag until proven otherwise -- no escalation ladder, no absolute mode
+  for _ = 1, 3 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+  end
+  H.eq(#q.twists, 6, "every click twisted")
+  for k = 4, 6 do
     H.eq(math.abs(q.twists[k] - 127 / 36) < 0.01, true,
-         "twist " .. k .. " is still one detent, not the tripled step")
+         "twist " .. k .. " is still one detent, not the escalated step")
   end
   H.eq(q.setps, nil, "the absolute mode never engaged")
+end)
+
+H.test("a fine grid the readback never confirms keeps the grid: a frozen read gets a SetPosition nudge", function()
+  -- the 18:46 field log: the MPC refused every twist on Cur TRACK
+  -- ("Ganzes Stuck") -- the position froze for ten-plus clicks while the
+  -- fine-grid assumption ("a dead window is readback lag") kept the step
+  -- at one detent. V93 recovered by dropping the grid and escalating --
+  -- the 18:56 field log rejected that: transient freezes trip the four-
+  -- window threshold constantly, the 3x twists jumped values, and the
+  -- recovery path reached the absolute mode, whose SetValue does not
+  -- even have position semantics on Cur TRACK (SetValue(32) jumped to
+  -- Out 31/32 = track 32). Sets apply while twists are dropped (the
+  -- 18:46 and 18:56:21 probes moved it instantly), so V94 keeps the
+  -- grid forever and nudges ONE value via SetPosition instead:
+  -- read-anchored, idempotent, and the absolute mode can never engage
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 3 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 3 do              -- three healthy clicks: the lattice confirms
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  local one = 127 / 36
+  -- eleven dropped clicks: the step never leaves one detent (no
+  -- escalation, no absolute mode), and the frozen read trips the nudge
+  -- every fourth window -- read-anchored, so every nudge is identical
+  for _ = 1, 11 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 14, "every click twisted")
+  for k = 4, 14 do
+    H.eq(math.abs(q.twists[k] - one) < 0.01, true,
+         "twist " .. k .. " is still one detent, the grid is never dropped")
+  end
+  H.eq(#q.setps, 2, "one nudge after four frozen windows, another after eight")
+  H.eq(math.abs(q.setps[1] - q.setps[2]) < 0.01, true,
+       "the nudge is idempotent while the read stays frozen (got "
+         .. tostring(q.setps[1]) .. " vs " .. tostring(q.setps[2]) .. ")")
+  H.eq(math.abs(q.setps[1] - (22 * 127 / 31 + 1)) < 0.15, true,
+       "the nudge restores all four lost values plus one position up")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "the absolute mode never engages on a fine grid")
+end)
+
+H.test("a narrow value without a confirmed grid freezes from the first measured value on", function()
+  -- the 19:09 field log: Cur TRACK's whole descent NEVER confirmed the
+  -- lattice -- the read stalls kept breaking the 3-observation run --
+  -- and V94's protection hung solely on that confirm: the dead evals
+  -- ran the raw machinery, the step escalated, and the absolute mode
+  -- engaged on a parameter whose SetValue is the 1-based TRACK INDEX
+  -- (SetValue(39) -> track 32 = "Out 31/32" within three clicks).
+  -- V95 measures the value travel itself: the SECOND observed text
+  -- change feeds qsnap (the first has no partner, the mock's instant
+  -- text cancels the eval feed), and from there the narrow freeze
+  -- holds the step at one detent, confirmed or not. Two healthy
+  -- clicks teach qsnap = 528 ring units, the 3-observation confirm
+  -- never fires (only two observations), and eleven dropped clicks
+  -- must still twist one detent each with only SetPosition nudges
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 2 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 2 do              -- two healthy clicks: the second observation
+    m.pair(0, 8192 + 8)        -- feeds qsnap; the confirm needs a third
+    m.ticks(10)
+  end
+  local one = 127 / 36
+  local confirmed = false
+  for _, s in ipairs(m.logs) do
+    if s:find("confirmed", 1, true) then confirmed = true end
+  end
+  H.eq(confirmed, false, "the lattice never confirms with only two observations")
+  -- eleven dropped clicks: the protection is the measured value travel,
+  -- not the confirm -- one detent each, nudges instead of escalation
+  for _ = 1, 11 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 13, "every click twisted")
+  for k = 1, 13 do
+    H.eq(math.abs(q.twists[k] - one) < 0.01, true,
+         "twist " .. k .. " is one detent, the freeze held without the confirm")
+  end
+  H.eq(#q.setps, 2, "one nudge after four frozen windows, another after eight")
+  H.eq(math.abs(q.setps[1] - q.setps[2]) < 0.01, true,
+       "the nudge is idempotent while the read stays frozen (got "
+         .. tostring(q.setps[1]) .. " vs " .. tostring(q.setps[2]) .. ")")
+  H.eq(math.abs(q.setps[1] - (21 * 127 / 31 + 1)) < 0.15, true,
+       "the nudge restores all four lost values plus one position up")
+  local escalated = false
+  for _, s in ipairs(m.logs) do
+    if s:find("step escalation", 1, true) then escalated = true end
+  end
+  H.eq(escalated, false, "an unconfirmed narrow value never escalates")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "an unconfirmed narrow value never takes the absolute mode")
+end)
+
+H.test("a dead write path escalates its nudges, then pauses with one hint instead of spamming", function()
+  -- the 19:25 field log: Cur TRACK drops EVERY upward write -- Twist of
+  -- any size and SetPosition alike -- while downward ones apply in-
+  -- stantly. V94/V95 nudged the same read-anchored target every four
+  -- frozen windows forever. V96 keeps the first two nudges idempotent
+  -- (a transient freeze still heals with one value, 18:46), escalates
+  -- the target one value per failure up to four (an undershooting
+  -- compressed lattice still crosses, 19:18: qsnap 387 vs interior
+  -- 516), and after SIX failed nudges pauses with a single hint --
+  -- the native knob remains the only lever there. Any real move
+  -- re-arms the ladder
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 2 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 2 do              -- two healthy clicks teach qsnap = 528
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  local one = 127 / 36
+  -- 32 dropped clicks: eight nudge windows -- six escalating SetPositions,
+  -- then the pause. The step never leaves one detent throughout
+  for _ = 1, 32 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 34, "every click twisted")
+  for k = 1, 34 do
+    H.eq(math.abs(q.twists[k] - one) < 0.01, true,
+         "twist " .. k .. " is one detent, the freeze held all the way")
+  end
+  H.eq(#q.setps, 6, "two idempotent nudges, then 2x, 3x, clamped, clamped -- then no more")
+  H.eq(math.abs(q.setps[1] - q.setps[2]) < 0.01, true,
+       "the first two nudges stay read-anchored and idempotent (got "
+         .. tostring(q.setps[1]) .. " vs " .. tostring(q.setps[2]) .. ")")
+  H.eq(math.abs(q.setps[1] - (21 * 127 / 31 + 1)) < 0.15, true,
+       "nudge 1 restores all four lost values plus one position up")
+  H.eq(math.abs(q.setps[3] - (25 * 127 / 31 + 1)) < 0.15, true,
+       "nudge 3 doubles the four lost values")
+  H.eq(math.abs(q.setps[4] - (29 * 127 / 31 + 1)) < 0.15, true,
+       "nudge 4 triples the four lost values")
+  H.eq(math.abs(q.setps[5] - 127) < 0.01, true,
+       "nudge 5 clamps at the top of the range")
+  H.eq(math.abs(q.setps[6] - q.setps[5]) < 0.01, true,
+       "the ladder caps there")
+  local hints = 0
+  for _, s in ipairs(m.logs) do
+    if s:find("nudging paused", 1, true) then hints = hints + 1 end
+  end
+  H.eq(hints, 1, "the pause hint logs exactly once, not per window")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "a dead write path never takes the absolute mode")
+end)
+
+H.test("a multi-detent stuck window scales its nudge with the lost detents", function()
+  -- the 19:36 field log: fast turning coalesces into multi-detent
+  -- windows (d=16..32) while the Cur TRACK read stays frozen, and a
+  -- one-value nudge crawls -- one value per four windows at best, too
+  -- slow to climb in practice. V100 scales the nudge with ALL the
+  -- detents the frozen run lost: eight lost detents set eight values
+  -- plus the one-position overshoot, so a turn reaches one value per
+  -- click at any pace
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 2 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 2 do              -- two healthy clicks teach qsnap = 528
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  -- four dropped multi-detent clicks: the fourth window trips the
+  -- threshold and the eight lost detents scale the set eightfold
+  for _ = 1, 4 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 16)       -- two detents in one window
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 6, "every click twisted, the healthy ones included")
+  for k = 3, 6 do
+    H.eq(math.abs(q.twists[k] - 2 * 127 / 36) < 0.01, true,
+         "twist " .. k .. " is still the raw two-detent step")
+  end
+  H.eq(#q.setps, 1, "one scaled nudge after four frozen windows")
+  H.eq(math.abs(q.setps[1] - (25 * 127 / 31 + 1)) < 0.15, true,
+       "the nudge carries all eight lost values past the frozen read (got "
+         .. tostring(q.setps[1]) .. ", expected around " .. tostring(25 * 127 / 31 + 1) .. ")")
+  local escalated = false
+  for _, s in ipairs(m.logs) do
+    if s:find("step escalation", 1, true) then escalated = true end
+  end
+  H.eq(escalated, false, "a scaled nudge never escalates the twist step")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "the absolute mode never engages")
+end)
+
+H.test("a frozen fine grid nudges DOWN one value -- never two", function()
+  -- the 19:40:33 field log: a down click on Cur TRACK from track 3
+  -- (pos 7) landed, but the lagging read still said 7 -- the frozen
+  -- counter fired its nudge, and the V97 down target x - gr - 129
+  -- wrote 3.00, which floors into "Nouvel reg", TWO values down: a
+  -- single down click jumped straight to track 1. The reads sit one
+  -- position UNDER their cell start, so UP must overshoot the next
+  -- read but DOWN must stop one position SHORT of the previous one:
+  -- x - gr + 129 stays inside the target cell from any read, and it
+  -- stays a harmless no-op when the twist had already landed behind
+  -- the lagging read
+  local texts = {}
+  for j = 1, 32 do texts[j] = string.format("Trk %02d", j) end
+  local m = qscenario({
+    [0] = { name = "Cur TRACK", pos = 61.4516, grid = 32,
+            texts = texts, stuckAfter = 2 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 2 do              -- two healthy DOWN clicks teach qsnap = 528
+    m.pair(0, 8192 - 8)
+    m.ticks(10)
+  end
+  local one = 127 / 36
+  -- eleven dropped down clicks: one detent each, the nudge fires every
+  -- fourth window -- read-anchored, so both nudges are identical
+  for _ = 1, 11 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 - 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 13, "every click twisted")
+  for k = 1, 13 do
+    H.eq(math.abs(q.twists[k] + one) < 0.01, true,
+         "twist " .. k .. " is one detent down, the freeze held")
+  end
+  H.eq(#q.setps, 2, "one nudge after four frozen windows, another after eight")
+  H.eq(math.abs(q.setps[1] - q.setps[2]) < 0.01, true,
+       "the down nudge is idempotent while the read stays frozen (got "
+         .. tostring(q.setps[1]) .. " vs " .. tostring(q.setps[2]) .. ")")
+  H.eq(math.abs(q.setps[1] - (9 * 127 / 31 + 1)) < 0.15, true,
+       "the down nudge carries all four lost values, never past the target cell")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "the absolute mode never engages on a fine grid")
+end)
+
+H.test("the CURRENT TRACK selector walks the whole mixer channel list", function()
+  -- V113: the lattice is the mixer's WHOLE channel list -- the
+  -- sequence's tracks (here 14; the empty normalTracks slots do not
+  -- count, only the NAMED ones do), then 8 submixes, 4 returns, 16
+  -- masters and ONE main out pair on top = 43 channels; value N =
+  -- mixer channel N+1, read = v * 127 / cmax with cmax = tracks + 28
+  -- (the old "4 positions per value, clamp at 32" was this top cell
+  -- of the V94 project's 4-track list). ONE detent = ONE channel, the
+  -- title names the channel (a track is "n name" with its REAL name,
+  -- V115; submix/return/master the class label), the encoder slot
+  -- carries the compact TOKEN ("T10", "Sub1", "Ret2", "Out1", "O10",
+  -- "Main"), ONE SetValue lands after the settle, cell 0 = channel 1 =
+  -- track 1 goes through SetPosition. Open loop: no escalation, no
+  -- absolute mode, no nudge
+  local m = qscenario({
+    [0] = { name = "CURRENT TRACK", pos = 8 * 127 / 42, grid = 43, texts = {} },
+  }, 14)
+  local q = m.qlinks[M.QROT[1]]
+  local function seen(pat)
+    for _, s in ipairs(m.logs) do if s:find(pat, 1, true) then return true end end
+    return false
+  end
+  -- one detent up: cell 9 = channel 10 = a track, ONE SetValue -- the
+  -- FIRST turn also anchors the shadow (the anchor log and the step
+  -- ride the same detent: the anchor derives the count from the NAMED
+  -- tracks, 14 + 29 = 43, read 24 -> cell 8, exactly the expected
+  -- 12:01 field numbers)
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(seen("43 mixer channels, cell 8 from read 24"), true,
+      "the anchor counts the named tracks and lands cell 8")
+  H.eq(#(q.twists or {}), 0, "no twist is forwarded for the selector")
+  H.eq(#(q.setvs or {}), 1, "one detent = one channel = one SetValue")
+  H.eq(q.setvs[1], 9, "cell 9 is the 0-based lattice index (mixer channel 10)")
+  H.eq(#(q.setps or {}), 0, "no SetPosition while the cell is 1 and up")
+  H.eq(seen("cell 9 [10 TrkJ]"), true, "V115: the title reads \"n name\" -- channel number and the track's REAL name")
+  H.eq(m.textstr(0), "T10 ", "the encoder slot carries the compact track token")
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "10 TrkJ", "the full value keeps the whole \"n name\"")
+  -- five channels up: cell 14 = the FIRST SUBMIX (the 11:50 field law:
+  -- SetValue(14) = "Submix 1" at 14 tracks)
+  m.ticks(16)
+  m.pair(0, 8192 + 8 * 5)
+  m.ticks(12)
+  H.eq(#q.setvs, 2, "one SetValue per settle, however fast the turn")
+  H.eq(q.setvs[2], 14, "five detents = five channels: cell 14")
+  H.eq(seen("cell 14 [Submix 1]"), true, "channel 15 is Submix 1, not \"Trk 15\"")
+  -- V115: the 4-char slot carries the compact TOKEN ("Sub1"), never
+  -- valtext's number squeeze ("Submix 1" -> "1"). The token is a
+  -- compact form, not a prefix of the label -- the E16 (V115) waives
+  -- its prefix-agreement guard for selector slots (empty full name),
+  -- so the title keeps the whole class label
+  H.eq(m.textstr(0), "Sub1", "the slot text is the class token, not the squeezed number")
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "Submix 1", "the full value keeps the whole class label")
+  -- nine more: cell 23 = Return 2
+  m.ticks(16)
+  m.pair(0, 8192 + 8 * 9)
+  m.ticks(12)
+  H.eq(q.setvs[3], 23, "cell 23")
+  H.eq(seen("cell 23 [Return 2]"), true, "channel 24 is Return 2")
+  H.eq(m.textstr(0), "Ret2", "the return token")
+  -- three more: cell 26 = Master 1/2, the first master pair
+  m.ticks(16)
+  m.pair(0, 8192 + 8 * 3)
+  m.ticks(12)
+  H.eq(q.setvs[4], 26, "cell 26")
+  H.eq(seen("cell 26 [Master 1/2]"), true, "channel 27 is the first master pair")
+  H.eq(m.textstr(0), "Out1", "the master token is \"Out\" + the pair number")
+  -- nine more: cell 35 = Master 10, the first pair whose token no
+  -- longer fits 4 characters ("Out10" is 5): "O10"
+  m.ticks(16)
+  m.pair(0, 8192 + 8 * 9)
+  m.ticks(12)
+  H.eq(q.setvs[5], 35, "cell 35")
+  H.eq(seen("cell 35 [Master 19/20]"), true, "channel 36 is Master 19/20")
+  H.eq(m.textstr(0), "O10 ", "master 10 compacts to \"O10\"")
+  -- a big burst clamps at the top: cell 42 = the MAIN out pair
+  m.ticks(16)
+  m.pair(0, 8192 + 8 * 30)
+  m.ticks(12)
+  H.eq(q.setvs[6], 42, "a 30-detent burst clamps at the top cell")
+  H.eq(seen("cell 42 [Out 31/32]"), true, "the top cell is the main out pair")
+  H.eq(m.textstr(0), "Main", "the main out pair's token")
+  H.eq(seen("settled -> SetValue 42"), true, "the top lands through SetValue")
+  -- a big down burst walks to the floor and lands cell 0 = channel 1 =
+  -- track 1 through SetPosition: SetValue(0) is unprobed
+  m.ticks(16)
+  m.pair(0, 8192 - 8 * 45)
+  m.ticks(12)
+  H.eq(#q.setvs, 6, "cell 0 does not send a SetValue")
+  H.eq(#q.setps, 1, "the bottom cell lands via SetPosition")
+  H.eq(q.setps[1], 0, "SetPosition 0 for cell 0 = mixer channel 1")
+  H.eq(seen("cell 0 [1 TrkA]"), true, "the floor is channel 1 with its real name, never \"Trk 0\" or \"Trk -1\"")
+  -- a dead detent at the wall writes nothing
+  m.ticks(16)
+  m.pair(0, 8192 - 8)
+  m.ticks(12)
+  H.eq(#q.setvs, 6, "a stray detent at the wall moves nothing")
+  H.eq(#q.setps, 1, "no second SetPosition at the wall")
+  -- one up detent steps straight off the floor: the shadow is the
+  -- base, never the lagging read
+  m.ticks(16)
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#q.setvs, 7, "one up detent at the floor steps the cell, no banking")
+  H.eq(q.setvs[7], 1, "the shadow is the base, not the lagging read")
+  H.eq(seen("cell 1 [2 TrkB]"), true, "channel 2 is \"2 TrkB\"")
+  -- the two-detent carry is gone, and the escalation never engages
+  H.eq(seen("half step"), false, "no carry: the V111 half steps are gone")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "the selector never runs the escalation machinery")
+end)
+
+H.test("the selector recalibrates its channel count from the MPC's own texts", function()
+  -- the 12:01 field log: the empty normalTracks slots EXIST as objects
+  -- (the mock keeps all 16 NAMED), so the name-counted prior says 45
+  -- channels while the device lattice really has the 14-track
+  -- mixer's 43. The MPC's own settled text names the class and its
+  -- number; with the quiet read it pins the track count exactly
+  -- (tracks = (28r - 127d) / (127 - r)), the shadow re-anchors and
+  -- every later label is right again
+  local texts = {}
+  for j = 1, 14 do texts[j] = "Track" .. j end
+  for j = 1, 8 do texts[14 + j] = string.format("Submix %d", j) end
+  for j = 1, 4 do texts[22 + j] = string.format("Return %d", j) end
+  for j = 1, 16 do texts[26 + j] = string.format("USBOut%d/%d", j * 2 - 1, j * 2) end
+  texts[43] = "Out 31/32 <none>"
+  local m = qscenario({
+    [0] = { name = "CURRENT TRACK", pos = 8 * 127 / 42, grid = 43, texts = texts },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  local function seen(pat)
+    for _, s in ipairs(m.logs) do if s:find(pat, 1, true) then return true end end
+    return false
+  end
+  -- walk to the first submix cell per the WRONG prior: the title
+  -- claims "Submix 1" while the device really sits on channel 17 =
+  -- Submix 3 (exactly the user's 12:01 report: tracks right, classes
+  -- off). The FIRST turn also anchors the shadow: 16 named slots +
+  -- 29 = a WRONG 45-channel prior (the anchor log rides the same
+  -- detent)
+  m.pair(0, 8192 + 8 * 8)
+  m.ticks(12)
+  H.eq(seen("45 mixer channels, cell 8 from read 24"), true,
+      "16 named slots anchor a 45-channel prior")
+  H.eq(#(q.setvs or {}), 1, "the burst settles")
+  H.eq(q.setvs[1], 16, "the burst lands cell 16")
+  H.eq(seen("cell 16 [Submix 1]"), true, "the wrong prior calls channel 17 \"Submix 1\"")
+  -- 5 s of quiet: the settled text "Submix 3" at read 48 pins 14
+  -- tracks = 43 channels, and the shadow re-anchors onto the same cell.
+  -- The E16 keeps its heartbeat up through the rest: the link timeout
+  -- is 150 ticks without a message from the device, and a heartbeat-free
+  -- m.ticks(210) would mark the link gone mid-rest, so pollQ would never
+  -- reach the quiet re-anchor (found by the first real CI run)
+  m.ticks(105)
+  m.connect()
+  m.ticks(105)
+  H.eq(seen("recalibrated 43 mixer channels (Submix 3 at read 48)"), true,
+      "the MPC's own class text recalibrates the channel count")
+  -- the next detent labels with the CORRECTED model: channel 18 =
+  -- Submix 4 (the stale prior would have said "Submix 2")
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#q.setvs, 2, "the shadow steps on the corrected lattice")
+  H.eq(q.setvs[2], 17, "the corrected model keeps the cells aligned")
+  H.eq(seen("cell 17 [Submix 4]"), true, "channel 18 is Submix 4 after the recalibration")
+end)
+
+H.test("the MPC's own master text never poisons the selector's display", function()
+  -- V114, the 12:11 field log: the MPC's own value texts for the
+  -- master pairs are "Out 1/2"/"USBOut21/22" -- correct for the MPC,
+  -- but NOT the class label ("Master 1/2"). Two poison paths existed:
+  -- the sweep's text adoption (one second after every detent the
+  -- display flipped onto the MPC's text) and the quiet re-anchor's
+  -- name cache (the MPC's text became the cell's display name at the
+  -- next detent; V115 removed that cache entirely -- a track's real
+  -- name is read from the mixer's track list itself). A selector slot
+  -- shows its OWN label everywhere: the adoption is inert, and the
+  -- MPC's text feeds only the recalibration
+  local texts = {}
+  texts[27] = "Out 1/2"                 -- cell 26 = master pair 1: the MPC's own text
+  local m = qscenario({
+    [0] = { name = "CURRENT TRACK", pos = 8 * 127 / 42, grid = 43, texts = texts },
+  }, 14)
+  local q = m.qlinks[M.QROT[1]]
+  local function seen(pat)
+    for _, s in ipairs(m.logs) do if s:find(pat, 1, true) then return true end end
+    return false
+  end
+  -- walk straight to cell 26 = the first master pair
+  m.pair(0, 8192 + 8 * 18)
+  m.ticks(12)
+  H.eq(q.setvs[#q.setvs], 26, "the burst lands cell 26")
+  H.eq(seen("cell 26 [Master 1/2]"), true, "the class label names the master pair")
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "Master 1/2", "the full value carries the class label")
+  -- 5 s of quiet: the settled MPC text is "Out 1/2" -- the adoption
+  -- must not flip the display onto it, and the quiet re-anchor must
+  -- not pick it up either (its class parses as nothing, so
+  -- it calibrates nothing either). The E16 heartbeats through the
+  -- rest like on the device -- 150 link-timeout ticks would otherwise
+  -- mark the link gone and the later detents would be ignored
+  m.ticks(105)
+  m.connect()
+  m.ticks(105)
+  H.eq(seen("recalibrated"), false, "the MPC's master text calibrates nothing")
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "Master 1/2",
+      "the display keeps the class label through the quiet re-anchor")
+  -- leave the cell and come back: a poisoned adoption would show the
+  -- MPC's text ("Out 1/2") as the cell's name at the next detent
+  m.pair(0, 8192 - 8)
+  m.ticks(12)
+  -- the 14-track lattice: returns sit on cells 22..25, so one down from
+  -- the first master pair is Return 4 (the old expectation said
+  -- "Return 2", the 16-track prior's numbering -- found by the first
+  -- real CI run)
+  H.eq(seen("cell 25 [Return 4]"), true, "one down: the return class")
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(q.setvs[#q.setvs], 26, "back on cell 26")
+  H.eq(seen("cell 26 [Master 1/2]"), true,
+      "the class label survived the quiet stay on the master cell")
+end)
+
+H.test("the playhead never takes the fine-grid nudge", function()
+  -- the 09:32 field log: the PLAYHEAD read creeps one position behind
+  -- its own clock while every write lands, and the creep confirmed a
+  -- bogus "fine grid" of 129 ring units off slow turning -- the first
+  -- fast coalesced burst then stalled the read long enough for the
+  -- accumulated nudge to throw the playhead bars past the knob while
+  -- its twists were delivering fine. A PLAYHEAD slot never counts a
+  -- frozen window at all, and a text change re-arms the run everywhere
+  local texts = {}
+  for j = 1, 128 do texts[j] = string.format("Bar %d", j) end
+  local m = qscenario({
+    [0] = { name = "PLAYHEAD", pos = 15, grid = 128,
+            texts = texts, stuckAfter = 3, seqBars = 126 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 3 do              -- three healthy clicks teach the lattice
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  -- six dropped clicks: the read stays frozen (the mid-burst stall),
+  -- far past the old four-window threshold -- and still no nudge ever
+  for _ = 1, 6 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 9, "every click twisted, the healthy ones included")
+  H.eq(#(q.setps or {}), 0, "no SetPosition nudge on the playhead, ever")
+  local lagged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("lags its own clock", 1, true) then lagged = true end
+  end
+  H.eq(lagged, true, "the lag hint logs once instead of nudging")
+  local engaged = false
+  for _, s in ipairs(m.logs) do
+    if s:find("switching to absolute SetValue mode", 1, true) then engaged = true end
+  end
+  H.eq(engaged, false, "the absolute mode never engages")
+end)
+
+H.test("the playhead twist stays raw at the sequence floor", function()
+  -- the 09:47 field log: the read-clamped target (pos + step, clamped
+  -- to [0, mx]) shrank the down twist near the floor (-3.53 -> -3.0 ->
+  -- -2.0 -> -1.0 -> 0.0) because the playhead's read counts BARS while
+  -- the twist scale is 3.53 units per bar -- the scrub decelerated and
+  -- died mid-bar while the knob kept turning. The raw twist goes
+  -- through instead and the MPC's own handler clamps at the ends (the
+  -- step is ceil(S*16/nst) integer units per detent since V109)
+  local texts = {}
+  for j = 1, 128 do texts[j] = string.format("Bar %d", j) end
+  local m = qscenario({
+    [0] = { name = "PLAYHEAD", pos = 12, grid = 128, texts = texts,
+            seqBars = 126 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 3 do              -- three healthy up clicks teach the lattice
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  -- eight down clicks: the read walks to value 0 and grinds there --
+  -- every twist is still the full raw one-detent step, the MPC clamps
+  for _ = 1, 8 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 - 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 11, "every click twisted, the floor ones included")
+  for k, tw in ipairs(q.twists) do
+    H.eq(math.abs(math.abs(tw) - 56) < 0.01, true,
+         "twist " .. k .. " stays the raw one-detent step at the floor")
+  end
+end)
+
+H.test("one revolution spans the whole playhead read at any sequence length", function()
+  -- the 10:50/10:51 field logs: ONE UNIT = 24 TICKS = 1/16 BAR AT ANY
+  -- SEQUENCE LENGTH (the S-scaled unit and the 163-bar cap of V104-V108
+  -- were analysis artifacts: at BARS 126 the 43.9012 coarse moved 1,056
+  -- ticks = 44 units, at BARS 1489 the 661.78 moved 15,888 = 662), and
+  -- the READ spans the SEQUENCE (position 127 = [S:4:72] at BARS 126
+  -- too), not the 128-bar timeline. So the step counts sequence bars:
+  -- ceil(S*16/nst) INTEGER units per detent -- the device rounds to
+  -- whole units, an integer step never gets rounded -- and one
+  -- revolution = the whole sequence at EVERY length, the 36th detent
+  -- clamps at the end (BARS 36 = 16 units = one bar per detent, the
+  -- original V104 feel)
+  local m = qscenario({
+    [0] = { name = "PLAYHEAD", playhead = true, seqBars = 126,
+            ticks0 = 0 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  for _ = 1, 36 do
+    m.ticks(16)                -- past the account reset so each pair is one click
+    m.pair(0, 8192 + 8)
+    m.ticks(10)                -- the window eval runs here
+  end
+  H.eq(#q.twists, 36, "every detent twisted")
+  H.eq(math.abs(math.abs(q.twists[1]) - 56) < 0.01, true,
+       "BARS 126: ceil(126*16/36) = 56 integer units per detent")
+  H.eq(q.GetPosition(), 127,
+       "one revolution crossed the whole 126-bar sequence, the last detent clamps")
+  -- the same knob on a 36-bar sequence: one bar per detent, the V104 feel
+  local m2 = qscenario({
+    [0] = { name = "PLAYHEAD", playhead = true, seqBars = 36,
+            ticks0 = 0 },
+  })
+  m2.env.mpc.sequencer.GetEndOrLoop = function() return 36 * 3840 end
+  local q2 = m2.qlinks[M.QROT[1]]
+  for _ = 1, 36 do
+    m2.ticks(16)               -- past the account reset so each pair is one click
+    m2.pair(0, 8192 + 8)
+    m2.ticks(10)               -- the window eval runs here
+  end
+  H.eq(math.abs(math.abs(q2.twists[1]) - 16) < 0.01, true,
+       "a 36-bar sequence steps exactly 16 units = one bar per detent")
+  H.eq(q2.GetPosition(), 127,
+       "and one revolution still spans the whole sequence")
+  -- and on the 1489-bar sequence of the 10:51 log: the read spans the
+  -- WHOLE sequence, ceil(1489*16/36) = 662 units, one revolution covers
+  local m3 = qscenario({
+    [0] = { name = "PLAYHEAD", playhead = true, seqBars = 1489,
+            ticks0 = 0 },
+  })
+  m3.env.mpc.sequencer.GetEndOrLoop = function() return 1489 * 3840 end
+  local q3 = m3.qlinks[M.QROT[1]]
+  for _ = 1, 36 do
+    m3.ticks(16)               -- past the account reset so each pair is one click
+    m3.pair(0, 8192 + 8)
+    m3.ticks(10)               -- the window eval runs here
+  end
+  H.eq(math.abs(math.abs(q3.twists[1]) - 662) < 0.01, true,
+       "a 1489-bar sequence steps ceil(1489*16/36) = 662 integer units per detent")
+  H.eq(q3.GetPosition(), 127,
+       "one revolution spans the whole 1489-bar sequence")
+end)
+
+H.test("the playhead ring shows its true bar from the first poll", function()
+  -- 09:54: with the scale undetected (mx = 1) qposition mapped the
+  -- playhead's second bar (p = 1) onto the ring's far end (FULL) -- the
+  -- ring flashed 100% until the detector saw p = 2. The bank-change
+  -- sweep sets the playhead's scale (its read IS 0..127) before any
+  -- poll can mis-map it
+  local texts = {}
+  for j = 1, 128 do texts[j] = string.format("Bar %d", j) end
+  local m = qscenario({
+    [0] = { name = "PLAYHEAD", pos = 1, grid = 128, texts = texts },
+  })
+  m.ticks(30)                 -- idle polls: two agreeing reads push the ring
+  local flashed, truetx = false, false
+  for _, c in ipairs(m.out) do
+    if c.ch == 0 and c.num == 10 then
+      if c.val == 127 then flashed = true end
+      if c.val == 1 then truetx = true end
+    end
+  end
+  H.eq(flashed, false, "the ring never renders bar 2 as 100%")
+  H.eq(truetx, true, "the ring shows bar 2 at its true position (hi byte 1)")
+end)
+
+H.test("playhead fine detents stop on whole beats", function()
+  -- the 10:04 field request: the fixed step/8 walked the playhead in
+  -- 48-tick half-beat steps, so a scrub that landed mid-beat (the device
+  -- text only ever shows 24-tick steps) could never reach a beat
+  -- boundary again. One fine detent moves exactly ONE BEAT in the turn
+  -- direction, and a start mid-beat first snaps to the boundary -- the
+  -- tick offset from the settled value text, the twist from the FLAT
+  -- 24-tick unit (the 10:50 log: the S-scaled V108 beat 3.0868 landed
+  -- on 3 device units = 72 ticks and the fine detents stuck on x:y:24;
+  -- the 10:51 log confirmed 4 units = one exact beat at BARS 1489):
+  -- dtk/24 is always an INTEGER 1..4 at any length, the device never
+  -- rounds the snap again. Three full detents teach the lattice first,
+  -- exactly like the nudge test: their read travels feed qsnap
+  -- (narrow), which keeps the dead fine windows on the narrow branch --
+  -- without it two dead windows would escalate the generic ladder into
+  -- the absolute mode
+  local m = qscenario({
+    [0] = { name = "PLAYHEAD", playhead = true, seqBars = 126,
+            ticks0 = 2 * 384 + 96 + 24 },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  H.eq(q.GetValueString(), "3 : 2 : 24", "the scenario starts mid-beat")
+  for _ = 1, 3 do              -- three healthy clicks teach the lattice
+    m.pair(0, 8192 + 8)
+    m.ticks(10)
+  end
+  -- a full detent spans S/36 bars: here it lands mid-beat on :24
+  H.eq(q.GetValueString(), "13 : 4 : 24", "eleven and a half bars up, mid-beat on the grid")
+  m.pair(0, 8192 + 8)          -- a full detent lands mid-beat again
+  m.ticks(10)
+  H.eq(q.GetValueString(), "17 : 2 : 24", "the full detent keeps the whole-sequence step")
+  H.eq(math.abs(math.abs(q.twists[4]) - 56) < 0.01, true,
+       "the full detent twists ceil(126*16/36) = 56 units")
+  m.pair(0, 8192 - 1)          -- mid-beat: snap onto the beat
+  m.ticks(10)
+  H.eq(q.GetValueString(), "17 : 2 : 00", "a mid-beat start snaps down onto the beat")
+  H.eq(math.abs(q.twists[5] + 1) < 0.01, true,
+       "the 24-tick snap is exactly 1 integer unit")
+  m.pair(0, 8192 - 1)          -- on the beat: one full beat down
+  m.ticks(10)
+  H.eq(q.GetValueString(), "17 : 1 : 00", "on a beat, one fine detent crosses exactly one beat")
+  H.eq(math.abs(q.twists[6] + 4) < 0.01, true,
+       "a whole beat = exactly 4 integer units")
+  m.pair(0, 8192 + 1)          -- and back up onto the next beat
+  m.ticks(10)
+  H.eq(q.GetValueString(), "17 : 2 : 00", "up snaps symmetrically")
+  H.eq(math.abs(q.twists[7] - 4) < 0.01, true,
+       "the up twist covers the same whole beat")
+  m.pair(0, 8192 + 8)          -- a full detent again: this one lands ON a beat
+  m.ticks(10)
+  H.eq(q.GetValueString(), "20 : 4 : 00", "the full detent lands on a beat by grid luck")
+  H.eq(math.abs(math.abs(q.twists[8]) - 56) < 0.01, true,
+       "still the whole-sequence step")
+  m.pair(0, 8192 - 1)          -- on the beat: one full beat down
+  m.ticks(10)
+  H.eq(q.GetValueString(), "20 : 3 : 00", "and one beat per fine detent, never a half")
+  H.eq(math.abs(q.twists[9] + 4) < 0.01, true,
+       "still a whole beat, never a half")
+  H.eq(#(q.setps or {}), 0, "and no SetPosition ever fired on the playhead")
+  -- the same snap on the 1489-bar sequence of the 10:51 log: the read
+  -- spans the WHOLE sequence, the unit is still 24 ticks, and the snap
+  -- detents exercise the 3- and 2-unit variants
+  local m2 = qscenario({
+    [0] = { name = "PLAYHEAD", playhead = true, seqBars = 1489,
+            ticks0 = 100 * 384 + 96 + 24 },
+  })
+  m2.env.mpc.sequencer.GetEndOrLoop = function() return 1489 * 3840 end
+  local q2 = m2.qlinks[M.QROT[1]]
+  H.eq(q2.GetValueString(), "101 : 2 : 24", "the long scenario starts mid-beat too")
+  for _ = 1, 3 do              -- teaching again: ~41 bars per detent
+    m2.pair(0, 8192 + 8)
+    m2.ticks(10)
+  end
+  H.eq(q2.GetValueString(), "225 : 2 : 72", "three detents scrubbed ~124 bars, landing mid-beat")
+  m2.pair(0, 8192 - 1)          -- mid-beat on :72: a 3-unit snap down
+  m2.ticks(10)
+  H.eq(q2.GetValueString(), "225 : 2 : 00", "a 72-tick offset snaps down with 3 units")
+  H.eq(math.abs(q2.twists[4] + 3) < 0.01, true,
+       "the snap is exactly 3 integer units on the long read")
+  m2.pair(0, 8192 - 1)
+  m2.ticks(10)
+  H.eq(q2.GetValueString(), "225 : 1 : 00", "and again: one beat per fine detent, never mid-bar")
+  H.eq(math.abs(q2.twists[5] + 4) < 0.01, true,
+       "still exactly 4 units")
+  m2.pair(0, 8192 + 8)          -- a full detent lands mid-beat again
+  m2.ticks(10)
+  H.eq(q2.GetValueString(), "266 : 2 : 48", "the full detent lands mid-beat on the long read too")
+  H.eq(math.abs(math.abs(q2.twists[6]) - 662) < 0.01, true,
+       "the full detent keeps the whole-sequence step: ceil(1489*16/36)")
+  m2.pair(0, 8192 - 1)          -- mid-beat on :48: a 2-unit snap down
+  m2.ticks(10)
+  H.eq(q2.GetValueString(), "266 : 2 : 00", "a 48-tick offset snaps down with 2 units")
+  H.eq(math.abs(q2.twists[7] + 2) < 0.01, true,
+       "the 48-tick snap is exactly 2 integer units")
+  H.eq(#(q2.setps or {}), 0, "no SetPosition on the long read either")
 end)
 
 H.run()

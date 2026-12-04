@@ -168,6 +168,45 @@ H.test("a stale full value must not override the fresh 4-char cut", function()
   H.eq(m.title(), "EvMo ONE-SHOT", "the escaped '_' decodes back to '-' and heals the title")
 end)
 
+H.test("a selector slot's full value speaks without prefix agreement (V115)", function()
+  local m = fresh()
+  m.page(4)
+  -- the MPC's CURRENT TRACK selector: an empty full name, the "CurT"
+  -- parameter label, the compact channel TOKEN ("Sub1") on the 4-char
+  -- slot and the channel's display name ("Submix 1") as the full
+  -- value. The token is a compact form of the display name, never its
+  -- prefix -- the guard waiver (empty full name + a real parameter
+  -- label) must let the whole display name speak anyway
+  m.name(0, "CurT")
+  m.text(0, "Sub1")
+  -- the wire order: the sweep sends the 4-char labels first, the full
+  -- streams flush LONE at the sweep's end -- and a label CC DROPS the
+  -- cached full name (the decoder's stale mirror), so the empty stream
+  -- must land AFTER the label or it is never seen as the marker
+  m.fullname(0, "            ")   -- 12 spaces: the selector has no parameter name
+  m.fullvalue(0, "Submix 1")
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "CurT Submix 1", "the waived guard lets the full display name speak")
+  H.eq(m.slots[1], "Sub1", "the encoder slot keeps its compact token")
+end)
+
+H.test("a name-less parameter keeps the stale guard (V115)", function()
+  local m = fresh()
+  m.page(4)
+  -- an empty full name AND an empty 4-char parameter label: not a
+  -- selector (a name-less parameter has neither marker), so the
+  -- prefix agreement still rules -- a stale full value must not
+  -- override the fresh cut
+  m.fullname(0, "            ")
+  m.name(0, "    ")
+  m.text(0, "LOOP")
+  m.fullvalue(0, "ONE_SHOT")   -- stale: not a prefix of the fresh cut
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "LOOP", "no parameter label, no agreement: the fresh cut alone")
+end)
+
 H.test("a garbled full value falls back to the fresh cut (hyphen lost on the wire)", function()
   local m = fresh()
   m.page(4)

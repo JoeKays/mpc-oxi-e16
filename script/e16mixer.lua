@@ -441,7 +441,26 @@ local function upd()
       -- while the parameter sat at ONE-SHOT). Tradeoff:
       -- a full text whose 4-char cut was compacted ("65k" vs "65535") does
       -- not match and stays at the cut.
-      local usef = v1t ~= "" and qtc ~= "" and v1t:sub(1, #qtc) == qtc
+      -- V115: a SELECTOR slot's 4-char text is a compact channel TOKEN
+      -- ("T1", "Sub1") while its full value is the channel's display
+      -- name ("1 Drums", "Submix 1") -- a compact form, not a prefix,
+      -- so the prefix agreement can never hold. A selector identifies
+      -- itself with an EMPTY full name AND a real 4-char parameter
+      -- label (a name-less parameter has neither): the agreement
+      -- check is waived there. A stale full text then shows the old
+      -- channel until the sweep re-pushes (cosmetic, the token on the
+      -- encoder stays correct); every named or name-less parameter
+      -- keeps the stale guard
+      local qn4 = (qn[lastq] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+      -- V117: the waiver needs a namefull STREAM that arrived EMPTY, not a
+      -- missing one. nil means the stream never arrived (a fresh turn
+      -- before the sweep): a garbled full value would then override the
+      -- fresh cut with no way to judge it (V117 test_e16: "ONESHOT"
+      -- overrode "ONE-" because the hyphen never made it onto the wire).
+      -- "" means the MPC deliberately sent an empty name -- the
+      -- selector's marker (V115). Found by the first real test_e16 run
+      local usef = v1t ~= "" and qtc ~= "" and (v1t:sub(1, #qtc) == qtc
+          or (n1 ~= nil and (n1:gsub("^%s+", ""):gsub("%s+$", "")) == "" and qn4 ~= ""))
       local vv = usef and v1t or qtc
       -- THE LAUNCHER THROWS AT 16+ CHARACTERS (rt_api_out.c "title too long",
       -- buffer g_title[16] in port_e16.c): every longer paint dies inside the
