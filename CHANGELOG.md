@@ -1,5 +1,354 @@
 # Changelog
 
+## v1.0.1
+
+The MPC boot log identifies this build as
+`mixer v2.0 V116 (protocol v3, CC only)`.
+
+### Fixed
+- E16 title waiver needed an ARRIVED empty full name (V117, found by
+  the first real test_e16 run): V115's selector waiver fired on a
+  MISSING full-name stream too (nil), so a garbled full value could
+  override the fresh cut before the sweep ever pushed the name
+  ("ONESHOT" overrode the cut "ONE-" whose hyphen never made it onto
+  the wire). nil (stream never arrived) keeps the stale guard, ""
+  (the MPC deliberately sent an empty name, the selector's marker)
+  keeps the waiver. The E16 script must be redeployed with this.
+- first-nudge value loss on a frozen fine grid (V116, found by the
+  first real CI run): a frozen run's FIRST dead window seeded the
+  lost-detent counter (qfzA) empty, so the first SetPosition nudge
+  restored one value short -- 3 of 4 lost values (and 6 of 8 on a
+  coalesced two-detent window, the 19:36 fast-turn case). The run-
+  start window is dead too: its twist was dropped along with the
+  read, so it counts like every other frozen window. A landing
+  keeps seeding the same way; native delivery that only lagged
+  proves itself in the very next moved window, which resets the
+  whole run anyway.
+- offline test suite (7 fails, first real lua5.4 run ever): both
+  selector rest tests sat through 210 quiet ticks without an E16
+  heartbeat, so the link hit its 150-tick timeout mid-rest, pollQ
+  stopped and every later detent was ignored -- the tests now
+  heartbeat through the rest like the device does. The poison test
+  expected "Return 2" one cell below the first master pair, the
+  16-track prior's numbering -- on the 14-track lattice that cell
+  is "Return 4". The nudge asserts print their real values on
+  failure now. The recalibration, walk and playhead suites were
+  green on their first real run.
+- CURRENT TRACK "n name" titles and compact encoder tokens (V115):
+  Jonas: "die echten tracks dürfen gerne nicht nur track 1 heißen
+  sondern '1 name', etc. und am encoder darf gerne statt Trk gerne
+  T1 usw und Sub1 usw und Ret1 usw und Out1 usw stehen". A track
+  cell's title now reads "n name" (its 1-based channel number and
+  its REAL name read from the mixer's track list, "1 Drums"), the
+  class labels stay ("Submix 1", "Return 1", "Master 1/2",
+  "Out 31/32"); the 4-char encoder slot carries a compact channel
+  TOKEN ("T1".."T14", "Sub1".."Sub8", "Ret1".."Ret4", "Out1".."Out9",
+  "O10".."O16" -- "Out10" would not fit the 4 characters -- and
+  "Main" for the top out pair). A token is a compact form of the
+  label, never its prefix, so the E16 (V115) waives its
+  prefix-agreement guard for selector slots (they identify
+  themselves with an empty full name and a real 4-char parameter
+  label; a name-less parameter has neither and keeps the stale
+  guard): the title keeps the whole display name ("CurT 1 Drums",
+  "CurT Submix 1") next to the encoder's token. The qselN name
+  cache is gone entirely -- curTLabel reads a track's real name
+  from the track list itself, the MPC's channel texts feed only the
+  recalibration; a selector's full value keeps its separating space
+  when it overflows ("14 LushBassGit" -> "14 LushBassG", never the
+  glued "14LushBassG"). Both devices deploy: the MPC script
+  (build_sign.sh) AND the E16 script (the guard waiver lives in
+  e16mixer.lua).
+- CURRENT TRACK title and slot texts (V114): the 12:11 field log
+  showed "Cur Track 1" in the E16 title while the channel was
+  Submix 1 (Jonas: "im titel soll nicht track1 sondern submix1,
+  return1 bzw. master 1/2 stehen"). The MPC's own Q-Link text was
+  correct all along; the two display bugs were ours: (1) valtext
+  squeezes a value text to its trailing number ("Submix 1" -> "1",
+  "Master 1/2" -> "2"), and the E16 title drops the full value as
+  soon as its 4-char cut disagrees with it, so only track names
+  (no number inside) survived. A selector cell's 4-char slot now
+  carries a PREFIX of its label ("Subm", "Mast"), and the title
+  keeps the whole class text; (2) the title's name part said
+  "Cur Track", the parameter's noise on top of the channel it just
+  landed on. The full name stream pushes EMPTY for a selector slot,
+  the E16 falls back to the tight 4-char label: the title reads
+  "CurT Submix 1". The master pairs are now titled "Master p/q"
+  (was "USB Out p/q"). Hardening: a selector slot never adopts the
+  MPC's channel text for its display (the masters report
+  "Out 1/2"/"USBOut21/22", which would flip the title one second
+  after every detent), only TRACK cells cache the MPC's text as
+  their display name (the track's real name), and an external
+  selection on the MPC screen pushes the cell's own label at the
+  quiet re-anchor instead of waiting for the next detent.
+- CURRENT TRACK channel count and top (V113): the 12:01 field log
+  proved the V112 slot-existence count wrong — the empty
+  normalTracks slots EXIST as objects with a Name property (the count
+  said 16 tracks = 44 channels while Jonas' mixer really has 14 = 43,
+  his report: only the track titles were right, submixes/returns/
+  masters sat 2 askew) — and the channel list has one more member:
+  the MAIN out pair above the 16 masters ("Out 31/32 <none>",
+  reached at the knob's top). So cmax = track count + 28, the
+  prior counts only the normalTracks slots whose name has a
+  non-space character, and the MPC's own channel texts RECALIBRATE
+  the count at the quiet re-anchor: a settled "Submix 3" at read 48
+  pins 14 tracks (tracks = (28r − 127d)/(127 − r), d = k−1 submix k,
+  k+7 return k, m+11 master m), a "recalibrated N mixer channels"
+  log states it, and the main out's label is "Out 31/32" — the top
+  is reachable and titled for the first time (the V94-era clamp at
+  32 was exactly this top cell of a 4-track project: 4 + 28 + 1 = 33
+  cells).
+- Fine-grid Q-Links (e.g. Cur TRACK on the MPC main screen, 32 tracks in
+  4-position buckets): a dead verification window is readback lag there,
+  not a lost detent — one detent always crosses one bucket. The step
+  escalation (which jumped three tracks per click) and the absolute-mode
+  latch (which then needed four detents per track) are suppressed once the
+  position lattice is confirmed from three observed changes; a confirmed
+  grid also leaves a wrongly latched absolute mode again.
+- Narrow-value protection no longer waits for the 3-observation lattice
+  confirm: the 19:09 field log showed the confirm alone is too fragile —
+  the read stalls broke the observation run while the parameter kept
+  turning, the dead windows ran the raw escalation, and the absolute mode
+  engaged on Cur TRACK, whose SetValue is the 0-based lattice index
+  (cell N = MPC track N+1; SetValue(4) → MPC track 5 = pos 15,
+  SetValue(39) clamped at the lattice top = "Out 31/32"
+  within three clicks). Every observed value-text change now feeds the
+  measured ring travel (qsnap, minimum of all observations, so a constant
+  read lag cannot poison it); any slot whose smallest measured value
+  travel is under the 2-detent gate freezes from the first measured value
+  on — one detent per click, SetPosition nudges after four frozen windows,
+  never an escalation. The generic absolute-mode switch additionally
+  excludes such slots as a belt (any path that still reaches 9x).
+- Frozen-read nudge ladder: the 19:25 field log showed Cur TRACK drops
+  every upward write (Twist of any size and SetPosition alike) while
+  downward ones apply instantly, so a read-anchored nudge can retry the
+  same target forever. The first two nudges stay idempotent (a transient
+  freeze still heals with one value), then the target escalates one
+  value per failure up to four (an undershooting compressed lattice
+  still crosses the next bucket), and after six failed nudges the
+  writes are dead for good — the nudging pauses with a single log hint
+  ("the MPC ignores writes here, the native knob still moves it").
+  Any real move re-arms the ladder; a bank change resets it.
+  V97 sharpens the target itself: Cur TRACK quantizes SetPosition and
+  no-ops a set that lands back in the CURRENT value cell (3.00 and
+  7.00 from "Ganzes Stuck" no-oped, 4.00 from "Nouvel reg" landed
+  "Ganzes Stuck" twice), and the value reads sit one position under
+  their cell start — so every nudge now overshoots the next value by
+  one position, which crosses the cell boundary from any target while
+  staying invisible on continuous parameters. A multi-detent window
+  also scales its nudge with the lost detents (four dropped detents
+  set four values), so fast turning climbs instead of crawling — the
+  19:36 field log showed the one-value nudge reached roughly one
+  value per four windows at best, too slow to climb in practice.
+  V98 corrects two field-log flaws of that target (19:40): a DOWN
+  nudge must stop one position short of the previous read, not one
+  past it (x - gr - 129 wrote 3.00 from pos 7, which floors into
+  "Nouvel reg" — a single down click jumped two tracks down to
+  track 1), and the span must come from qfmx, the largest spacing
+  any lattice confirm ever measured — a span measured on the
+  compressed range end (the 0 <-> 3 edge travels 387 while the
+  interior travels 516) made every interior one-value nudge no-op,
+  leaving one value per three nudge windows. V99 widens that second
+  fix: the lattice confirm alone never fired in the field (19:50:
+  the lagging value text cancels the observation feeds), so qfmx
+  stayed nil and the min-fed qsnap (387 from the range end) kept
+  poisoning every interior nudge — 7.00 no-oped twice from
+  "Ganzes Stuck" and only the lv2 escalation crossed, one value
+  per three nudge windows. qfmx is now fed in parallel to every
+  qsnap feed, capped at 1.5 x qsnap so a coalesced double jump
+  can never inflate it: the session's own descent (or the first
+  landed nudge) teaches the interior span 516, and every lv1
+  nudge crosses from any read. V100 widens the nudge itself: the 19:56
+  field log showed every V99 nudge landed (5.00/8.00/12.00/16.00/20.00
+  each +1 value, no reversion) but the read only shows a landing 1-3 s
+  later, and the nudge carried just the LAST window's detents — so
+  single-click turning delivered one value per four clicks at any
+  pace. The nudge now restores EVERY detent the frozen run lost:
+  each frozen window accumulates its dropped detents (qfzA), the
+  nudge consumes the whole count in one SetPosition, and a landing
+  re-seeds it with the landing window's own dropped twist — one
+  value per click on average, at any turning speed, on any slot
+  whose twists actually land (a native move clears the count, so
+  lagging slots never double-deliver). V101 replaces the chase on
+  CURRENT TRACK altogether: the 20:07 field log proved the
+  mechanism (the accumulated nudges 13/17/33 all landed, 0 ->
+  Submix 4) but also its ceiling — the MPC drops whole bursts of
+  upward twists there while downward ones land instantly, the
+  read trails by seconds and flickers mid-burst, and ~22 turned
+  detents delivered 8 values. CURRENT TRACK's SetValue is the lattice
+  index though (0-based: cell N = MPC track N+1), so
+  the knob becomes an absolute selector: no twist is forwarded at
+  all, every detent steps a shadow cell (33 cells: read 0, then 3,
+  7, 11, ..., 4*cell - 1), the E16 shows the target track at once,
+  and ONE SetValue lands it ~250 ms after the turn rests. Open
+  loop, no escalation, no absolute mode; a long-quiet read
+  re-anchors the shadow so an external selection on the MPC
+  screen always wins, and cell 0 goes through SetPosition 0
+  (SetValue(0) is unprobed, sets always landed). The fine-grid
+  nudge machinery stays for every other narrow parameter. V102
+  fixes the selector's "sometimes a cell is skipped" (field
+  report): the shadow re-anchored on the read already 2 s into a
+  rest, right inside the read's 1-3 s landing lag — a short
+  pause yanked the shadow back to the OLD cell and the next
+  detent landed from the wrong base. The shadow now anchors on
+  the read only at the first turn and after a bank change; the
+  quiet-time re-anchor (5 s, settled truth) is the poll loop's
+  job alone, so the last written target is always the base of
+  the next turn.
+- Fine-grid freeze recovery: when the readback stays frozen for four
+  consecutive dead windows the twists are being dropped (18:46 field log
+  — Cur TRACK hung at "Ganzes Stuck" for ten-plus clicks). Sets still
+  apply while twists are dropped (both SetPosition probes moved the
+  parameter instantly), so the slot nudges exactly one value in the turn
+  direction via SetPosition, read-anchored and idempotent, and the step
+  never leaves one detent. The grid itself stays: V93 dropped it and
+  escalated instead, which the 18:56 field log rejected — transient
+  freezes hit that threshold constantly, the 3x twists jumped values,
+  and the recovery path reached the absolute mode, whose SetValue does
+  not even use position semantics on Cur TRACK (SetValue(32) jumped to
+  Out 31/32 at the lattice top). The fine grid also survives a visit to a range
+  end now: the value lattice compresses there (3 -> 0 -> 3 is spacing
+  3, not 4), which used to clear the grid and open the same poison
+  absolute-mode path. The nudge itself learns two guards in V103: the
+  09:32 field log showed the PLAYHEAD read creeping one position
+  behind its own clock while every write landed, the creep confirmed
+  a bogus "fine grid" (129 ring units) off slow turning, and the first
+  fast coalesced burst stalled the read long enough for the
+  accumulated nudge to throw the playhead bars past the knob while
+  its twists were delivering fine. A PLAYHEAD slot never counts a
+  frozen window now, and a value-text change re-arms the frozen run
+  everywhere: a delivering parameter (its texts change) can never
+  fire a stale accumulated nudge, while a true Cur TRACK drop keeps
+  its behaviour (its texts freeze for the whole dropped burst). V104
+  completes the playhead: its twist goes through RAW, because the
+  read counts bars while the twist scale is 3.53 units per bar -- the
+  read-clamped target shrank the down twist to zero near the sequence
+  floor (09:47: -3.53, -3.0, -2.0, -1.0, -1.0, 0.0) and the scrub
+  decelerated and died mid-bar at 1:4:72 while the knob kept turning.
+  The MPC's own handler clamps at the sequence ends; every parameter
+  whose read is its value keeps the clamp. V105 tunes the feel: one
+  revolution spans the whole sequence (one twist of mx/nst units moves
+  the playhead exactly one bar, field-proven and linear, so the generic
+  step crossed only 36 of the 128 bars per revolution and a full pass
+  needed 3.5 revolutions; the playhead step is (mx + 1)/36 bars per
+  detent now), and the bank-change sweep sets the playhead's scale at
+  once (its read IS one position per bar): the undetected-scale mapping
+  rendered bar 2 as a 100% ring flash on the first bars. V106 corrects
+  the step's premise: the MPC scales the playhead's twist unit with the
+  sequence length S (v units move v*1296/(127*S) bars -- the 10:02 log
+  at BARS 126: 12.54 units = 1.016 bars, one fine detent 1.568 units =
+  48 ticks), so V104's 3.53 fit only a 36-bar and V105's 12.54 only a
+  128-bar sequence; both felt like one bar per detent because the
+  sequences grew by the same factor as the step, and V105's "one
+  revolution spans the whole sequence" changed nothing in feel. The
+  step reads S live from the loop model now (fallback 128 bars): one
+  bar per detent at ANY sequence length. And fine detents stop on
+  whole beats: the old fixed step/8 walked the playhead in 48-tick
+  half-beat steps, so a scrub that landed mid-beat could never reach a
+  beat boundary again. One fine detent parses the settled
+  [bar : beat : tick] value text and moves exactly one beat in the turn
+  direction -- a start mid-beat first snaps to the boundary -- while an
+  unparsable text keeps the old fixed fallback. V107 corrects the law's
+  unit: the 10:22 field log (a 1489-bar sequence) showed the twist moves
+  READ POSITIONS, not bars -- v units move v*1296/(127*S) positions and
+  the 0..127 read spans max(S,128) bars: the 128-bar timeline 1:1 on
+  short sequences, the WHOLE sequence beyond (position 127 sat at bar
+  1489). So V104's 3.53 fit only 36-bar reads, V105's 12.54 only 128-bar
+  reads, and V106's bar-scaled step turned one detent into ~41 bars on
+  the long read. The step is mx/nst positions per detent again (one
+  revolution spans the whole read at ANY sequence length, like every
+  other parameter; the unit 127*S/1296 reads S live, fallback 128), and
+  the beat snap twists with the ONE-BAR unit 127*min(S,128)/1296, so a
+  fine detent still crosses exactly one beat even on the long read
+  where V106's S-scaled step jumped ~11 beats per fine detent. V108
+  corrects the unit again, from the 10:39 field log (the 1489-bar
+  sequence): the device has a TWIST FLOOR -- one unit moves
+  max(24, 1296*384/(127*S)) ticks, the S-scaled unit up to ~163 bars and
+  1/16 bar (24 ticks) beyond, so a bar costs min(127*S/1296, 16) units.
+  V107's one-bar 12.54 moved only ~75 of the 96 beat ticks there and
+  the fine detents stopped on [x : y : 24] every other click (two
+  detents per beat), while the coarse 514.75 made 12,360 instead of
+  15,883 ticks per detent (48 detents per pass). The step counts WHOLE
+  BARS again -- max(S, mx+1)/nst per detent in that unit, one
+  revolution spans the whole read exactly (the 36th detent clamps at
+  the end) -- and the beat snap twists INTEGER units on the capped
+  scale: one beat is exactly 4 units, a mid-beat snap 1 to 3, so every
+  fine detent lands on a whole beat at ANY sequence length. V109
+  corrects the law one final time, from the 10:50 and 10:51 field logs
+  (BARS 126 and 1489 in one session): the S-scaled unit and the
+  163-bar floor of V104-V108 were analysis artifacts -- ONE twist unit
+  is a flat 24 ticks = 1/16 bar at EVERY sequence length (the 43.9012
+  coarse at BARS 126 moved 1,056 ticks = 44 units, the 661.78 coarse at
+  BARS 1489 moved 15,888 ticks = 662 units), and the read spans the
+  SEQUENCE itself (position 127 = [S:4:72] at BARS 126 too), not the
+  128-bar timeline. The step counts sequence bars in that flat unit --
+  ceil(S*16/nst) INTEGER units per detent (the device rounds twists to
+  whole units, an integer step never gets rounded): BARS 36 = 16 units
+  = one bar per detent (the original feel), BARS 126 = 56, BARS 1489 =
+  662 (identical to the verified field behaviour). The beat snap twists
+  with the same flat unit: dtk/24 is always an INTEGER 1..4 (one beat =
+  exactly 4 units), so a mid-beat snap never rounds again -- V108's
+  S-scaled beat (3.0868) landed on 3 device units = 72 ticks and the
+  fine detents stuck on [x : y : 24].
+- Fine-grid diagnostics now report the true unit: ring units and detents
+  per value ("fine grid (516.0 ring units, 1.1 detents per value)")
+  instead of the misleading "positions per value" (516 was the 14-bit ring
+  travel of one Cur TRACK bucket, not MPC positions).
+- CURRENT TRACK selector (V112): the 11:50 field log rewrote the lattice
+  model — the parameter walks the WHOLE mixer channel list: the
+  sequence's tracks, then 8 submixes, 4 return tracks, 16 master
+  buses (SetValue(14) = "Submix 1" with 14 tracks, SetValue(25) =
+  "Return 4", SetValue(32) = "USBOut13/14", the top "Out 31/32" =
+  master 16), value N = mixer channel N+1, and the read is
+  v * 127 / cmax with cmax = channel count - 1. The V94-era "4
+  positions per value, clamp at 32" was an artifact of that day's
+  channel count (5 tracks + 28 = 33 values, 127/32 rounds to 4), not
+  a constant — which is why the anchor sat two cells off. The channel
+  count is now derived at the anchor from the sequence's existing
+  normalTracks slots (up to 16, longer sequences undercount) plus the
+  fixed 8 + 4 + 16, and the debug log states it ("42 mixer channels,
+  cell N from read R"). The title labels name the channel class —
+  "Trk n", "Submix n", "Return n", "USB Out p/q" (master m = USB pair
+  2m-1/2m) — instead of counting everything as tracks (Jonas'
+  explicit request), so "Trk -1"/"Trk 0" can no longer appear. The
+  V111 two-detents-per-track carry is gone again ("war auch nicht
+  so"): one detent = one channel, the ends clamp and the wall eats
+  nothing. The bottom stays cell 0 = mixer channel 1 = track 1
+  through SetPosition 0, the top (master 16, "USB Out 31/32") is
+  reachable for the first time — V111's fixed clamp at 32 cut the
+  channel list short of its end.
+- CURRENT TRACK title numbering and stepping (V111): the 11:38 field log
+  proved the selector's lattice is 0-BASED: cell N = MPC track N+1
+  (V110's clamp at cell 1 made the bottom MPC track 2 and cut track 1
+  off), value 0 IS track 1 (its text "Drums" was track 1's name, not a
+  special state; the V94-era "SetValue = 1-based track" was a mislabel
+  the position evidence could never distinguish). Behaviour is back to
+  the proven V109 one (cells 0..32, cell 0 through SetPosition 0), the
+  title shows cell + 1 = the MPC's own 1-based track number (the 11:28
+  log showed the old title one off the MPC's numbering), and TWO
+  detents now step ONE track: the detents bank in a carry, only whole
+  pairs move the cell, so a single stray detent never selects anything;
+  a wall clamp drops the carry so the way back needs no burn-down.
+- Wide-item Q-Links (e.g. Cab IR): a single detent now moves exactly one
+  value. The item width is measured from the first escalated move and then
+  spent directly per click (1 click = 1 value, no dead detents); until the
+  width is known a bounded step ladder bridges the gap. Multi-detent events
+  stay raw, narrow enums and continuous parameters are untouched.
+- Amp/Cab Pack Next: treated as the momentary trigger it is. One detent fires
+  one pack advance, both directions; no step escalation over the always-dead
+  readback, no absolute-mode switch, no SetValue probe dance.
+- Idle log/wire spam: the 2.5 s heal sweep no longer re-sends the last turned
+  slot's full value/name/text streams in idle forever ("full value SENT"
+  every 2.5 s without any interaction).
+- Boolean display text now matches the MPC's own casing ("On"/"Off"), which
+  also ends the duplicate text push after a deliberate turn or push.
+- Range-end log noise: a wide-item single twisted into a wall no longer
+  claims "one click, one value" with Twist 0.0.
+
+### Removed
+- QWATCH field diagnostics (native Q-Link API dumps), the "Q turn arrived"
+  arrival log and the popup-block log: the plugin-parameter write path
+  exists, the evidence phase is over.
+
 ## v1.0.0
 
 First public release. The MPC boot log identifies this build as

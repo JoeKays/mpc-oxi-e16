@@ -94,6 +94,18 @@ resolved to a function on the device (a page-entry crash proved it). All
 Q-Link locals must be explicitly declared; the balance/CI gates do not catch
 scope errors, so review discipline applies (see DEPLOY_TOOLCHAIN).
 
+**L16 — track-scoped parameters name themselves "Track Name (Param)"** `[xv]`
+Insert effects report their TargetName with the track name as a prefix and the
+parameter parenthesised (Amp on track "Audio 004": "Audio 004 (Model)"). The
+shared prefix would key one theme family, leave "(Model)" as the slot label and
+push the track name into the title. *Shipped:* `qnrm()` strips to the last
+balanced group on every display path (labels, theme keys, title); it needs a
+letter in prefix and group (a trailing "(%)" unit stays raw) and by-name
+matching plus the journal keep the raw name. Writing these parameters from
+the E16 is an open item: the `CFG.qwatch` diagnostic dumps raw position, value
+text and raw name of every native Q-Link turn on the Q page, so the write
+path can be built on device evidence.
+
 ## Wire and firmware
 
 **W1 — the E16 MIDI input drops burst tails** `[dv]` A full-page state push in
