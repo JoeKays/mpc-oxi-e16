@@ -1,0 +1,191 @@
+# OXIE16 — OXI E16 ↔ Akai MPC Live III
+
+Turn an **OXI E16** (running the community *e16-launcher* custom firmware) into a
+full 16-encoder control surface for the **Akai MPC Live III**: an 8-page mixer
+remote (volume, pan, sends), a themed Q-Link page with per-group colours, live
+4-character labels, a compact title line, and a per-LED RGB ring renderer
+that the stock firmware simply does not have.
+
+Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
+
+![Lua](https://img.shields.io/badge/language-Lua%205.4-blue)
+![Platform](https://img.shields.io/badge/platform-MPC%20Live%20III%20%2B%20OXI%20E16-orange)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+## Highlights
+
+- **Mixer pages** — 16 tracks × volume, pan, sends 1–4. MPC fader law on the
+  labels (`-inf`, `-6.0`, `+3.5`), pan as `L50 … C … R50`.
+- **Q-Link page** — all 16 MPC Q-Links, one full turn = full parameter range,
+  press+turn = fine (1/8), push toggles booleans, turns cycle multi-value enums
+  (Off/Follow/Page) with a probe ladder for parameters that ignore writes.
+- **Thematic colours** — Q-Links are grouped by the words in their target names
+  (rule set in `PROTOCOL.md`) into a fixed 12-colour palette, assigned in
+  first-appearance order: two different groups never share a colour on the
+  same page.
+- **Ring renderer** — per-LED RGB via the launcher's `ring.*` API: value arcs in
+  the track/parameter colour, a dim zero mark at the bottom seam when a value
+  is 0 (so the colour never disappears), a bipolar pan ring with its zero
+  point at the top seam, red overload flashes, and fully dark rings for
+  unassigned Q-Links.
+- **Title line** — the last turned Q-Link's name and full value in one line
+  (`Spl Dec 100`), rate-limited 12-char full-name/full-value transport.
+- **Evidence-driven core** — every parameter-class decision (Twist vs.
+  SetPosition vs. SetValue) is based on device field logs, never on generalised
+  assumptions. Findings carry evidence tags and are not re-fixed without new
+  device evidence (see `docs/LIMITATIONS.md`).
+
+## Requirements
+
+| Piece | Requirement |
+| --- | --- |
+| MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`az01-launch-MPC` service) |
+| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer) |
+| Link | A working MIDI connection between the two devices (USB or DIN) |
+| Host | Nothing for installation — the release ships ready-to-install files. Only to re-sign the MPC script yourself (different firmware): a machine that can run `build.sh` (see `CONTRIBUTING.md`) |
+
+## Installation
+
+No building, no signing: every GitHub **release** is a single archive,
+`oxie16-vX.Y.Z.zip`. Its root holds exactly the three ready-to-install
+files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
+the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
+unpacked); the readable source and all documentation live in a `docs/`
+subfolder. You need a
+computer only to copy files, and on the MPC a way to run two shell commands
+over SSH. The full deploy reference, including the signing scheme, lives in
+[`docs/DEPLOY_TOOLCHAIN.md`](docs/DEPLOY_TOOLCHAIN.md).
+
+### Step 1 — MPC side (~10 minutes)
+
+1. Download `oxie16-vX.Y.Z.zip` from the latest release and unpack it. Keep
+   `OXIE16.lua` and `OXIE16.ini` together — the `.ini` points at the `.lua`
+   file next to it.
+2. Copy both files to the MPC's device-script directory
+   `MPC Documents/Devices/OXIE16/` (create the folder if it does not exist;
+   field-verified device path: `/nvme/MPC Documents/Devices/OXIE16/`).
+3. If your MIDI port is not named `E16 Launcher MIDI 1`, edit the `input=` and
+   `output=` lines in `OXIE16.ini`. This is safe: the signature covers only
+   the `.lua` file, so the port lines can be edited freely.
+4. Restart the loader and watch it load:
+
+   ```sh
+   systemctl restart az01-launch-MPC
+   journalctl -u az01-launch-MPC | grep OXIE16
+   ```
+
+> **Different MPC firmware?** The shipped `.ini` is signed for the firmware
+> this project is developed on (MPC 3.10.x). The loader refuses a mismatched
+> script **silently** — no log line, no error. If the journal stays quiet,
+> re-sign the pair yourself: `./build.sh` with your firmware binary, about
+> ten minutes ([`CONTRIBUTING.md`](CONTRIBUTING.md)).
+
+### Step 2 — E16 side (~5 minutes)
+
+1. Put the E16 in disk mode and copy `e16mixer.lua` into its `/scripts`
+   folder, then eject.
+2. Start the script from the e16-launcher menu. There is no signing step on
+   the E16 side.
+
+### Step 3 — Connect and boot (the order matters!)
+
+1. Connect the E16 to the MPC (USB is the tested path; DIN works too).
+2. Boot or reboot the **E16 first**, then restart the MPC loader:
+   `systemctl restart az01-launch-MPC`. The MPC binds its MIDI output port at
+   service start — after every E16 reboot, flash or USB-storage visit the
+   link is silently dead until the service restarts again (LIMITATIONS L6).
+3. Verify: the E16 title line shows the page name (not `NO MPC`), and the
+   display slots fill within ~320 ms of turning a page.
+
+### First steps after install
+
+Turn pages on the E16. Page map: `VOL, PAN, FREE, QLNK, SND1..SND4`. Daily
+use: turn an encoder, press+turn for fine, push a Q-Link encoder to toggle
+its boolean (see [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)).
+
+## Architecture
+
+```mermaid
+flowchart TD
+  mpc["Akai MPC Live III<br/>OXIE16.lua device script<br/>(az01-launch-MPC service)"]
+  link["MIDI link<br/>CC-only, Protocol v3<br/>16+1 channels"]
+  e16["OXI E16<br/>e16-launcher firmware<br/>OXIE16 mixer script"]
+  mpc -- "values, names, colours, ring positions" --> link
+  link -- "CC 10/11 turns, CC 99 page, CC 100 heartbeat, CC 127 push" --> mpc
+  link -- "ring.* per-LED RGB, OLED slots + title" --> e16
+  e16 -- "turns / pushes (QDELTA, 1/8 steps, offset 8192)" --> link
+```
+
+Both sides run 20 ms tick loops. The MPC is the state owner on the Q page: it
+polls the MPC Lua API (`pollQ`), pushes state in a drip sweep (one slot per
+tick, ~320 ms for a full page) so the E16's MIDI input never drops burst tails,
+and re-asserts after page entries. The E16 owns nothing but its own rendering
+plus the turn/push events.
+
+## Repository layout
+
+```text
+oxie16/
+├── README.md                     ← this file
+├── LICENSE                       ← MIT
+├── CHANGELOG.md                  ← one entry per release tag (vX.Y.Z)
+├── CONTRIBUTING.md               ← build, sign, verify, test workflow
+├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
+├── src/
+│   └── OXIE16.lua                ← MPC-side device script
+├── script/
+│   └── e16mixer.lua              ← E16-side e16-launcher script
+├── docs/
+│   ├── PROTOCOL.md               ← full CC map, timing, rate limits
+│   ├── LIMITATIONS.md            ← platform limits, evidence tags, workarounds
+│   ├── USER_MANUAL.md            ← operation, ring semantics, troubleshooting
+│   ├── DEPLOY_TOOLCHAIN.md       ← signing, services, release pipeline, CI
+│   └── TESTS.md                  ← the offline test suite and its strategy
+├── tests/
+│   ├── harness.lua, mock_mpc.lua, mock_e16.lua   ← mocked device APIs
+│   ├── test_mpc.lua, test_e16.lua                ← behaviour tests (lua5.4)
+│   ├── static_check.py           ← static contract checks (python3)
+│   └── run_tests.sh              ← all three layers, as CI runs them
+├── tools/                        ← build/sign chain (minify, sign, verify, ini gate)
+└── scripts/
+    ├── check-balance.sh          ← syntax-block balance gate (CI)
+    └── pack-release.sh           ← packs the release zip (CI creates it, the maintainer completes it)
+```
+
+## Documentation
+
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — every CC number, the 14-bit value
+  space, the drip sweep, the display pacing ceilings.
+- [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — what the MPC Lua API, the
+  firmware and the wire cannot do, each with an evidence tag and the shipped
+  workaround.
+- [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) — how to use it on stage.
+- [`docs/DEPLOY_TOOLCHAIN.md`](docs/DEPLOY_TOOLCHAIN.md) — signing, service
+  restarts, GitHub releases and CI.
+- [`docs/TESTS.md`](docs/TESTS.md) — the offline test suite: block balance,
+  static contract checks (the bare-`q` crash class), and behaviour tests
+  against mocked MPC and e16-launcher APIs; CI runs all of it on every push.
+
+## References & credits
+
+This project stands on the shoulders of the Akai MPC controller-scripting
+community and borrows documented findings from:
+
+- [fuzboxz/mpc-launchcontrolxl-mk3](https://github.com/fuzboxz/mpc-launchcontrolxl-mk3) —
+  same Lua controller layer and signing scheme; the `QLINK_ORDER` mapping and
+  the "never verify a write synchronously" doctrine are cross-verified there.
+- [open-mpc/mpc-controllers](https://github.com/open-mpc/mpc-controllers) —
+  platform findings (`package.loadlib`, `scriptVersion` strictness, native call
+  costs), esp. PR #11 and `docs/findings/FINDINGS.md`.
+- [e16-launcher](https://github.com/charlesvestal/e16-sdk-examples) — the E16 custom firmware this project runs on: the Lua script runtime, the `ring.*` per-LED API and the OLED slot model. Installing it: `docs/DEPLOY_TOOLCHAIN.md`.
+
+## Status
+
+Actively developed. The behavior of every parameter class is verified against
+device logs before it is declared fixed; a small number of findings are still
+pending evidence (tracked in LIMITATIONS with `[p?]` tags).
+
+## License
+
+MIT — see `LICENSE`. Custom firmware and device scripting are entirely at your
+own risk; nothing here is affiliated with Akai or OXI.

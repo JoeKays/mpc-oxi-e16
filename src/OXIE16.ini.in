@@ -1,0 +1,8 @@
+[info]
+device=OXI E16
+manufacturer=OXI Instruments
+input=E16 Launcher MIDI 1
+output=E16 Launcher MIDI 1
+script=OXIE16.lua
+scriptVersion=1.0
+checksum=PLACEHOLDER

@@ -1,0 +1,248 @@
+-- test_e16.lua — black-box tests for script/e16mixer.lua through its firmware
+-- callbacks (midi.onCC, controller.onEncoderTurn/Press/Release, page.onInit,
+-- page.onPageChange, system.update) with a mocked e16-launcher API.
+-- Ring expectations: 1 dimmed marker LED per side of the
+-- bottom seam, bipolar PAN at the top seam, unassigned = dark, ZDIM dimming.
+--
+-- Run: lua5.4 tests/test_e16.lua
+
+local here = (arg and arg[0] or ""):match("(.*)[/\\]") or "."
+local H = dofile(here .. "/harness.lua")
+local E = (assert(loadfile(here .. "/mock_e16.lua")))(H)
+
+local function find(name)
+  for _, p in ipairs({ here .. "/../script/" .. name, here .. "/../" .. name }) do
+    local f = io.open(p, "rb")
+    if f then f:close() return p end
+  end
+  error("cannot find " .. name .. " (looked next to tests/)")
+end
+local LUA_E16 = find("e16mixer.lua")
+
+local function fresh(cfg)
+  local m = E.new(cfg or {})
+  m.loadscript(LUA_E16)
+  m.oninit()
+  return m
+end
+
+local function litstr(m, i)
+  local l = m.lit(i)
+  table.sort(l)
+  return table.concat(l, ",")
+end
+
+-- ------------------------------------------------------------------- rings
+
+H.test("page-1 zero: 1 dimmed marker LED each side of the bottom seam", function()
+  local m = fresh()
+  m.setvalue(0, 0)
+  H.eq(litstr(m, 1), "1,16", "the zero marker")
+  H.triple(m.led(1, 1), { 0, 12, 2 }, "marker at ZDIM (mdim), DEFCOL 0,255,51")
+  H.triple(m.led(1, 16), { 0, 12, 2 }, "marker on the other side")
+end)
+
+H.test("page-1 value 455: the first LED above the dead zone", function()
+  local m = fresh()
+  m.setvalue(0, 455)
+  H.eq(litstr(m, 1), "1", "one step up from zero lights LED 1")
+  H.triple(m.led(1, 1), { 0, 25, 5 }, "full arc brightness (dim), not marker")
+end)
+
+H.test("PAN is bipolar at the top seam (Builds Y-Y3)", function()
+  local m = fresh()
+  m.page(2)
+  m.setvalue(0, 8191)
+  H.eq(litstr(m, 1), "8,9", "centre: first left and right of the seam")
+  H.triple(m.led(1, 8), { 0, 12, 2 }, "centre runs dimmed")
+  m.setvalue(0, 8192)
+  H.eq(litstr(m, 1), "8,9", "8192 is centre too")
+  m.setvalue(0, 0)
+  H.eq(litstr(m, 1), "1,2,3,4,5,6,7,8", "hard left: the whole left half")
+  m.setvalue(0, 16383)
+  H.eq(litstr(m, 1), "9,10,11,12,13,14,15,16", "hard right: the whole right half")
+end)
+
+H.test("overload flash: the whole ring red, 30 ticks", function()
+  local m = fresh()
+  m.flash(1)
+  for led = 1, 16 do
+    H.triple(m.led(1, led), { 25, 0, 0 }, "LED " .. led .. " red (dim 255)")
+  end
+  m.ticks(29)
+  H.triple(m.led(1, 8), { 25, 0, 0 }, "still flashing at tick 29")
+  m.ticks(2)
+  -- the page-1 zero marker sits at LEDs 1 and 16 (the bottom seam), NOT at 8
+  -- (that is the PAN centre) -- the first draft checked 8 and failed
+  H.triple(m.led(1, 1), { 0, 12, 2 }, "back to the zero marker when the flash ends")
+  H.triple(m.led(1, 16), { 0, 12, 2 }, "the marker on the other side of the seam")
+  H.triple(m.led(1, 8), { 0, 0, 0 }, "and LED 8 dark again: only the marker is lit")
+end)
+
+H.test("unassigned Q-Link stays completely dark", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "    ")           -- an all-space label: this bank has nothing here
+  H.eq(litstr(m, 1), "", "all 16 LEDs off, no zero marker in a made-up colour")
+  m.setvalue(0, 8000)         -- the MPC is the master on the Q page
+  H.eq(litstr(m, 1), "", "a ring value does not light an unassigned slot")
+end)
+
+H.test("assigned Q slot: label, value text, thematic colour", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "Filt")
+  m.text(0, "50% ")
+  H.eq(m.slots[1], "50%", "the value text replaces the label after a change")
+  H.triple(m.led(1, 1), { 0, 12, 12 }, "zero marker in the QCOL fallback cyan")
+  m.colour(0, 0, 255, 255)    -- the MPC's thematic colour (RGB >> 1 on the wire)
+  H.triple(m.led(1, 1), { 0, 12, 12 }, "marker follows the thematic colour")
+end)
+
+-- ------------------------------------------------------------------ titles
+
+H.test("title: full name + full value of the last turned slot", function()
+  local m = fresh()
+  m.page(4)
+  m.fullname(0, "Time Cor")   -- slot 0 on the wire = E16 encoder 1 (lastq)
+  m.turn(1, 1, 4)
+  m.ticks(1)                  -- the turn's own value pair goes out first
+  H.eq(m.value(0), 8200, "one detent = 8/8 steps = 8192 + 8")
+  m.text(0, "100")            -- the 4-char value text, as the MPC drip pushes it
+  m.fullvalue(0, "100")
+  m.ticks(4)                  -- tk reaches a multiple of 5
+  H.eq(m.title(), "Time Cor 100", "name and value in ONE line; the value keeps the whole text")
+end)
+
+H.test("a fresh 4-char label drops the stale full name", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "Filt")
+  m.fullname(0, "Old Param")
+  m.name(0, "NewP")           -- bank change: the label changed
+  m.text(0, "100")
+  m.fullvalue(0, "100")
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "NewP 100", "the stale full name must not survive the label")
+end)
+
+H.test("an EMPTY full name must not block the label fallback", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "Filt")
+  m.fullname(0, "            ")   -- 12 spaces: the API has no name
+  m.text(0, "100")
+  m.fullvalue(0, "100")
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "Filt 100", "empty string is truthy in Lua; the label takes over")
+end)
+
+H.test("the title budget is 15: the launcher throws at 16+", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "EvMo")
+  m.fullname(0, "Ev Mode1")
+  m.text(0, "ONE-")
+  m.fullvalue(0, "ONE_SHOT")   -- decodes to ONE-SHOT, matches the cut
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "Ev Mod ONE-SHOT", "the name is trimmed to fit, the value keeps priority, exactly 15 chars")
+end)
+
+H.test("a stale full value must not override the fresh 4-char cut", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "EvMo")
+  m.text(0, "LOOP")            -- the sweep's last 4-char push
+  m.fullvalue(0, "LOOP")       -- one stream completed: valfull[1] = "LOOP"
+  m.turn(1, 1, 4)
+  m.ticks(5)
+  H.eq(m.title(), "EvMo LOOP", "a full value that matches the cut may speak")
+  m.text(0, "ONE-")            -- he turns to ONE-SHOT: the fresh cut wipes the cache
+  m.ticks(5)
+  H.eq(m.title(), "EvMo ONE-", "the stale valfull must not override the fresh cut")
+  m.fullvalue(0, "ONE_SHOT")  -- the lone retry stream (sweep-end pend): hyphen escaped on the wire
+  m.ticks(5)
+  H.eq(m.title(), "EvMo ONE-SHOT", "the escaped '_' decodes back to '-' and heals the title")
+end)
+
+H.test("a garbled full value falls back to the fresh cut (hyphen lost on the wire)", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "EvMo")
+  m.text(0, "ONE-")
+  m.turn(1, 1, 4)
+  m.fullvalue(0, "ONESHOT")    -- the hyphen char never arrived on the wire
+  m.ticks(5)
+  H.eq(m.title(), "EvMo ONE-", "the mismatch does not match the cut, so the cut speaks")
+end)
+
+H.test("no MPC: heartbeat out, NO MPC title after 150 ticks", function()
+  local m = fresh()
+  m.ticks(160)
+  H.eq(m.title(), "NO MPC 0", "the idle alarm overrides the title")
+  H.eq(m.cccount(100), 4, "heartbeats at tk 1, 51, 101, 151")
+end)
+
+-- ------------------------------------------------------------------ inputs
+
+H.test("turns drip out one value pair per encoder per tick", function()
+  local m = fresh()
+  m.turn(1, 1, 1)
+  m.turn(1, 1, 1)             -- two detents inside one tick
+  m.ticks(1)
+  H.eq(m.value(0), 910, "2 x GAIN 455 coalesced into ONE pair")
+  H.eq(m.cccount(10, 0), 1, "exactly one CC 10")
+  H.eq(m.cccount(11, 0), 1, "exactly one CC 11")
+  H.eq(m.slots[1], "-44", "the dB label for 910")
+end)
+
+H.test("OWN window: pages 1-2 ignore the echo for 15 ticks", function()
+  local m = fresh()
+  m.page(2)
+  m.setvalue(0, 4000)
+  H.eq(litstr(m, 1), "4,5,6,7,8", "echo applies while idle")
+  m.turn(1, 1, 2)
+  m.setvalue(0, 10000)        -- the MPC's echo inside the OWN window
+  H.eq(litstr(m, 1), "5,6,7,8", "the echo was swallowed, the ring keeps the turn")
+  m.ticks(15)
+  m.setvalue(0, 10000)
+  H.eq(litstr(m, 1), "9,10", "after OWN ticks the echo applies again")
+end)
+
+H.test("push on the Q page sends CC 127, a fine turn does not", function()
+  local m = fresh()
+  m.page(4)
+  m.press(17)
+  m.release(17)
+  H.eq(m.cccount(127), 1, "press-release toggles")
+  H.eq(m.lastcc(127), 0, "encoder 1 = index 0")
+  m.press(17)
+  m.turn(1, 1, 4)             -- held + turn: fine, not a toggle
+  m.release(17)
+  H.eq(m.cccount(127), 1, "a fine turn must not toggle")
+end)
+
+H.test("page.onPageChange announces the page on CC 99", function()
+  local m = fresh()
+  m.env.page.onPageChange(1, 5)
+  H.eq(m.lastcc(99), 4, "page 5 -> value 4")
+end)
+
+H.test("without ring.*: the leds.updateByIndex fallback with quantised colour", function()
+  local m = fresh({ has = function() return false end })
+  m.setvalue(0, 455)
+  local found = false
+  for _, c in ipairs(m.ledcalls) do
+    if c.i == 1 and c.v == 455 then
+      found = true
+      -- DEFCOL {0,255,51}: (0>>5)<<4 | (255>>5)<<2 | (51>>6) = 28
+      H.eq(c.c, 28, "launcher palette index for the default colour")
+    end
+  end
+  H.eq(found, true, "the fallback path drew the value")
+end)
+
+H.run()

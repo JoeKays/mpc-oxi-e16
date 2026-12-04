@@ -1,0 +1,25 @@
+# Firmware images and extracted binaries (never commit; see CONTRIBUTING.md)
+*.img
+*.bin
+
+# Device .ini files carry device-specific port names; commit the template only
+*.ini
+
+# Build outputs — never committed: the signed artifacts reach users only
+# through the GitHub release upload, the salt never enters the repo
+build/
+
+# Development artifacts (local paths)
+firmware/
+old/
+lua-5.4.0_Win64_bin/
+MPC-from-image
+E16Mixer.oxie16
+
+# Local build wrapper (machine-specific paths, local-only)
+build_sign.sh
+
+# Release packing output
+release/
+*.sign
+salt*

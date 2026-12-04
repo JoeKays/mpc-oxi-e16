@@ -1,0 +1,49 @@
+# .github/workflows/ci.yml
+name: ci
+on:
+  # No paths filter, on purpose: a bare tag push (git push origin vX.Y.Z)
+  # carries no changed files, and a paths filter would skip the WHOLE
+  # workflow — tests and the release job alike. CI is cheap; a skipped
+  # release is not.
+  push:
+  pull_request:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.4 and luacheck
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 lua-check
+      - name: Syntax-block balance gate
+        run: bash scripts/check-balance.sh src/OXIE16.lua script/e16mixer.lua
+      - name: Offline test suite (mocked MPC and E16 APIs)
+        run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua
+      - name: Static contract checks
+        run: python3 tests/static_check.py src/OXIE16.lua script/e16mixer.lua
+      - name: luacheck (unexpected globals are the bare-q class)
+        run: luacheck src/OXIE16.lua script/e16mixer.lua
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack release (source, E16 script, docs)
+        run: bash scripts/pack-release.sh "${GITHUB_REF_NAME}"
+      - name: Create or update the GitHub release
+        run: |
+          # idempotent: force-pushed/re-created tags must not dead-end here.
+          # This zip still lacks the signed MPC pair (the salt is not in CI);
+          # the maintainer clobbers the same asset with the complete zip
+          # right after: gh release upload vX.Y.Z release/oxie16-vX.Y.Z.zip --clobber
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "release/oxie16-${GITHUB_REF_NAME}.zip" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "release/oxie16-${GITHUB_REF_NAME}.zip" \
+              --title "${GITHUB_REF_NAME}" \
+              --notes-file release/"${GITHUB_REF_NAME}"/docs/RELEASE_NOTES.md
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
