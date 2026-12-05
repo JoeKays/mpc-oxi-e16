@@ -54,6 +54,27 @@ awk -v t="## ${tag}" '
 # file — the pair in the complete zip, RELEASE_NOTES.md included — but
 # never themselves
 ( cd "$rel" && find . -type f ! -name 'SHA256SUMS.txt' | sort | xargs sha256sum > SHA256SUMS.txt )
+# PRIVACY GATE (the v1.0.1 lesson: personal references shipped inside the
+# release docs): before anything is zipped, every packed file is grepped
+# against the LOCAL pattern list privacy-patterns (gitignored, like the
+# salt it never enters the repo; copy it from privacy-patterns.example
+# and add your own identifiers, one per line). A hit ABORTS the pack --
+# scrub the source files and re-run. No pattern file = a loud warning,
+# never a silent pass
+if [ -f privacy-patterns ]; then
+  pats=$(mktemp)
+  grep -v '^[[:space:]]*$' privacy-patterns > "$pats"   # a blank pattern line would match EVERY line
+  if hits=$(cd "$rel" && grep -rniF -f "$pats" . 2>/dev/null); then
+    echo "pack-release: PRIVACY ABORT — personal identifiers in the packed files:" >&2
+    echo "$hits" >&2
+    rm -rf "$rel"
+    rm -f "$pats"
+    exit 1
+  fi
+  rm -f "$pats"
+else
+  echo "pack-release: WARNING — no privacy-patterns file, the privacy gate is OFF (copy privacy-patterns.example)" >&2
+fi
 # zip via python3 stdlib: no zip binary needed (Windows machines have none)
 python3 - "$rel" "$zip" <<'PY'
 import os, sys, zipfile

@@ -86,6 +86,7 @@ local pg, tk, alive, title, shown = 1, 0, 0, nil, nil
 local namefull, nfi, nfx, lastq = {}, nil, "", nil   -- full Q-Link names (CC 101..113), the last turned encoder
 local valfull, vfi, vfx = {}, nil, ""                -- full Q-Link value texts (CC 81..93; NOT 114..126: the
                                                     -- chain-mode range CC 120..127 never reaches the script)
+local valfullExp = {}                               -- V118: tick when a held valfull turns stale (anti-flutter)
 
 local function text(p, x)                       -- label text for value x on page p, at most 4 characters
   if p == 1 then                                -- MPC fader law: dB = 40 log10(gain) + 6
@@ -245,6 +246,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       vfx = vfx .. string.char(math.max(32, math.min(126, vb)))
       if d1 == 93 then
         valfull[vfi + 1] = vfx:gsub("%s+$", "")
+        valfullExp[vfi + 1] = nil                    -- V118: the stream landed, the held text is confirmed
         vfi = nil
       end
     end
@@ -304,7 +306,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
           -- what it has), so its cached text is stale from the old bank.
           -- Drop it: an unassigned Q-Link stays completely dark, no zero
           -- mark in a made-up colour
-          if not t:match("%S") then qt[ch + 1] = ""; valfull[ch + 1] = nil end
+          if not t:match("%S") then qt[ch + 1] = ""; valfull[ch + 1] = nil; valfullExp[ch + 1] = nil end
         end
       else nm[ch + 1] = putChar(nm[ch + 1], d1 + 1, d2 or 0) end
       if pg ~= FREE then draw(ch + 1) end
@@ -327,11 +329,16 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       if t ~= qt[ch + 1] then
         show[ch + 1] = SHOW
         -- the 4-char text is ALWAYS the fresher source (the MPC rate-limits
-        -- the full one to 10 ticks): drop the stale full text, the title then
-        -- shows the same value as the slot instead of an older one. The next
-        -- full-text push (with the turn's settle or the state sweep) refills
-        -- it.
-        valfull[ch + 1] = nil
+        -- the full one to 10 ticks) -- but DO NOT drop the full text on the
+        -- spot (V118): the left-aligned title bar makes the 20-60 ms Cut
+        -- flash on every single detent plainly visible (the title flickered
+        -- between "Submix 1" and "Sub1" with every turn). HOLD the last full
+        -- text as PROVISIONAL: the turn's own stream (sendFullValue rides
+        -- every applyQ detent on the MPC side) lands within a few ticks and
+        -- confirms it. If the stream never comes (lost stream, bank change)
+        -- the 40-tick expiry (800 ms) demotes it to stale and the fresh cut
+        -- takes over -- the old guard's job, just delayed
+        valfullExp[ch + 1] = tk + 40
       end
       qt[ch + 1] = t
       draw(ch + 1)
@@ -459,19 +466,27 @@ local function upd()
       -- overrode "ONE-" because the hyphen never made it onto the wire).
       -- "" means the MPC deliberately sent an empty name -- the
       -- selector's marker (V115). Found by the first real test_e16 run
+      -- V118: a provisional full text (its confirm stream is still on the
+      -- wire after a turn) may speak too -- the anti-flutter hold, tk+40
+      local prov = (valfullExp[lastq] or 0) > tk
       local usef = v1t ~= "" and qtc ~= "" and (v1t:sub(1, #qtc) == qtc
+          or prov
           or (n1 ~= nil and (n1:gsub("^%s+", ""):gsub("%s+$", "")) == "" and qn4 ~= ""))
       local vv = usef and v1t or qtc
-      -- THE LAUNCHER THROWS AT 16+ CHARACTERS (rt_api_out.c "title too long",
-      -- buffer g_title[16] in port_e16.c): every longer paint dies inside the
-      -- pcall and the row freezes at its last fitting paint ("Ev Mode1 =DADSR"
-      -- = 15 still fits, "Ev Mode1 =ONE-SHOT" = 18 throws every 250 ms).
-      -- The VALUE keeps
-      -- priority, the NAME is trimmed to whatever is left of the 15.
-      local m = 15 - #vv - 1
+      -- THE LAUNCHER THROWS AT 21+ CHARACTERS since the V118 firmware patch
+      -- (rt_api_out.c len > 20, buffer g_title[21] in port_e16.c; V115's cap
+      -- was 15 and its title bar drew the string CENTERED -- the patch
+      -- draws it left-aligned, the title is the mixer's main display):
+      -- every longer paint dies inside the pcall and the row freezes at
+      -- its last fitting paint. The VALUE keeps priority, the NAME is
+      -- trimmed to whatever is left of the 20. DEPLOY ORDER: this budget
+      -- REQUIRES the patched firmware -- running this script on the OLD
+      -- launcher freezes the title row (a 16+ char setTitle throws every
+      -- 250 ms)
+      local m = 20 - #vv - 1
       if #nm > m then nm = nm:sub(1, m < 0 and 0 or m):gsub("%s+$", "") end
       s = nm ~= "" and nm .. " " .. vv or vv
-      if s == "" then s = nil else s = string.sub(s, 1, 15) end
+      if s == "" then s = nil else s = string.sub(s, 1, 20) end
     end
     -- the fallback until the first turn: page name (or NO MPC) + the live
     -- receive counter. No build-marker prefix: the title row is prime
@@ -519,7 +534,7 @@ function page.onInit()
     slots.update(2, launcher.has("midiin") and "min1" or "min0")
     slots.update(3, launcher.has("ring") and "rng1" or "rng0")
   end
-  print("E16 mixer script (CCVF 81, hyphen decode, 15-char title)")
+  print("E16 mixer script (CCVF 81, hyphen decode, 20-char title, needs the V118 firmware patch)")
   local ok, err = pcall(midi.listen, { cc = true })
   if not ok then showErr("listen " .. tostring(err)) end
   sendCC(15, 99, pg - 1)

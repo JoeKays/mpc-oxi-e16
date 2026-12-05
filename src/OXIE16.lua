@@ -292,7 +292,7 @@ for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "qresend", "lastTog"
   "qpreS", "qacc", "qlastp", "qabs", "qtgt", "qhold", "qknown", "qchk", "qclamp", "qclUp",
   "qenum", "qbcAt", "qnorm", "qposp", "qsetp", "qinrt", "qtwst", "qnoop", "qkind", "qppbAt",
   "qevAt", "qkAt", "qdbgl", "qdbgt", "qbsend", "qaccAt", "qbars", "qboff", "qcap", "qsnap", "qaccW", "qwide", "qdcN", "qd8", "qescU", "qdead", "qvsrc",
-  "qfullAt", "qvalAt", "qvalPend", "qtextPend", "qnamePend", "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg",
+  "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend", "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg",
   "qg1", "qg2", "qg3", "qfine", "qfmx", "qfzN", "qfzX", "qfzF", "qfzS", "qfzA", "qplay", "qsel",
   "qselT", "qselW", "qselAt", "qselM" }) do Q[f] = {} end
 -- Field docs, all per Q-Link (Q.<name>[k], k = 0..15):
@@ -335,6 +335,8 @@ for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "qresend", "lastTog"
 --   qvsrc = how the value string was read ("prop"/"func")
 --   qfullAt/qvalAt = last tick a full name / a full value text was sent (rate limit)
 --   qvalPend = a rate-limited-off full value text is pending; the tick flush sends it
+--   qvalFresh = that pend is OUR OWN fresh display text (a detent/settle): the flush
+--               bypasses the 200 ms rate limit, the title must not lag the encoder text
 --   qtextPend = the sweep end re-pushes the title slot's 4-char text; its LONE flush
 --   makes the E16's qt-cache wipe land (only an arriving, changed 4-char text wipes
 --   valfull -- a push that rides a burst tick never arrives)
@@ -934,8 +936,17 @@ local function sendFullName(k)                        -- the full target name of
   return true                                         -- a 13-CC stream went out this tick
 end
 
-local function sendFullValue(k)                        -- the full value text (e.g. "1:1:00"), not the 4-char cut
-  if wireCC > 0 or tick - (Q.qvalAt[k] or -1000) < 10 then -- ONLY on an empty wire, at most once every 200 ms
+local function sendFullValue(k, fresh)                  -- the full value text (e.g. "1:1:00"), not the 4-char cut
+  -- fresh (V118, day-3): OUR OWN display text from a detent or a settle.
+  -- The 200 ms rate limit exists for the MPC's lagging polled texts (a
+  -- stream storm mid-turn), but it is exactly what made the TITLE lag
+  -- the encoder text: the 4-char cut rides every detent, the stream
+  -- came 200 ms later at best, and the E16's anti-flutter hold bridged
+  -- the gap with the OLD value (the user: "den titel text nicht dem
+  -- encoder text hinterherhinken"). A fresh send bypasses the rate
+  -- limit -- the wire rules stay: the stream rides a LONE drip-free
+  -- tick, the pend flush picks it up within a tick or two
+  if wireCC > 0 or (not fresh and tick - (Q.qvalAt[k] or -1000) < 10) then -- ONLY on an empty wire, at most once every 200 ms (a fresh text goes out as soon as the wire is free)
     -- a suppressed send LOSES the text: the E16 drops its cached full value
     -- whenever the 4-char one changes, and the 4-char text rides every
     -- sweep -- so after a turn burst the title fell back to the 4-char cut
@@ -943,6 +954,7 @@ local function sendFullValue(k)                        -- the full value text (e
     -- it; the tick flush in qsweepTick sends it as soon as the wire is empty
     -- and the rate limit allows
     Q.qvalPend[k] = true
+    Q.qvalFresh[k] = fresh or nil    -- a suppressed fresh text keeps its bypass in the flush
     if CFG.debug and k == lastTurn and tick - qdbg2At > 20 then
       qdbg2At = tick
       log(string.format("Q-Link %d: full value queued (busy wire or rate limit) [%s] (tick %d)", k + 1, tostring(Q.qtxt[k]), tick))
@@ -950,6 +962,7 @@ local function sendFullValue(k)                        -- the full value text (e
     return false                                      -- suppressed, no stream went out
   end
   Q.qvalPend[k] = nil
+  Q.qvalFresh[k] = nil
   Q.qvalAt[k] = tick
   local vs
   if Q.qtxt[k] ~= nil and Q.qtxt[k] ~= "" then
@@ -960,6 +973,13 @@ local function sendFullValue(k)                        -- the full value text (e
     vs = tostring(q and qval(q, k) or "")
   end
   vs = vs:gsub("^%s+", ""):gsub("%s+$", "")
+  -- V118 (the user, day-3): a "Bar: n" display text goes to the title as the
+  -- BARE number -- the 4-char text already shows "126" (valtext strips
+  -- the prefix), and the E16 title prioritises this stream, so during a
+  -- turn the title flashed "Bar: 126" and fell back to "126" on settle.
+  -- One text everywhere: no flicker
+  local nb = vs:match("^Bar:%s*(%d+)$")
+  if nb then vs = nb end
   -- SLOT KOSMETIK: the full-value slot is 12 chars and the plugin names are
   -- longer. Order: as-is when it fits; with the spaces squeezed out when
   -- THAT fits ("VOX AC30 BLUE 1" -> "VOXAC30BLUE1", the distinguishing 1/2
@@ -1014,7 +1034,7 @@ local function sendBoolState(k, nv)               -- nv any case of on/off/follo
   -- and flip the display back until the real text lands (off-on-off-on)
   Q.qhold[k] = tick + 20
   sendText(k, valtext(nv))
-  sendFullValue(k)
+  sendFullValue(k, true)
   sendVal(k, Q.qp[k])
   -- the E16 ignores ring values for OWN (15) ticks after a turn: keep
   -- re-pushing until its echo window is over, so the ring cannot stick one
@@ -1158,7 +1178,7 @@ local function qsweepTick()                          -- called from pollQ, once 
       end
     end
     for k = 0, 15 do
-      if Q.qvalPend[k] and tick - (Q.qvalAt[k] or -1000) >= 10 then sendFullValue(k) return end
+      if Q.qvalPend[k] and (Q.qvalFresh[k] or tick - (Q.qvalAt[k] or -1000) >= 10) then sendFullValue(k, Q.qvalFresh[k]) return end
     end
     for k = 0, 15 do
       -- the name pend stays armed until the send really goes out:
@@ -1244,7 +1264,10 @@ local function readQ(full)                              -- full: positions, name
       -- (a stale position from the previous bank, or 0)
       local tb = tonumber(tostring(Q.qtxt[i]):match("Bar:%s*(%d+)"))
       if tb then
-        Q.qp[i] = math.floor((tb - 1) / 127 * FULL + 0.5)
+        -- V118 (the user, 09:51): the ring ALWAYS shows the ABSOLUTE share of
+        -- the bar against the MPC's real BARS maximum 12600 -- the old
+        -- (tb-1)/127 share flashed ~100% right at the sweep (Bar: 126)
+        Q.qp[i] = math.floor(tb / 12600 * FULL + 0.5)
       else
         Q.qp[i] = boolpos(Q.qtxt[i], qposition(i))
       end
@@ -1298,7 +1321,7 @@ local function pollQ()
         Q.qlastp[i] = Q.qp[i]
         Q.qtxt[i] = tostring(vs)
         sendText(i, valtext(tostring(vs)))
-        sendFullValue(i)
+        sendFullValue(i, true)
         sendVal(i, Q.qp[i])
         Q.qbsend[i] = tick + 60
       else
@@ -1310,7 +1333,7 @@ local function pollQ()
         Q.qlastp[i] = Q.qp[i]
         Q.qtxt[i] = ovc
         sendText(i, valtext(ovc))
-        sendFullValue(i)
+        sendFullValue(i, true)
         sendVal(i, Q.qp[i])
         Q.qbsend[i] = tick + 60
       end
@@ -1389,7 +1412,7 @@ local function pollQ()
           Q.qp[i] = rp
           Q.qlastp[i] = rp
           sendText(i, curTCut(c, cm))
-          sendFullValue(i)
+          sendFullValue(i, true)
           sendVal(i, rp)
         end
         -- V115: nothing caches the MPC's own text as a display name any
@@ -1447,7 +1470,7 @@ local function pollQ()
             Q.qp[i] = x
             Q.qlastp[i] = x
             sendText(i, valtext(tv))
-            sendFullValue(i)
+            sendFullValue(i, true)
             sendVal(i, x)
           end
           -- settled and idle: calibrate the pulses per bar once from the MPC
@@ -1493,11 +1516,14 @@ local function pollQ()
           local tv = string.format("Bar: %d", bar)
           if tick - (Q.qevAt[i] or 0) > 8 and tv ~= Q.qtxt[i] then
             Q.qtxt[i] = tv
-            local x = math.floor((bar - 1) / 127 * FULL + 0.5)
+            -- the same ABSOLUTE share as everywhere else on BARS: the
+            -- settled bar against 12600 (a settle that jumped back to
+            -- the old /127 share made the ring bounce after a turn)
+            local x = math.floor(bar / 12600 * FULL + 0.5)
             Q.qp[i] = x
             Q.qlastp[i] = x
             sendText(i, valtext(tv))
-            sendFullValue(i)
+            sendFullValue(i, true)
             sendVal(i, x)
           end
         end
@@ -1553,7 +1579,7 @@ local function pollQ()
             and math.abs(rp - (Q.qtgt[i] or rp)) > 3 then Q.qtgt[i] = rp end
       end
       sendText(i, Q.qsel[i] ~= nil and curTCut(Q.qsel[i], (Q.qselM[i] or curTChannels()) - 1) or valtext(vs))
-      sendFullValue(i)
+      sendFullValue(i, true)
       -- ring: GetPosition can lag or briefly report a wrong value; only push a
       -- position that two consecutive polls agree on. Booleans are the
       -- exception: their ring value comes from the value text itself (no
@@ -1573,7 +1599,11 @@ local function pollQ()
         local tb = tonumber(tostring(vs):match("^Bar:%s*(%d+)"))
         local x
         if tb then
-          x = math.floor((tb - 1) / 127 * FULL + 0.5)
+          -- V118 (the user, 09:51): the ring ALWAYS shows the ABSOLUTE
+          -- share of the bar value against the MPC's real BARS maximum
+          -- 12600 -- at Bar 126 that is 1%, not the ~98% the old
+          -- (b-1)/127 share flashed right after the bank sweep
+          x = math.floor(tb / 12600 * FULL + 0.5)
           if x ~= Q.qp[i] then
             Q.qp[i] = x
             sendVal(i, x)
@@ -1746,7 +1776,7 @@ local function pollQ()
         if x == Q.qlastp[i] and x ~= Q.qp[i] then
           Q.qp[i] = x
           sendVal(i, x)
-          sendFullValue(i)
+          sendFullValue(i, true)
         end
         Q.qlastp[i] = x
       else
@@ -2202,7 +2232,7 @@ local function applyQ(k, x)                             -- x: turn in 1/8 steps,
     Q.qp[k] = rp
     Q.qlastp[k] = rp
     sendText(k, curTCut(c, cm))
-    sendFullValue(k)
+    sendFullValue(k, true)
     sendVal(k, rp)
     if CFG.debug and qdbg < 300 then
       qdbg = qdbg + 1
@@ -2303,9 +2333,23 @@ local function applyQ(k, x)                             -- x: turn in 1/8 steps,
       Q.qabs[k] = true
       Q.qbars[k] = true
       Q.qboff[k] = 0        -- observed 12:25: SetValue(1) -> Bar 1, so Bar = value; calibrated from the settled text
-      Q.qmax[k] = 127       -- never the mx=1 fallback: it clamped every target to 1
       local b0 = tonumber(tostring(qval(q, k)):match("Bar:%s*(%d+)"))
       Q.qtgt[k] = math.max(0, b0 - Q.qboff[k])
+      -- never the mx=1 fallback: it clamped every target to 1. But ANY low
+      -- cap cages the knob, three field logs prove it: 13:47 (cap 127 at
+      -- Bar 1489), 13:56 (cap floored at the anchor locked out the next
+      -- bar of a long sequence) and 08:51 (cap 127 again at a SHORT Bar
+      -- 126 anchor: the knob climbed to Bar 127 and noop'd there, one bar
+      -- short of growing the sequence). A bar parameter must always be
+      -- able to climb PAST its anchor -- the value IS the sequence's
+      -- length/position and grows beyond the settled read. The anchor
+      -- itself is the only real boundary: the MPC clamps at its own limit,
+      -- the text stays there, the target pins to it and the noop settles
+      -- after two in-flight credits. The MPC's own BARS maximum is 12600
+      -- (the user, 09:51): the cap IS the real scale -- the ring share via
+      -- qposition scales with it, and no bar target can ever hit it by
+      -- hand anyway (a revolution at L=12600 spans 350 bars per detent)
+      Q.qmax[k] = 12600
       log(string.format("Q-Link %d (%s): bar parameter, text-anchored absolute mode from Bar %d",
           k + 1, tn, b0))
     elseif tn:find("HORIZONTAL SCROLL", 1, true) then
@@ -2372,6 +2416,12 @@ local function applyQ(k, x)                             -- x: turn in 1/8 steps,
       -- itself, turning back works on the first detent, and no clamp
       -- detection is needed at all. The anchor is the sequencer model for the
       -- loop parameters and the MPC value text for the others (BARS).
+      -- V118 (day-3 test run): keep the MPC's lagged value text OFF the
+      -- display too -- pollQ's generic text push overwrote the fresh
+      -- detent display with the one-change-behind text a tick later (the
+      -- title flashed back to the old bar and the ring to its share);
+      -- the settle branch re-anchors on the truth once the knob rests
+      Q.qhold[k] = tick + 40
       Q.qevAt[k] = tick
       local rp
       if Q.qkind[k] then
@@ -2382,7 +2432,21 @@ local function applyQ(k, x)                             -- x: turn in 1/8 steps,
       end
       if not rp then rp = Q.qtgt[k] end
       local inflight = math.max(0, math.min((Q.qtgt[k] or rp) - rp, 2))
-      local t = rp + d8 / 8 * (Q.qesc[k] or 1) + inflight
+      local t
+      if Q.qbars[k] then
+        -- BARS is the SEQUENCE LENGTH (the user, 08:54): one slow detent is
+        -- ONE bar -- fine -- but a fast window (two detents or more in the
+        -- 5-tick account) goes COARSE: ceil(L/36) bars per detent, so one
+        -- revolution spans the whole current length. The 08:54 field log:
+        -- winding 1489 bars down one single-bar detent at a time is
+        -- useless ("runter nur super langsam"). The step re-reads the
+        -- length every window, so the coarse step shrinks as L shrinks
+        local n = math.abs(d8) / 8
+        local st = n <= 1 and 1 or math.max(2, math.ceil(math.max(rp, 1) / 36))
+        t = rp + (d8 > 0 and st or -st) * n + inflight
+      else
+        t = rp + d8 / 8 * (Q.qesc[k] or 1) + inflight
+      end
       if t < 0 then t = 0 end
       local mxq = Q.qmax[k] or mx   -- detected at the engage, 127 for 0..127 scales
       if t > mxq then t = mxq end
@@ -2413,10 +2477,22 @@ local function applyQ(k, x)                             -- x: turn in 1/8 steps,
       end
       local tv = string.format("Bar: %d", b)
       Q.qtxt[k] = tv
-      Q.qp[k] = math.floor((b - 1) / 127 * FULL + 0.5)
+      -- the LOOP parameters keep the model share ((b-1)/127 = the knob's
+      -- own 0..127 scale). BARS shows the ABSOLUTE share instead (the user,
+      -- 09:51: "einfach immer den absolutprozentwert anzeigen"): the
+      -- target bar against the MPC's real BARS maximum 12600 -- straight
+      -- from the target, never GetPosition (its scale is the MPC's own
+      -- internal one, it lags during a turn and the ring JUMPED around,
+      -- 09:01). Same share as the pollQ text path above: sweep, turn
+      -- and settle all agree on one smooth ring
+      if Q.qkind[k] then
+        Q.qp[k] = math.floor((b - 1) / 127 * FULL + 0.5)
+      else
+        Q.qp[k] = math.floor(b / 12600 * FULL + 0.5)
+      end
       Q.qlastp[k] = Q.qp[k]
       sendText(k, valtext(tv))
-      sendFullValue(k)
+      sendFullValue(k, true)
       sendVal(k, Q.qp[k])
       -- LOG-DIÄT: the loop parameters are verified (per-detent trace only
       -- with CFG.trace); the text-anchored ones are new and log under
@@ -2881,7 +2957,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v2.0 V116 (protocol v3, CC only; EV MODE 3-click gate, positional Q-Link colours, uniform 13-CC drips, streams ONLY on an empty wire) loaded; waiting for the E16 (heartbeat)")
+  log("mixer v2.0 V118 (protocol v3, CC only; EV MODE 3-click gate, positional Q-Link colours, uniform 13-CC drips, streams ONLY on an empty wire) loaded; waiting for the E16 (heartbeat)")
 end
 
 function S.OnUnload(...)

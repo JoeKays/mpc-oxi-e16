@@ -23,3 +23,6 @@ build_sign.sh
 release/
 *.sign
 salt*
+
+# Privacy gate pattern list (local only, never committed)
+privacy-patterns
