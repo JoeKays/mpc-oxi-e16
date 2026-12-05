@@ -1085,6 +1085,146 @@ H.test("the playhead twist stays raw at the sequence floor", function()
   end
 end)
 
+H.test("BARS at a long sequence climbs past Bar 127 (V118)", function()
+  -- the 13:47 field log: at Bar 1489 the BARS engage capped its scale
+  -- at 127 -- the very FIRST detent clamped its target from 1488 down
+  -- to 127 and the knob stayed caged there, every upward detent a
+  -- silent noop. The bar scale runs to the SEQUENCE length: an anchor
+  -- beyond 128 lifts the cap to the MPC's 999-bar ceiling (floored by
+  -- the anchor so a longer project can never re-cage it)
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 127, text = "Bar: 300" },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#(q.setvs or {}) >= 1, true, "the first upward detent sets the bar")
+  H.eq(q.setvs[1], 301, "target Bar 301 -- NOT the old 127 cage")
+  -- the static mock text makes the settle recalibrate the off-by-one
+  -- (the real MPC text follows the set), so the second detent's exact
+  -- value wobbles -- but it must stay past the cage either way
+  m.ticks(16)
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#q.setvs >= 2, true, "the second detent sets again")
+  H.eq(q.setvs[2] > 127, true, "the target keeps climbing, still past 127")
+end)
+
+H.test("BARS grows past a short anchor too (V118 day-2)", function()
+  -- the 08:51 field log, day two: at a SHORT Bar 126 anchor the 127 cap
+  -- let the knob climb to Bar 127 and noop'd right there -- one bar
+  -- short of growing the sequence. The cap must never depend on the
+  -- anchor: the anchor itself is the boundary, the MPC's own clamp is
+  -- the ceiling, the in-flight credit is the leash
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 127, text = "Bar: 126" },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#(q.setvs or {}) >= 1, true, "the first upward detent sets the bar")
+  H.eq(q.setvs[1], 127, "the target climbs past the short anchor to Bar 127")
+  -- the second detent must set AGAIN -- the capped code clamped its
+  -- target back to 127 and went noop, the knob was caged one bar short
+  m.ticks(16)
+  m.pair(0, 8192 + 8)
+  m.ticks(12)
+  H.eq(#q.setvs >= 2, true, "past Bar 127 the knob still sets -- no cage")
+  H.eq(q.setvs[2] > 125, true, "the second target keeps climbing")
+end)
+
+H.test("BARS fast windows go coarse, one revolution spans the length (V118 day-3)", function()
+  -- the 08:54 field log: winding a long sequence ONE bar per detent is
+  -- useless ("runter nur super langsam"). A single slow detent stays
+  -- ONE bar (fine -- see the day-2 test), but a two-detent-or-faster
+  -- window goes COARSE: ceil(L/36) bars per detent, so one revolution
+  -- spans the whole current length, shrinking as L shrinks
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 127, text = "Bar: 300" },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  m.pair(0, 8192 + 16)     -- two detents inside one account window
+  m.ticks(12)
+  H.eq(#(q.setvs or {}) >= 1, true, "the fast window sets")
+  H.eq(q.setvs[1], 318, "ceil(300/36) = 9 bars per detent, two detents = +18")
+end)
+
+H.test("the BARS ring shows the absolute share of 12600 (V118 day-3)", function()
+  -- the user, 09:51: "einfach immer den absolutprozentwert anzeigen" --
+  -- at Bar 126/127 the ring must sit at ~1% of the 12600 maximum, not
+  -- at the ~98% the old (b-1)/127 share flashed right after the bank
+  -- sweep, and not at GetPosition (its scale is the MPC's own, the ring
+  -- jumped around during a turn)
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 0, text = "Bar: 126" },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  m.pair(0, 8192 + 8)
+  m.ticks(5)
+  H.eq(#(q.setvs or {}) >= 1, true, "the detent set the bar")
+  H.eq(m.value(0), math.floor(127 / 12600 * 16383 + 0.5),
+      "the ring share is Bar 127 of 12600 -- about one percent")
+end)
+
+H.test("the BARS ring sweeps in at its absolute share, not 100% (V118 day-3)", function()
+  -- the user, 09:00 field log: after the bank sweep the ring still showed
+  -- 100% at the very start -- the SWEEP path (readQ's full pass, a
+  -- "Bar: n" text positioning the ring at page entry) still used the
+  -- old (tb-1)/127 share: Bar 126 -> 125/127 ~= 98%. The sweep must
+  -- show the same absolute share as the detent and the settle
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 0, text = "Bar: 126" },
+  })
+  m.ticks(5)                -- no detent at all: this is pure page entry
+  H.eq(m.value(0), math.floor(126 / 12600 * 16383 + 0.5),
+      "the sweep ring is Bar 126 of 12600 -- about one percent, not 98%")
+end)
+
+H.test("the BARS title never flashes the Bar: prefix, turn and settle agree (V118 day-3)", function()
+  -- the user: "beim drehen blinkt im titel immer mal wieder bar: 126 auf
+  -- statt einfach nur 126" -- the full value stream (the title's source)
+  -- carried the whole display text "Bar: 126" while the 4-char text
+  -- showed "126", so the title flipped between the two on every detent
+  -- and settled on the bare number. The stream now strips the prefix:
+  -- one text during the turn AND after it
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 0, text = "Bar: 126" },
+  })
+  local q = m.qlinks[M.QROT[1]]
+  m.pair(0, 8192 + 8)
+  m.ticks(5)
+  H.eq(#(q.setvs or {}) >= 1, true, "the detent set the bar")
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "127",
+      "the full value stream carries the bare number, not \"Bar: 127\"")
+  -- and the settled read-back shows the same bare number too
+  m.ticks(20)
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "126",
+      "the settle streams the bare number as well -- no prefix flicker")
+end)
+
+H.test("a detent's full value streams immediately, the title never lags (V118 day-3)", function()
+  -- the user: "geht es irgendwie dass wir generell den titel text nicht dem
+  -- encoder text hinterherhinken haben?" -- the full value stream (the
+  -- E16 title's source) was rate-limited to one send per 200 ms while
+  -- the 4-char text rode every detent: mid-turn the title kept the OLD
+  -- value until the limit opened. OUR OWN display texts bypass the rate
+  -- limit now; the stream still rides a LONE drip-free tick, it just
+  -- no longer waits. The second detent here sits INSIDE the first's
+  -- old 200 ms window -- under the old code the stream stayed at "127"
+  local m = qscenario({
+    [0] = { name = "BARS", pos = 0, text = "Bar: 126" },
+  })
+  m.pair(0, 8192 + 8)
+  m.ticks(2)
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "127",
+      "the first detent's stream flushed without waiting for the rate limit")
+  m.ticks(4)                 -- six ticks on: still inside the old 200 ms window
+  m.pair(0, 8192 + 8)
+  m.ticks(2)
+  H.eq(m.fullvalue(0):gsub("%s+$", ""), "128",
+      "the second detent's stream flushed too -- the title tracks the knob")
+end)
+
 H.test("one revolution spans the whole playhead read at any sequence length", function()
   -- the 10:50/10:51 field logs: ONE UNIT = 24 TICKS = 1/16 BAR AT ANY
   -- SEQUENCE LENGTH (the S-scaled unit and the 163-bar cap of V104-V108

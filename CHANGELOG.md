@@ -1,5 +1,92 @@
 # Changelog
 
+## v1.0.2
+
+The MPC boot log identifies this build as
+`mixer v2.0 V118 (protocol v3, CC only)`.
+
+### Added
+- E16 firmware patch (V118, in the e16-sdk-examples repo): the title
+  bar draws LEFT-ALIGNED and takes 20 characters instead of 15
+  (src/ui/screen.c title_bar, src/rt/rt_api_out.c l_page_setTitle,
+  src/port_e16.c g_title[21], test/host/port_host.c kept in sync).
+  The 128-px display fits ~21 proportional chars; longer strings clip
+  at the right edge. The mixer script's title budget moved with it
+  (e16mixer.lua: 20, the value keeps priority, the name is trimmed):
+  "CurT 14 LushBassG" now fits whole. DEPLOY ORDER: flash the patched
+  firmware FIRST, then the script -- on the old launcher a 16+ char
+  setTitle throws and the title row freezes at its last fitting paint.
+
+### Fixed
+- BARS wound one bar per detent and flashed the ring (V118, 08:54 field
+  log): BARS IS the sequence length (the value text "Bar: n" is the
+  length itself, no lag to compensate) -- so a slow single detent keeps
+  the fine ONE-bar step, but a fast window (two detents or more in the
+  5-tick account) goes COARSE: ceil(L/36) bars per detent, one
+  revolution spans the whole current length, shrinking as L shrinks.
+  Winding 1489 bars down one bar at a time was useless. The ring no
+  longer derives its share from the bar number -- (b-1)/127 ran past
+  FULL at Bar 128+ and clamped to FULL, so the ring flashed between full
+  and its own local value on every detent; all ring writers (detent,
+  settle, sweep, poll text) now show the ABSOLUTE share bar/12600
+  instead. The cap is the MPC's real BARS
+  maximum, 12600 (the ring share scales with it).
+- the title lagged the encoder text by up to 200 ms mid-turn (V118,
+  day-3): the 4-char value text rides every detent, but the full value
+  stream -- the E16 title's source -- was rate-limited to one send per
+  200 ms per slot, so during a turn the title kept showing the OLD
+  value (the E16's anti-flutter hold bridged the gap with it). Our OWN
+  display texts (detent, settle, toggle, selector, poll push) now
+  bypass the rate limit; the wire rules stay (lone stream on a
+  drip-free tick, queue flush within a tick or two), so the title
+  tracks the encoder text generically.
+- BARS detent display got clobbered by the lagged MPC text (V118, day-3
+  test run): pollQ's generic text push overwrote the fresh detent
+  display one tick after every detent -- the title flipped back to the
+  old bar and the ring to its share, the two new BARS tests caught it
+  (165 vs 164, "127" vs "126"). The anchored detent path now holds the
+  display for 40 ticks after each detent; the settle branch re-anchors
+  on the truth once the knob rests.
+- BARS title flashed "Bar: 126" during a turn and showed only "126"
+  after it (V118, day-3 field log): the 4-char text carries the bare
+  number (valtext strips the prefix) but the full value stream -- the
+  E16 title's source, it has priority -- carried the whole display text
+  "Bar: n", so the title flipped between the two on every detent. The
+  stream now strips a "Bar: n" text to its number too: one text during
+  the turn and after it, no flicker.
+- BARS ring showed 100% at the very start (V118, 09:00 field log): the
+  SWEEP pass (readQ's full read at page entry / bank switch) still
+  positioned a "Bar: n" text with the old (n-1)/127 share -- at Bar 126
+  that is 125/127 ~= 98%, a nearly full ring. The sweep now shows the
+  same absolute share of 12600 (~1% at Bar 126) that the detent and the
+  settle show.
+- BARS caged below the sequence's next bar (V118, three field logs: 13:47
+  at Bar 1489, 13:56 cap floored at the anchor, 08:51 at a short Bar 126
+  anchor): the bar-parameter engage capped its SetValue scale -- first
+  at 127 flat (at Bar 1489 the very first detent clamped its target from
+  1488 down to 127, the knob caged, every upward detent a silent noop),
+  then at max(999, anchor) which locked out the very next bar of the
+  long sequence, then -- day two -- 127 again at a SHORT Bar 126 anchor:
+  the knob climbed to Bar 127 and noop'd one bar short of growing the
+  sequence. A bar parameter must always be able to climb PAST its anchor
+  (the value IS the sequence's length/position and grows beyond the
+  settled read): the cap is now only an absurd 9999 guard, the anchor is
+  the real boundary -- the MPC clamps at its own limit, the text stays
+  there, the target pins to it and the noop settles after two in-flight
+  credits. The E16 ring share caps at FULL (at Bar 1489 the old /127
+  pushed the ring past the last LED). Boot string now reads V118 so the
+  on-device version is identifiable in the boot log.
+- E16 title flicker on every detent (V118, the price of the left-aligned
+  title bar): a label CC used to WIPE the cached full value text on the
+  spot, and the label lands ~20-60 ms before the turn's own full-value
+  stream -- so the title flashed the 4-char cut ("Sub1", "4:2 ") on
+  every single detent before the stream healed it. The full text is now
+  held PROVISIONAL for 40 ticks (800 ms) after a label change
+  (e16mixer.lua valfullExp): the turn's stream confirms it within a few
+  ticks, and only a stream that never comes expires the hold so the
+  fresh cut takes over (the old stale guard's job, just delayed).
+  Applies to every slot: selector, playhead, values.
+
 ## v1.0.1
 
 The MPC boot log identifies this build as

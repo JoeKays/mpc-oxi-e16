@@ -139,7 +139,7 @@ H.test("an EMPTY full name must not block the label fallback", function()
   H.eq(m.title(), "Filt 100", "empty string is truthy in Lua; the label takes over")
 end)
 
-H.test("the title budget is 15: the launcher throws at 16+", function()
+H.test("the title budget is 20 (V118 firmware patch): the launcher throws at 21+", function()
   local m = fresh()
   m.page(4)
   m.name(0, "EvMo")
@@ -148,7 +148,14 @@ H.test("the title budget is 15: the launcher throws at 16+", function()
   m.fullvalue(0, "ONE_SHOT")   -- decodes to ONE-SHOT, matches the cut
   m.turn(1, 1, 4)
   m.ticks(5)
-  H.eq(m.title(), "Ev Mod ONE-SHOT", "the name is trimmed to fit, the value keeps priority, exactly 15 chars")
+  H.eq(m.title(), "Ev Mode1 ONE-SHOT",
+      "17 chars fit whole now -- the V115 cap trimmed the name to 15")
+  -- a longer one still caps: the value keeps priority, the name is
+  -- trimmed to whatever is left of the 20
+  m.fullname(0, "Seq Env Mode One")
+  m.ticks(5)
+  H.eq(m.title(), "Seq Env Mod ONE-SHOT",
+      "the name is trimmed to fit, the value keeps priority, exactly 20 chars")
 end)
 
 H.test("a stale full value must not override the fresh 4-char cut", function()
@@ -160,12 +167,36 @@ H.test("a stale full value must not override the fresh 4-char cut", function()
   m.turn(1, 1, 4)
   m.ticks(5)
   H.eq(m.title(), "EvMo LOOP", "a full value that matches the cut may speak")
-  m.text(0, "ONE-")            -- he turns to ONE-SHOT: the fresh cut wipes the cache
+  m.text(0, "ONE-")            -- he turns to ONE-SHOT: the label is fresh, but its
+                               -- own confirm stream is still on the wire. V118
+                               -- anti-flutter: the left-aligned title must not
+                               -- flash the 4-char cut for those few ticks
   m.ticks(5)
-  H.eq(m.title(), "EvMo ONE-", "the stale valfull must not override the fresh cut")
+  H.eq(m.title(), "EvMo LOOP",
+      "within the 40-tick hold the last full text speaks, no Cut flash")
+  m.ticks(45)                  -- the confirm stream never came: the hold expires
+  H.eq(m.title(), "EvMo ONE-", "after expiry the stale valfull must not override the fresh cut")
   m.fullvalue(0, "ONE_SHOT")  -- the lone retry stream (sweep-end pend): hyphen escaped on the wire
   m.ticks(5)
   H.eq(m.title(), "EvMo ONE-SHOT", "the escaped '_' decodes back to '-' and heals the title")
+end)
+
+H.test("a turn's label-then-stream pair never flashes the cut (V118)", function()
+  local m = fresh()
+  m.page(4)
+  m.name(0, "Filt")
+  m.text(0, "100")
+  m.fullvalue(0, "100")        -- settled: the sweep's stream landed
+  m.turn(1, 1, -4)
+  m.ticks(5)
+  H.eq(m.title(), "Filt 100", "settled state: the full value speaks")
+  m.text(0, "90")              -- a detent: the label is fresh, its stream still on the wire
+  m.ticks(5)                   -- tk reaches a multiple of 5: the title repaints INSIDE the hold
+  H.eq(m.title(), "Filt 100",
+      "the hold keeps the title steady -- NO flicker to the 4-char cut")
+  m.fullvalue(0, "90")        -- the turn's own stream lands within the 40-tick hold
+  m.ticks(5)
+  H.eq(m.title(), "Filt 90", "the new full value speaks, agreement as ever")
 end)
 
 H.test("a selector slot's full value speaks without prefix agreement (V115)", function()

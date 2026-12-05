@@ -1,0 +1,12 @@
+# Copy this file to `privacy-patterns` (gitignored) and list every
+# identifier that must never appear in a packed release file, one per
+# line. The gate in scripts/pack-release.sh greps each packed file
+# case-insensitively for each pattern and ABORTS the pack on a hit.
+#
+# Keep the real list LOCAL: the file is gitignored on purpose, the
+# identifiers themselves must never enter the repo or its history.
+#
+# Example lines (replace with your own):
+# YourFirstName
+# YourLastName
+# your@email.example
