@@ -1,21 +1,50 @@
 # Changelog
 
+## v1.0.3
+
+> **REQUIRES A NEWER E16 FIRMWARE than v1.0.2:** flash the matching
+> e16-launcher build (the V118 day-4 patch, 24-char title cap) BEFORE
+> installing this script. On the v1.0.2 launcher (20-char cap) the
+> script still runs, but titles between 21 and 24 chars are clipped
+> early; on the stock launcher (15-char cap, throws at 16+) the title
+> row freezes at its last fitting paint.
+
+### Changed
+- Title cap 20 -> 24 (V118 day-4, in the e16-sdk-examples repo): the
+  display measures 128 px at 5.5 px per proportional char (8 chars =
+  44 px, verified against the font table), so ~23 chars fit whole --
+  the cap moves to 24 and a wide 24-char title may lose a few pixels
+  at the right edge (measured, accepted; the alternative, 23, was
+  rejected). Same places as v1.0.2's patch: rt_api_out.c
+  l_page_setTitle clips at 24 into buf[25], port_e16.c/port_host.c
+  g_title[25], screen.c title_bar draws n=24, out_spec.lua expects
+  #rt.title() == 24. The mixer script's title budget moved with it
+  (e16mixer.lua: m = 24 - #vv - 1, final sub(s, 1, 24), the value
+  keeps priority). DEPLOY ORDER unchanged: flash the patched firmware
+  FIRST, then the script -- the budget is only exact on the new
+  firmware.
+
 ## v1.0.2
 
 The MPC boot log identifies this build as
 `mixer v2.0 V118 (protocol v3, CC only)`.
 
 ### Added
-- E16 firmware patch (V118, in the e16-sdk-examples repo): the title
-  bar draws LEFT-ALIGNED and takes 20 characters instead of 15
-  (src/ui/screen.c title_bar, src/rt/rt_api_out.c l_page_setTitle,
-  src/port_e16.c g_title[21], test/host/port_host.c kept in sync).
-  The 128-px display fits ~21 proportional chars; longer strings clip
-  at the right edge. The mixer script's title budget moved with it
-  (e16mixer.lua: 20, the value keeps priority, the name is trimmed):
-  "CurT 14 LushBassG" now fits whole. DEPLOY ORDER: flash the patched
-  firmware FIRST, then the script -- on the old launcher a 16+ char
-  setTitle throws and the title row freezes at its last fitting paint.
+- E16 firmware patch (V118, in the e16-sdk-examples repo): the title bar
+  takes 20 characters instead of 15, LONGER TITLES CLIP instead of throwing
+  (a throw repeated every update tick froze the title row), and the
+  ALIGNMENT is script-configurable via the new page.setTitleAlign("left"
+  / "center" / "right") -- the default stays the stock CENTER, the mixer
+  opts into LEFT (src/ui/screen.c title_bar, src/rt/rt_api_out.c
+  l_page_setTitle/l_page_setTitleAlign, src/port_e16.c g_title[21] +
+  align state, test/host/port_host.c and test/rt/out_spec.lua kept in
+  sync). The 128-px display fits ~21 proportional chars; anything past
+  20 clips cleanly at the screen edge. The mixer script's title budget
+  moved with it (e16mixer.lua: 20, the value keeps priority, the name
+  is trimmed): "CurT 14 LushBassG" now fits whole. DEPLOY ORDER: flash
+  the patched firmware FIRST, then the script -- on the old launcher a
+  16+ char setTitle throws and the title row freezes at its last
+  fitting paint.
 
 ### Fixed
 - BARS wound one bar per detent and flashed the ring (V118, 08:54 field

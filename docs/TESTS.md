@@ -1080,6 +1080,10 @@ function M.new(cfg)
       m.titles[#m.titles + 1] = s
       return true
     end,
+    setTitleAlign = function(a)          -- the V118 launcher API
+      m.titleAlign = a
+      return true
+    end,
   }
   env.system = {
     setUpdateRate = function(r)
@@ -1191,6 +1195,7 @@ end
 
 return M
 ```
+
 
 
 ### tests/test_mpc.lua
@@ -2753,7 +2758,7 @@ H.test("an EMPTY full name must not block the label fallback", function()
   H.eq(m.title(), "Filt 100", "empty string is truthy in Lua; the label takes over")
 end)
 
-H.test("the title budget is 20 (V118 firmware patch): the launcher throws at 21+", function()
+H.test("the title budget is 24 (V118 day-4): the launcher clips, the mixer trims the name", function()
   local m = fresh()
   m.page(4)
   m.name(0, "EvMo")
@@ -2765,11 +2770,21 @@ H.test("the title budget is 20 (V118 firmware patch): the launcher throws at 21+
   H.eq(m.title(), "Ev Mode1 ONE-SHOT",
       "17 chars fit whole now -- the V115 cap trimmed the name to 15")
   -- a longer one still caps: the value keeps priority, the name is
-  -- trimmed to whatever is left of the 20
-  m.fullname(0, "Seq Env Mode One")
+  -- trimmed to whatever is left of the 24. Both streams carry 12 chars,
+  -- so a full 12-char value leaves 24 - 12 - 1 = 11 name chars
+  m.fullname(0, "Seq Env Mode One")   -- the 12-char name stream ends at "Seq Env Mode"
+  m.fullvalue(0, "ONE_SHOT_LONG")     -- decodes to "ONE-SHOT-LON", the wire keeps 12
   m.ticks(5)
-  H.eq(m.title(), "Seq Env Mod ONE-SHOT",
-      "the name is trimmed to fit, the value keeps priority, exactly 20 chars")
+  H.eq(m.title(), "Seq Env Mod ONE-SHOT-LON",
+      "the name is trimmed to fit, the value keeps priority, exactly 24 chars")
+end)
+
+H.test("onInit aligns the launcher title LEFT (V118 setTitleAlign)", function()
+  -- the patched launcher centers by default (the stock look); the mixer
+  -- opts into the left edge, its title is the main display
+  local m = fresh()
+  m.oninit()
+  H.eq(m.titleAlign, "left", "onInit calls page.setTitleAlign('left')")
 end)
 
 H.test("a stale full value must not override the fresh 4-char cut", function()
@@ -2931,6 +2946,7 @@ end)
 
 H.run()
 ```
+
 
 
 ### tests/run_tests.sh

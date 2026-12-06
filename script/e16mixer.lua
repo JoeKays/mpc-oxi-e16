@@ -201,10 +201,10 @@ local function sendCC(ch, cc, val)             -- out 0, channel, controller, va
   midi.sendCC(0, ch, cc, val)
 end
 local function setTitleSafe(s)                 -- never let a long title crash upd
+  -- the V118 launcher CLIPS at 24 chars instead of throwing; the pcall is
+  -- the guard for an UNPATCHED launcher (it throws at 16+, the buffer is
+  -- g_title[16] there) -- a throw every upd tick would freeze the row
   local ok = pcall(page.setTitle, s)
-  -- "title too long" is the launcher's OWN error text (rt_api_out.c throws
-  -- at 16+ chars, the buffer is g_title[16] in port_e16.c): it repeats every
-  -- 100 ticks while a throw persists and names the culprit string.
   if not ok and tk % 100 == 0 then print("title too long: " .. s) end
   return ok
 end
@@ -473,20 +473,20 @@ local function upd()
           or prov
           or (n1 ~= nil and (n1:gsub("^%s+", ""):gsub("%s+$", "")) == "" and qn4 ~= ""))
       local vv = usef and v1t or qtc
-      -- THE LAUNCHER THROWS AT 21+ CHARACTERS since the V118 firmware patch
-      -- (rt_api_out.c len > 20, buffer g_title[21] in port_e16.c; V115's cap
-      -- was 15 and its title bar drew the string CENTERED -- the patch
-      -- draws it left-aligned, the title is the mixer's main display):
-      -- every longer paint dies inside the pcall and the row freezes at
-      -- its last fitting paint. The VALUE keeps priority, the NAME is
-      -- trimmed to whatever is left of the 20. DEPLOY ORDER: this budget
-      -- REQUIRES the patched firmware -- running this script on the OLD
-      -- launcher freezes the title row (a 16+ char setTitle throws every
-      -- 250 ms)
-      local m = 20 - #vv - 1
+      -- THE LAUNCHER CLIPS AT 25+ CHARACTERS since the V118 firmware patch
+      -- (rt_api_out.c len > 24, buffer g_title[25] in port_e16.c; V115's
+      -- cap was 15 and its title bar drew the string CENTERED -- the
+      -- patch draws it left-aligned, the title is the mixer's main
+      -- display): anything past the cap is clipped, not thrown. The
+      -- VALUE keeps priority, the NAME is trimmed to whatever is left of
+      -- the 24. DEPLOY ORDER: this budget is only exact on the patched
+      -- firmware -- on the OLD launcher the pcall swallows the throw but
+      -- the row freezes at its last fitting paint (a 16+ char setTitle
+      -- throws every 250 ms)
+      local m = 24 - #vv - 1
       if #nm > m then nm = nm:sub(1, m < 0 and 0 or m):gsub("%s+$", "") end
       s = nm ~= "" and nm .. " " .. vv or vv
-      if s == "" then s = nil else s = string.sub(s, 1, 20) end
+      if s == "" then s = nil else s = string.sub(s, 1, 24) end
     end
     -- the fallback until the first turn: page name (or NO MPC) + the live
     -- receive counter. No build-marker prefix: the title row is prime
@@ -516,6 +516,10 @@ function page.onPageChange(prev, curr)
 end
 
 function page.onInit()
+  -- the V118 launcher centers the title by default; the mixer reads from
+  -- the left edge (the title is the main display). Guarded: an older
+  -- launcher has no setTitleAlign
+  if page.setTitleAlign then pcall(page.setTitleAlign, "left") end
   for id = 1, N do controller.set(id, { manual = true, v = 8192 }) end
   system.setUpdateRate(20)
   pg = controller.getPage()

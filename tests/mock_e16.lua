@@ -56,6 +56,10 @@ function M.new(cfg)
       m.titles[#m.titles + 1] = s
       return true
     end,
+    setTitleAlign = function(a)          -- the V118 launcher API
+      m.titleAlign = a
+      return true
+    end,
   }
   env.system = {
     setUpdateRate = function(r)

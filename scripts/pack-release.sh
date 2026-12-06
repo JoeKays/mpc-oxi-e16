@@ -45,7 +45,11 @@ fi
 cp src/OXIE16.lua "$rel/docs/OXIE16-source.lua"
 cp README.md LICENSE CHANGELOG.md "$rel/docs/"
 cp docs/*.md "$rel/docs/"
+# the working tree can carry CRLF line endings (Windows checkout); strip
+# a trailing CR before matching so the tag compare and the section guard
+# work either way (a CRLF tree used to yield an EMPTY notes file)
 awk -v t="## ${tag}" '
+  { sub(/\r$/, "") }
   $0 == t { on = 1; print; next }
   on && /^## v/ { exit }
   on { print }

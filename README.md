@@ -40,7 +40,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 | Piece | Requirement |
 | --- | --- |
 | MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`az01-launch-MPC` service) |
-| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer) |
+| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer). Script v1.0.3 needs the V118 day-4 launcher patch (24-char title cap); see the CHANGELOG's v1.0.3 notes |
 | Link | A working MIDI connection between the two devices (USB or DIN) |
 | Host | Nothing for installation — the release ships ready-to-install files. Only to re-sign the MPC script yourself (different firmware): a machine that can run `build.sh` (see `CONTRIBUTING.md`) |
 
