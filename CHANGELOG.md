@@ -2,9 +2,9 @@
 
 ## v1.2.1 (08.12.2026)
 
-> Scene-only fix: flash the updated `e16mixer.lua` (or re-run
-> `scripts/pack-release.sh v1.2.1`). No new firmware, no MPC script
-> change.
+> Scene fix + MPC script hardening: flash the updated `e16mixer.lua` AND
+> redeploy `build/OXIE16.lua` (or re-run `scripts/pack-release.sh v1.2.1`).
+> No new firmware.
 
 ### Fixed
 - E16 PAN: the centre mark now covers the SAME band the label calls "C".
@@ -33,6 +33,34 @@
   arc colour and is distinguished by FORM alone (2 LEDs symmetric
   around the seam instead of an arc shape), the one option that cannot
   shift hue. Affects the zero mark on VOL/PAN/SND and the PAN centre.
+- MPC script: `HandleMIDICC` is now pcall-guarded like `HandleTimer`.
+  It was the ONLY unguarded callback: every internal helper (`prop`,
+  `track`, `getv`, `setv`, `callm`) is pcall-safe, so an error inside the
+  timer loop only logs, but one inside the MIDI callback took the whole
+  script down -- a dead script stops the CC 100 keepalive and the E16
+  shows NO MPC. Mitigation for the poisoned runtime state documented in
+  LIMITATIONS L17.
+- MPC script: an L17 corruption DETECTOR. When two mixer slots read the
+  same track label after a cross-page track move (the corruption
+  signature: after 3 -> 9 two channels drove track 3), the script logs
+  one warning naming the channels and the healing rule ("reload the
+  project"), instead of silently steering the wrong tracks. The warning
+  fires once per duplicate set, and legitimately equal track names look
+  the same -- it says "suspected", never "is".
+
+### Known issues
+- **MPC platform bug (not fixable from Lua):** moving a track's position
+  across a mixer page boundary corrupts the engine's runtime
+  `mpc.tracks.normalTracks` slot table (field finding, 08.12.: after
+  3 -> 9, encoders 3 AND 4 both drove track 3, encoder 5 drove track 4,
+  track 8, the last slot of the source page, dropped out; in one round
+  the script died with NO MPC, in another project loading froze). Moves
+  within one page (3 -> 7) are clean; the project file stays correct,
+  save + reload heals it. The independent Launchpad Pro MK3 script shows
+  the same corruption, so the bug is pinned on the MPC engine, not on
+  this script. See LIMITATIONS L17. Field rule: after a
+  cross-page track move, reload the project (or restart the MPC service)
+  before trusting the E16 mixer pages.
 
 ## v1.2.0 (08.12.2026)
 

@@ -109,6 +109,28 @@ the E16 is an open item: the `CFG.qwatch` diagnostic dumps raw position, value
 text and raw name of every native Q-Link turn on the Q page, so the write
 path can be built on device evidence.
 
+**L17 — a track move across a mixer page boundary corrupts the runtime
+track table** `[dv][xv]` (field finding, 08.12.2026)
+Moving a track's position WITHIN one mixer page is safe (3 -> 7 was clean);
+crossing a page boundary (8 channels per screen) corrupts the engine's
+runtime `mpc.tracks.normalTracks` slot table: after 3 -> 9 encoders 3 AND 4
+both drove track 3, encoder 5 drove track 4, and track 8, the last slot of
+the source page, dropped out entirely -- the classic signature of an
+off-by-one in the engine's per-page slot re-layout. The same poisoned state
+killed the whole script once (the E16 showed NO MPC, only a service restart
+healed it) and once froze project loading. The project file itself stays
+correct: save + reload heals the mapping. Cross-verified: the independent
+Launchpad Pro MK3 script shows the SAME corrupted mapping after a
+cross-page move, which pins the bug on the MPC engine, not on any one
+script. *Workaround shipped:* none
+possible on the Lua side (the slots ARE the only track access), but
+`HandleMIDICC` is pcall-guarded like `HandleTimer` since v1.2.1 so a
+callback error in the poisoned state logs `midi error:` instead of killing
+the script and its CC 100 keepalive, and readNames runs a duplicate-label
+detector that logs the channels of a suspected corruption once. Field
+rule: after a cross-page track move, reload the project (or restart the
+MPC service) before trusting the E16 mixer pages.
+
 ## Wire and firmware
 
 **W1 — the E16 MIDI input drops burst tails** `[dv]` A full-page state push in

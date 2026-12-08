@@ -1395,6 +1395,59 @@ H.test("HandleMIDICC rejects non-numeric and out-of-range input", function()
   H.eq(#m.out, n, "nothing was sent for invalid input")
 end)
 
+-- -------------------------------------------- L17 track-table corruption detector
+-- After a cross-page track move the MPC engine can hand the SAME track to
+-- two slots (field finding, 08.12.: after 3 -> 9 channels 3 AND 4 both drove
+-- track 3). The table cannot be rebuilt from Lua, so the script at least
+-- SAYS it: one warning per duplicate-label signature, with the channels.
+
+H.test("L17: a clean project never warns about corruption", function()
+  local m = fresh()
+  m.connect()
+  m.ticks(75)                        -- three readNames passes (every 25 ticks)
+  for _, l in ipairs(m.logs) do
+    H.eq(l:find("corruption", 1, true), nil, "no corruption warning: " .. l)
+  end
+end)
+
+H.test("L17: duplicate labels log ONE warning, with the channels", function()
+  local tracks = {}
+  for i = 1, 16 do
+    tracks[i] = M.track("Trk" .. string.char(64 + i), 0.5, 0x40E080)
+  end
+  -- E16 channels 1 and 2 read the API slots EROT[1] and EROT[2] = 13 and 14
+  -- (1-based mock cfg index), so the duplicates must sit THERE
+  tracks[13] = M.track("Dup", 0.5, 0x40E080)
+  tracks[14] = M.track("Dup", 0.5, 0x40E080)
+  local m = M.new{ tracks = tracks }
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.ticks(25)
+  local n = 0
+  for _, l in ipairs(m.logs) do
+    if l:find("corruption", 1, true) then
+      n = n + 1
+      H.eq(l:find("channels 1,2", 1, true) ~= nil, true, "the warning names both channels")
+    end
+  end
+  H.eq(n, 1, "exactly one warning after the first readNames pass")
+  m.ticks(50)                        -- two more passes, the signature is unchanged
+  n = 0
+  for _, l in ipairs(m.logs) do
+    if l:find("corruption", 1, true) then n = n + 1 end
+  end
+  H.eq(n, 1, "still one: an unchanged signature stays silent")
+  tracks[13] = M.track("Solo", 0.5, 0x40E080)  -- the corruption heals (project reload)
+  local n0 = #m.logs                           -- only NEW logs count now: the first
+  m.ticks(25)                                  -- warning stays in the history forever
+  local newWarn = 0
+  for i = n0 + 1, #m.logs do
+    if m.logs[i]:find("corruption", 1, true) then newWarn = newWarn + 1 end
+  end
+  H.eq(newWarn, 0, "healed state adds no new warning")
+end)
+
 -- --------------------------------------------------------------- Q page
 
 H.test("Q-page entry sweep: one slot per tick, no full streams before a turn", function()

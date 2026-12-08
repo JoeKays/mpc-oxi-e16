@@ -63,6 +63,10 @@ local CCPRESS = 127              -- E16 -> MPC: an encoder push on the Q page (v
 local tick, seen, cur, connected, loaded = 0, 0, 13, false, false   -- boots showing the VOL page
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local last, names, cols, vhi = {}, {}, {}, {}
+local dupSig = nil                                   -- the L17 corruption warning: the duplicate-label\r
+                                                    -- signature already logged (nil = none yet); the labels are 4\r
+                                                    -- chars, so two tracks sharing a prefix look the same -- the\r
+                                                    -- log says "suspected", never "is"\r
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
 
@@ -1159,6 +1163,34 @@ local function readNames()
       changed = true
     end
   end
+  -- L17 detector (08.12.): after a cross-page track move the MPC engine can
+  -- hand the SAME track to two slots (duplicate label) -- the corruption
+  -- signature of the field finding (after 3 -> 9 channels 3 AND 4 both drove
+  -- track 3). The slot table cannot be rebuilt from Lua, so the best we can
+  -- do is SAY it: one warning when the duplicate set changes, with the
+  -- channels involved and the healing rule. Legit duplicates (two tracks
+  -- with the same name) look the same -- hence "suspected"
+  local seenAt = {}
+  for i = 0, 15 do
+    local l = names[i]
+    if l and l ~= "    " then
+      seenAt[l] = seenAt[l] and (seenAt[l] .. "," .. (i + 1)) or tostring(i + 1)
+    end
+  end
+  local dups = {}
+  for l, at in pairs(seenAt) do
+    if at:find(",", 1, true) then dups[#dups + 1] = "[" .. l .. "] on channels " .. at end
+  end
+  table.sort(dups)
+  local sig = table.concat(dups, "; ")
+  if sig ~= dupSig then
+    if sig ~= "" then
+      log("WARNING: suspected MPC track-table corruption (LIMITATIONS L17): duplicate labels "
+        .. sig .. " -- after a cross-page track move reload the project; "
+        .. "two tracks with the same name would look the same")
+    end
+    dupSig = sig
+  end
   return changed
 end
 
@@ -1283,56 +1315,67 @@ end
 -- ---------------------------------------------------------------- receive
 
 function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (channel, cc, value)
-  if type(ch) ~= "number" or type(ccnum) ~= "number" or type(value) ~= "number" then return end
-  if ch < 0 or ch > 15 or ccnum < 0 or ccnum > 127 then return end
-  wireCC = 0                                   -- each MIDI callback is its own wire window: the
-                                               -- E16's input sees the replies of one callback as one burst
-  seen = tick
-  if ch == 15 then
-    -- channel 15 is both encoder 16 and the control channel: only the
-    -- control CCs are handled here, encoder 16's CC 10/11 fall through
-    if ccnum == CCPAGE then
-      local page = value + 1
-      if page <= #PAGES then
-        local newPage = page ~= cur
-        cur = page
-        if newPage then refresh() end
+  -- pcall-guarded like HandleTimer (v1.2.1). Field finding, 08.12.: a track
+  -- position move ACROSS a mixer page boundary (e.g. 3 -> 9, not 3 -> 7)
+  -- corrupts the engine's runtime normalTracks slot table (encoders 3 AND 4
+  -- both drove track 3, 5 drove track 4, track 8 dropped out entirely; the
+  -- runtime table only -- save + reload heals it, the project file stays
+  -- correct) and could even freeze project loading or kill this script. In
+  -- that poisoned state a callback error must not take the whole script
+  -- down: a dead script stops the CC 100 keepalive and the E16 shows NO MPC
+  local ok, err = pcall(function()
+    if type(ch) ~= "number" or type(ccnum) ~= "number" or type(value) ~= "number" then return end
+    if ch < 0 or ch > 15 or ccnum < 0 or ccnum > 127 then return end
+    wireCC = 0                                   -- each MIDI callback is its own wire window: the
+                                                 -- E16's input sees the replies of one callback as one burst
+    seen = tick
+    if ch == 15 then
+      -- channel 15 is both encoder 16 and the control channel: only the
+      -- control CCs are handled here, encoder 16's CC 10/11 fall through
+      if ccnum == CCPAGE then
+        local page = value + 1
+        if page <= #PAGES then
+          local newPage = page ~= cur
+          cur = page
+          if newPage then refresh() end
+        end
+        return
+      elseif ccnum == CCBEAT then
+        if not connected then
+          connected = true
+          refresh()
+          log("E16 connected, page " .. cur)
+        end
+        return
+      elseif ccnum == CCPRESS then
+        if cur == QPAGE then applyToggle(value) end
+        return
       end
-      return
-    elseif ccnum == CCBEAT then
-      if not connected then
-        connected = true
-        refresh()
-        log("E16 connected, page " .. cur)
+    end
+    if not connected then return end
+    if cur == QPAGE and (ccnum == CCHI or ccnum == CCLO) then
+      -- a bound Q-page turn: the MPC engine already applied it natively, the
+      -- software path is gone (v1.1.1) -- only the meter and the ring-follow
+      -- freshness marker consume it
+      if ccnum == CCLO then
+        local d = value < 64 and value or value > 64 and value - 128 or 0
+        if CFG.debug then                        -- ROTATION METER: sum the decoded deltas per encoder
+          nsweep[ch] = (nsweep[ch] or 0) + d
+          nsweepAt = tick
+        end
+        if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
+        if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
       end
-      return
-    elseif ccnum == CCPRESS then
-      if cur == QPAGE then applyToggle(value) end
       return
     end
-  end
-  if not connected then return end
-  if cur == QPAGE and (ccnum == CCHI or ccnum == CCLO) then
-    -- a bound Q-page turn: the MPC engine already applied it natively, the
-    -- software path is gone (v1.1.1) -- only the meter and the ring-follow
-    -- freshness marker consume it
-    if ccnum == CCLO then
-      local d = value < 64 and value or value > 64 and value - 128 or 0
-      if CFG.debug then                        -- ROTATION METER: sum the decoded deltas per encoder
-        nsweep[ch] = (nsweep[ch] or 0) + d
-        nsweepAt = tick
-      end
-      if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
-      if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
+    if ccnum == CCHI then
+      vhi[ch] = value
+    elseif ccnum == CCLO then
+      local x = ((vhi[ch] or 0) << 7) | value
+      applySet(ch, x)
     end
-    return
-  end
-  if ccnum == CCHI then
-    vhi[ch] = value
-  elseif ccnum == CCLO then
-    local x = ((vhi[ch] or 0) << 7) | value
-    applySet(ch, x)
-  end
+  end)
+  if not ok then log("ERROR: HandleMIDICC failed: " .. tostring(err)) end
 end
 
 function S.HandleTimer()
@@ -1413,7 +1456,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.2.0 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+  log("mixer v1.2.1 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
       .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire)"
       .. " loaded; waiting for the E16 (heartbeat)")
 end
