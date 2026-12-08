@@ -6,16 +6,17 @@
 -- and MPC scripts get no pitch bend, so v1's SysEx is gone entirely):
 --   per channel k (0..15) = encoder k+1, on the current page:
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
---     applied when CC 11 arrives (lo is sent last); on page 4 the value is
+--     applied when CC 11 arrives (lo is sent last); on the Q page (16) the value is
 --     a Q-Link turn in 1/8 steps, offset 8192 (the old QDELTA)
---     CC 0..3 = name chars 1..4 (track pages: track name, page 4: Q-Link target name)
---     CC 12..14 = track colour RGB (each channel >> 1), CC 5..8 = page 4 value text chars
+--     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link target name)
+--     CC 12..14 = track colour RGB (each channel >> 1), CC 5..8 = Q page value text chars
 --   on channel 15 additionally:
---     CC 96,97,98 = flash bit bytes m0 m1 m2, CC 99 = page (0..7),
+--     CC 96,97,98 = flash bit bytes m0 m1 m2, CC 99 = page (0..15),
 --     CC 100 = heartbeat (the old HELLO)
 --   Every CC this script must hear is registered with AddCCToScript at load
 --   (only registered CCs reach HandleMIDICC).
--- Pages: 1 Volume, 2 Pan, 3 FREE (unused), 4 Q-Links, 5-8 Send1-4. Tracks: mpc.tracks.normalTracks[0..15] (bank 0).
+-- Pages: 1 Volume, 2 Pan, 3 FREE (unused), 4 Q-Links, 5-8 Send1-4. Tracks: mpc.tracks.normalTracks[0..15] (bank 0),
+-- reached through EROT: E16 channel i drives track EROT[i+1]+1 (E13-E16 = tracks 1-4, field-probed bottom-up order).
 
 local NAME = "OXIE16"
 _G[NAME] = _G[NAME] or {}
@@ -35,15 +36,19 @@ local CFG = {
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
 }
-local PAGES = { "Volume", "Pan", "", "Q", "Send1", "Send2", "Send3", "Send4" }   -- page 3 (index 3) is free
-local QPAGE, FREEPAGE = 4, 4 - 1      -- page 4: the MPC 16 Q-Links, page 3: unused
+-- the E16 pages are numbered bottom-up (page N sits at Shift+push encoder N,
+-- the bottom row is 13-16), mirroring the scene: 13 volume, 14 pan, 15 free,
+-- 16 the MPC's 16 Q-Links, 9-12 sends 1-4, 1-8 placeholders, dark on the E16
+local PAGES = { "","","","","","","","","Send1","Send2","Send3","Send4","Volume","Pan","","Q" }
+local QPAGE = 16                         -- page 16: the MPC 16 Q-Links
+local function emptyPage(p) local n = PAGES[p] return not n or n == "" end  -- placeholders + free: dark
 local FULL = 16383
 local DEFCOL = 0x00FF33   -- 0xRRGGBB when a track colour is unknown
 
 local CCHI, CCLO = 10, 11        -- value halves
 local CCR0 = 12                  -- track colour RGB as CC 12..14, each channel >> 1 (7-bit CC values)
 local CCFLASH0 = 96              -- CC 96..98: flash bits
-local CCPAGE = 99                -- page (0..7)
+local CCPAGE = 99                -- page (0..15)
 local CCBEAT = 100               -- heartbeat
 local CCNF = 101                 -- CC 101..113 on channel 15: the full name of the Q-Link just turned
                                  -- (CC 101 = encoder index 0..15, CC 102..113 = name chars 1..12, space-padded)
@@ -55,7 +60,7 @@ local CCVF = 81                  -- CC 81..93 on channel 15: the full value text
                                  -- the 4-char cut
 local CCPRESS = 127              -- E16 -> MPC: an encoder push on the Q page (value = encoder index 0..15): toggle a boolean
 
-local tick, seen, cur, connected, loaded = 0, 0, 1, false, false
+local tick, seen, cur, connected, loaded = 0, 0, 13, false, false   -- boots showing the VOL page
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local last, names, cols, vhi = {}, {}, {}, {}
 
@@ -84,8 +89,20 @@ local function setv(p, v)
   return (pcall(function() p.value = v end))
 end
 
+local EROT = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }
+-- E16 channel -> API index: the ONE physical order for EVERYTHING the MPC
+-- enumerates 0..15 -- Q-Links (ql()) and tracks (prop/track/trackColour)
+-- alike. FIELD-PROBED in two steps (post-v1.1.1): the identity probe put
+-- beat 1 on E13 and beat 16 on E4, so the API enumerates its pages BOTTOM-UP:
+-- index 0..3 belong on the E16's bottom row (E13-E16), each row above is the
+-- next four, reading left to right. Row-wise pages (step sequencer, main)
+-- read horizontally in natural order; the track pages follow the same order
+-- (E13-E16 = tracks 1-4, E1-E4 = tracks 13-16), so the E16 grid has ONE
+-- uniform meaning everywhere and any future page inherits it for free.
+-- The old 90-degree rotation ({ 12, 8, 4, 0, ... }, verified against the
+-- LCXL3 QLINK_ORDER) is the column-wise reference, kept in PROTOCOL.md.
 local function prop(i, name)
-  local ok, p = pcall(function() return mpc.tracks.normalTracks[i][name] end)
+  local ok, p = pcall(function() return mpc.tracks.normalTracks[EROT[i + 1]][name] end)
   if ok then return p end
   return nil
 end
@@ -161,12 +178,12 @@ local function sendName(ch, s)                       -- 4 chars as CC 0..3
   for k = 1, 4 do cc(ch, k - 1, s:byte(k) or 32) end
 end
 
-local function sendText(ch, s)                       -- page 4 value text as CC 5..8
+local function sendText(ch, s)                       -- Q page value text as CC 5..8
   s = tostring(s or "    ")
   for k = 1, 4 do cc(ch, 4 + k, s:byte(k) or 32) end
 end
 
--- ---------------------------------------------------------------- Q-Links (page 4)
+-- ---------------------------------------------------------------- Q-Links (Q page)
 -- qlinks[0..15]: TargetName and ValueString are properties; GetPosition/Touch/Twist are functions. Twist wraps at the
 -- ends and GetPosition lags one change (open-mpc FINDINGS 26), so every turn is clamped: delta = target - GetPosition().
 -- The unit of a position is not documented: values above 1.5 are taken as 0..127, otherwise as 0..1 (see the log).
@@ -195,18 +212,8 @@ for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "lastTog",
 local lastTurn = nil        -- the last turned Q-Link: the E16 title shows its value, the sweep refreshes the full text
 local qdbg2At = -100        -- log throttle: the full-value diagnostic of the title slot
 
-local QROT = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 }
--- E16 channel -> API index: the API enumerates plugin pages column-wise
--- bottom-up (byte-identical to the
--- LCXL3 QLINK_ORDER), so the E16 grid must be rotated 90 degrees against it
--- to make a plugin's UI rows lie horizontally. UNIFORM for every page,
--- including the arrangement (no exceptions, test first): the
--- arrangement appears transposed (old row 1 = new rightmost column), plugin
--- rows lie horizontally, and each E16 row = one MPC hardware page. ql() is
--- the ONLY place that touches qlinks, so every array in this script stays
--- indexed by E16 channel.
 local function ql(i)
-  local ai = (type(i) == "number" and i >= 0 and i <= 15) and QROT[i + 1] or i
+  local ai = (type(i) == "number" and i >= 0 and i <= 15) and EROT[i + 1] or i
   local ok, q = pcall(function() return mpc.controlSurface.qlinks[ai] end)
   if ok then return q end
   return nil
@@ -1157,7 +1164,7 @@ end
 
 local function sendState()                           -- the current page, as CC value/name/colour/text
   if cur == QPAGE then sendQState() return end
-  if cur == FREEPAGE then return end   -- free page: nothing to show
+  if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
   for i = 0, 15 do
     sendVal(i, last[i] or 0)
     sendName(i, names[i] or "    ")
@@ -1170,7 +1177,7 @@ end
 
 -- NATIVE Q-LINK CC BINDING (v1.1.1): the ONLY turn path. AddInfiniteCCToQLink
 -- binds encoder k's value-lo CC (channel k, CC 11) to the Q-Link slot the E16 ring
--- displays (QROT), and the MPC decodes the byte as a signed delta (1..63 cw,
+-- displays (EROT), and the MPC decodes the byte as a signed delta (1..63 cw,
 -- 65..127 ccw, 64 neutral, 1:1 on the slot scale). Field-proven 08.12.: (a)
 -- defaults only, NO SetQLinkFineAdjust / SetInfiniteCCMagnitude calls anywhere
 -- (they broke ccw), (b) a bound CC still reaches HandleMIDICC, so it must not be
@@ -1196,7 +1203,7 @@ local function bindNative(on)
   local okAll = true
   for ch = 0, 15 do
     local ok
-    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, QROT[ch + 1])
+    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, EROT[ch + 1])
     else ok = callm(q, "RemoveInfiniteCCToQLink", ch, CCLO) end
     if not ok then okAll = false end
   end
@@ -1237,7 +1244,7 @@ local SETTER = { Pan = "SetPan", Send1 = "SetSend1", Send2 = "SetSend2", Send3 =
 local dbg, dbgMsg = 0, 0
 
 local function track(k)
-  local ok, t = pcall(function() return mpc.tracks.normalTracks[k] end)
+  local ok, t = pcall(function() return mpc.tracks.normalTracks[EROT[k + 1]] end)
   if ok then return t end
   return nil
 end
@@ -1268,7 +1275,7 @@ local function applySet(k, x)
     return
   end
   local name = PAGES[cur]
-  if not name or name == "" or cur == QPAGE or cur == FREEPAGE then return end
+  if not name or name == "" or cur == QPAGE then return end  -- empty entries: placeholder/free pages
   local pr = write(k, name, x / FULL)
   if pr then last[k] = q(getv(pr)) end   -- the read-back is what the MPC really holds: no echo
 end
@@ -1357,7 +1364,7 @@ function S.HandleTimer()
       pollQ()
       return
     end
-    if cur == FREEPAGE then return end
+    if emptyPage(cur) then return end
     local changed = readValues()
     if tick % 25 == 0 then                              -- twice a second: names and colours, and a resync of the values
       if readNames() then sendState() else sendValues() end
@@ -1373,7 +1380,7 @@ function S.OnLoad(...)
   loaded = true
   local m = S.mappings and S.mappings.script
   -- only registered CCs reach HandleMIDICC: channels 0..15 for CC 0..8, 10, 11
-  -- (names, colour, page 4 value text, value halves), channel 15 for CC 96..100
+  -- (names, colour, Q page value text, value halves), channel 15 for CC 96..100
   -- (flash, page, heartbeat). 181 native calls, about half a second at ~2.9 ms each.
   if m then
     for ch = 0, 15 do
@@ -1406,7 +1413,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.1.1 V118 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+  log("mixer v1.2.0 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
       .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire)"
       .. " loaded; waiting for the E16 (heartbeat)")
 end

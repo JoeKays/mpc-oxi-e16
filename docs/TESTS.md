@@ -29,7 +29,7 @@ USB re-enumeration. The mocks prove our logic, not the API contract.
 ## Verification status (honest)
 
 * Layers 1 and 2 are **executed and verified**:
-  * `check-balance.sh` on both scripts: MPC 64+227+39=330, E16 23+71+12=106,
+  * `check-balance.sh` on both scripts: MPC 64+178+40=282, E16 24+78+12=114,
     diff 0; a deliberately broken file fails with exit 1. The script is a
     char-wise awk tokenizer that strips comments AND strings, exactly like
     static_check.py's independent balance checker.
@@ -89,16 +89,15 @@ Catches, per file:
   "attempt to index a function value". Verified: it flags the bug when the
   local declaration is deleted, and passes on the current source.
 * **Q coverage** — every `Q.<field>` used must be in the initialisation list
-  (49 used / 50 initialised, `qclUp` intentionally
-  dead), and no bare legacy parallel array (qmax[i] without the `Q.`) may
-  survive.
+  (27 used / 27 initialised: the live v1.1.1 set), and no bare legacy
+  parallel array (qmax[i] without the `Q.`) may survive.
 * **chunk locals** — scope-aware count < 150 (API limit 200). The current
   count is 99.
 * **constants** — MPC: CCHI/CCLO/CCR0/CCFLASH0/CCPAGE/CCBEAT/CCNF/CCVF/
-  CCPRESS/FULL; E16: `N, FULL, NP = 16, 16383, 8`, GAIN=455 FINE=8 OWN=15
+  CCPRESS/FULL; E16: `N, FULL, NP = 16, 16383, 16`, GAIN=455 FINE=8 OWN=15
   SHOW=50, the CC literals of handleCC/sendVal/sendCC must match the MPC
   constants (protocol drift between the two files is a release blocker),
-  QPAL = 12 colours, QCOL = 4 fallback colours, PNAME = 8 pages, DIM/ZDIM
+  QPAL = 12 colours, QCOL = 4 fallback colours, PNAME = 16 pages, DIM/ZDIM
   in 1..10.
 * **no-io** — io./os./require/dofile must not appear (the device nils them;
   a violation is a deploy-time crash).
@@ -476,8 +475,8 @@ def mpc_constants(path, src):
 def e16_constants(path, src):
     name = path.rsplit("/", 1)[-1]
     good = True
-    if not re.search(r"local N, FULL, NP = 16, 16383, 8\b", src):
-        fail("%s: N, FULL, NP = 16, 16383, 8 not found" % name)
+    if not re.search(r"local N, FULL, NP = 16, 16383, 16\b", src):
+        fail("%s: N, FULL, NP = 16, 16383, 16 not found" % name)
         good = False
     for k, v in {"GAIN": "455", "FINE": "8", "OWN": "15", "SHOW": "50",
                  "QCOL": "{", "PNAME": "{"}.items():
@@ -512,8 +511,8 @@ def e16_constants(path, src):
             fail("%s: %s outside %d..%d" % (name, var, lo, hi))
             good = False
     mnp = re.search(r"local PNAME = \{(.*?)\}", src, re.S)
-    if mnp and len(re.findall(r'"[^"]*"', mnp.group(1))) != 8:
-        fail("%s: PNAME does not have 8 page names" % name)
+    if mnp and len(re.findall(r'"[^"]*"', mnp.group(1))) != 16:
+        fail("%s: PNAME does not have 16 page names" % name)
         good = False
     mq = re.search(r"local QCOL = ([^\n]*)", src)
     if mq and len(re.findall(r"\{\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\}", mq.group(1))) != 4:
@@ -696,22 +695,12 @@ The full MPC API surface `OXIE16.lua` touches: `mpc.controlSurface.qlinks`
 GetPosition/SetPosition/Touch/Twist with call counters),
 `mpc.tracks.normalTracks` (properties plus SetPan/SetSend/Get* setters;
 `M.new{ ntracks = N }` builds only N slots, the rest stay nil exactly
-like the real mixer's unused slots),
+like the real mixer's unused slots — the CURRENT TRACK channel count
+walks the existing ones),
 `GetTrackColour`, `engineMode.CurrentPopup`, sequencer probes,
 `S.midiOut.SendMIDICC` recording, `S.mappings.script.AddCCToScript`
-registration capture, `S.mappings.controlSurface.qlinks` (the v1.1.1
-binding API: AddInfiniteCCToQLink/RemoveInfiniteCCToQLink with a call
-log, per-channel failure injection via `m.bindfail[ch]` (a failing call
-raises an error: callm only respects pcall failures, a returned false is a
-success to it, and its retry with the table as the first argument must
-fail too), and
-`M.new{ noqlinks = true }` to prove the script survives a device without
-the API), `S.timer`. Q-Link placement follows the script's QROT
-(12, 8, 4, 0, ...) so tests address *logical* slots. `m.turn(ch, d)`
-is a bound hardware detent: the mock applies the delta to the bound
-slot natively (the position moves 1:1 on the 128 ring scale, the spec's
-`natext` updates the device's own texts) and the CC still reaches
-HandleMIDICC, exactly like the field-proven device behaviour.
+registration capture, `S.timer`. Q-Link placement follows the script's QROT
+(12, 8, 4, 0, ...) so tests address *logical* slots.
 
 ```lua
 -- mock_mpc.lua — a mock of the MPC Lua API surface OXIE16.lua touches.
@@ -719,15 +708,17 @@ HandleMIDICC, exactly like the field-proven device behaviour.
 -- script with a sandbox env (harness.loadenv), so a missing mock is an error,
 -- never a silent pass.
 --
--- Q-Link indexing: ql(i) reads mpc.controlSurface.qlinks[QROT[i+1]], the
--- PHYSICAL index (the Q-Link rotation the script fixes up). The exported
--- QROT mirrors the script's table; the tests key qlinks by physical index.
+-- E16 channel -> API index: ql(i) reads mpc.controlSurface.qlinks[QROT[i+1]],
+-- the PHYSICAL index, and the mixer pages drive track QROT[i+1] through the
+-- same table. The exported QROT mirrors the script's EROT (the field-probed
+-- bottom-up row order: E1-E4 -> index 12-15 .. E13-E16 -> index 0-3); the
+-- tests key qlinks and tracks by physical index.
 
 -- Load with:  local M = (assert(loadfile "mock_mpc.lua"))(H)
 local H = assert(..., "pass the harness table")
 
 local M = {}
-M.QROT = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 }
+M.QROT = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }
 
 -- a Q-Link mock: property OBJECTS ({value = ...}) like the device exposes
 -- them (the script reads q.TargetName.value via its getv helper), plus the
@@ -1310,8 +1301,8 @@ local function qscenario(qlinkspecs, ntracks)
   local m = M.new{ qlinks = phys, ntracks = ntracks }
   m.loadscript(LUA_MPC)
   m.onload()
-  m.connect()               -- page 1 state push
-  m.page(4)                 -- Q-page entry: readQ(full) + sweep start
+  m.connect()               -- boot-page (VOL) state push
+  m.page(16)                 -- Q-page entry: readQ(full) + sweep start
   m.ticks(16)               -- the entry sweep: slots 0..15
   return m
 end
@@ -1345,13 +1336,13 @@ H.test("OnLoad registers exactly the protocol CC set", function()
   H.eq(m.timerms, 20, "timer rate")
 end)
 
-H.test("heartbeat connect pushes the page-1 state exactly", function()
+H.test("heartbeat connect pushes the boot-page (VOL) state exactly", function()
   local m = fresh()
   m.connect()
   H.eq(#m.out, 144, "16 tracks x (2 value + 4 name + 3 colour)")
   local exp = {
     { 0, 10, 64 }, { 0, 11, 0 },            -- 0.5 -> 8192
-    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 65 },   -- "TrkA"
+    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 77 },   -- "TrkM": E1 shows track M.QROT[1]+1 = 13
     { 0, 12, 32 }, { 0, 13, 112 }, { 0, 14, 64 },  -- 0x40E080 >> 1 per channel
   }
   for i, e in ipairs(exp) do
@@ -1366,17 +1357,17 @@ end)
 H.test("a Volume pair writes the property and clamps to the read-back", function()
   local m = fresh()
   m.connect()
-  m.pair(0, 12000)
-  H.almost(m.tracks[0].Volume.value, 12000 / 16383, "property value")
-  H.eq(m.tracks[0].nsetpan, nil, "no setter on the Volume page")
+  m.pair(0, 12000)                    -- channel 0 = E1 -> track M.QROT[1] + 1 = 13
+  H.almost(m.tracks[M.QROT[1]].Volume.value, 12000 / 16383, "property value")
+  H.eq(m.tracks[M.QROT[1]].nsetpan, nil, "no setter on the Volume page")
 end)
 
 H.test("a Pan pair goes through SetPan() and the property (field finding L4)", function()
   local m = fresh()
   m.connect()
-  m.page(2)
-  m.pair(1, 16383)
-  local t = m.tracks[1]
+  m.page(14)
+  m.pair(1, 16383)                    -- channel 1 = E2 -> track M.QROT[2] + 1 = 14
+  local t = m.tracks[M.QROT[2]]
   H.eq(t.nsetpan, 1, "SetPan called once")
   H.almost(t.lastpan, 1.0, "setter argument")
   H.almost(t.Pan.value, 1.0, "property also written")
@@ -1385,11 +1376,11 @@ end)
 H.test("an open popup blocks writes (popup crash workaround)", function()
   local m = fresh()
   m.connect()
-  m.page(2)
+  m.page(14)
   m.env.mpc.engineMode.CurrentPopup.value = "Save As"
-  m.pair(2, 10000)
-  H.almost(m.tracks[2].Pan.value, 0.5, "property untouched")
-  H.eq(m.tracks[2].nsetpan, nil, "setter not called")
+  m.pair(2, 10000)                    -- channel 2 = E3 -> track M.QROT[3] + 1 = 15
+  H.almost(m.tracks[M.QROT[3]].Pan.value, 0.5, "property untouched")
+  H.eq(m.tracks[M.QROT[3]].nsetpan, nil, "setter not called")
   m.env.mpc.engineMode.CurrentPopup.value = nil
 end)
 
@@ -1664,10 +1655,10 @@ H.test("the binding follows the page: 16 adds on Q entry, removes on exit and un
   end
   H.eq(m.bindcount("add"), 16, "one AddInfiniteCCToQLink per channel on Q-page entry")
   H.eq(m.bindcount("remove"), 0, "nothing removed yet")
-  m.page(1)
+  m.page(13)
   H.eq(m.bindcount("remove"), 16, "leaving the Q page unbinds all 16 channels")
   for ch = 0, 15 do H.eq(m.boundat(ch), nil, "channel " .. ch .. " is unbound") end
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   H.eq(m.bindcount("add"), 32, "re-entering the Q page rebinds all 16")
   m.env.OXIE16.OnUnload()
@@ -1681,7 +1672,7 @@ H.test("a failed mapping call rolls the whole binding back and stays unbound", f
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   H.eq(m.bindcount("add"), 16, "all 16 adds were attempted")
   H.eq(m.bindcount("remove"), 16, "the rollback removed everything again")
@@ -1691,7 +1682,7 @@ H.test("a failed mapping call rolls the whole binding back and stays unbound", f
     if l:find("rolling back", 1, true) then rolled = true end
   end
   H.eq(rolled, true, "the rollback logged its hint")
-  m.page(1)
+  m.page(13)
   H.eq(m.bindcount("remove"), 16, "leaving the page does not unbind what never bound")
 end)
 
@@ -1720,7 +1711,7 @@ H.test("a turn on a channel that failed to bind is only metered, never applied i
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   local q = m.qlinks[M.QROT[8]] -- the physical slot channel 7 would drive
   q.ValueString.value = "Saw "   -- assigned, so a software turn would write it
@@ -1758,7 +1749,7 @@ H.test("without the qlinks API the Q page stays alive and turns are only metered
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(16)
   local warned = false
   for _, l in ipairs(m.logs) do
@@ -1778,7 +1769,7 @@ H.test("a 14-bit pair on the Q page never writes: both halves are consumed by th
   H.eq(#m.out, n, "a pair turn sends nothing")
   H.eq(q.ntouch, nil, "no Touch")
   H.eq(q.twists, nil, "no Twist")
-  H.eq(q.setvs, nil, "no SetValue: the 14-bit path must not fire on page 4")
+  H.eq(q.setvs, nil, "no SetValue: the 14-bit path must not fire on the Q page")
 end)
 
 H.run()
@@ -1841,7 +1832,7 @@ end)
 
 H.test("PAN is bipolar at the top seam (Builds Y-Y3)", function()
   local m = fresh()
-  m.page(2)
+  m.page(14)
   m.setvalue(0, 8191)
   H.eq(litstr(m, 1), "8,9", "centre: first left and right of the seam")
   H.triple(m.led(1, 8), { 0, 12, 2 }, "centre runs dimmed")
@@ -1871,7 +1862,7 @@ end)
 
 H.test("unassigned Q-Link stays completely dark", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "    ")           -- an all-space label: this bank has nothing here
   H.eq(litstr(m, 1), "", "all 16 LEDs off, no zero marker in a made-up colour")
   m.setvalue(0, 8000)         -- the MPC is the master on the Q page
@@ -1880,7 +1871,7 @@ end)
 
 H.test("assigned Q slot: label, value text, thematic colour", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "Filt")
   m.text(0, "50% ")
   H.eq(m.slots[1], "50%", "the value text replaces the label after a change")
@@ -1893,15 +1884,15 @@ end)
 
 H.test("Q page: a fast spin is sent in chunks of at most 63", function()
   local m = fresh()
-  m.page(4)
-  m.turn(1, 30, 4)             -- one event of 30 detents = 106 whole units, over the clamp
+  m.page(16)
+  m.turn(1, 30, 16)             -- one event of 30 detents = 106 whole units, over the clamp
   m.ticks(1)                   -- the first chunk goes out, the rest waits for its tick
   H.eq(m.value(0), 8192 + 63, "chunk 1: the delta is capped at +63")
   m.ticks(1)
   H.eq(m.value(0), 8192 + 43, "chunk 2: the remainder follows on the next tick")
   m.ticks(1)
   H.eq(m.value(0), 8192 + 43, "no third send: the wire stays quiet once the turn is through")
-  m.turn(1, -30, 4)           -- and the same against the clock
+  m.turn(1, -30, 16)           -- and the same against the clock
   m.ticks(1)
   H.eq(m.value(0), 8192 - 63, "ccw chunk 1: capped at -63")
   m.ticks(1)
@@ -1910,17 +1901,17 @@ end)
 
 H.test("Q page: one full rotation of 36 detents sweeps exactly 128 units", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   local total = 0
   for _ = 1, 36 do
-    m.turn(1, 1, 4)
+    m.turn(1, 1, 16)
     m.ticks(1)
     total = total + (m.value(0) - 8192)
   end
   H.eq(total, 128, "36 detents = the whole 128-unit range, remainder-free")
   total = 0
   for _ = 1, 36 do
-    m.turn(1, -1, 4)
+    m.turn(1, -1, 16)
     m.ticks(1)
     total = total + (m.value(0) - 8192)
   end
@@ -1929,8 +1920,8 @@ end)
 
 H.test("Q page: a fine turn below the clamp still goes out whole", function()
   local m = fresh()
-  m.page(4)
-  m.press(17); m.turn(1, 5, 4); m.release(17)   -- press ids are 17..32 (held[1]), turn ids 1..16
+  m.page(16)
+  m.press(17); m.turn(1, 5, 16); m.release(17)   -- press ids are 17..32 (held[1]), turn ids 1..16
   m.ticks(1)
   H.eq(m.value(0), 8192 + 5, "a held turn of 5 is one untouched send")
   H.eq(m.cccount(127), 0, "a release after a turn is a fine turn, not a toggle")
@@ -1938,9 +1929,9 @@ end)
 
 H.test("title: full name + full value of the last turned slot", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.fullname(0, "Time Cor")   -- slot 0 on the wire = E16 encoder 1 (lastq)
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(1)                  -- the turn's own value pair goes out first
   H.eq(m.value(0), 8192 + 3, "one detent hands over 128/36 units: 3 whole units first")
   m.text(0, "100")            -- the 4-char value text, as the MPC drip pushes it
@@ -1951,37 +1942,37 @@ end)
 
 H.test("a fresh 4-char label drops the stale full name", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "Filt")
   m.fullname(0, "Old Param")
   m.name(0, "NewP")           -- bank change: the label changed
   m.text(0, "100")
   m.fullvalue(0, "100")
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "NewP 100", "the stale full name must not survive the label")
 end)
 
 H.test("an EMPTY full name must not block the label fallback", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "Filt")
   m.fullname(0, "            ")   -- 12 spaces: the API has no name
   m.text(0, "100")
   m.fullvalue(0, "100")
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "Filt 100", "empty string is truthy in Lua; the label takes over")
 end)
 
 H.test("the title budget is 24 (V118 day-4): the launcher clips, the mixer trims the name", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "EvMo")
   m.fullname(0, "Ev Mode1")
   m.text(0, "ONE-")
   m.fullvalue(0, "ONE_SHOT")   -- decodes to ONE-SHOT, matches the cut
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "Ev Mode1 ONE-SHOT",
       "17 chars fit whole now -- the V115 cap trimmed the name to 15")
@@ -2005,11 +1996,11 @@ end)
 
 H.test("a stale full value must not override the fresh 4-char cut", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "EvMo")
   m.text(0, "LOOP")            -- the sweep's last 4-char push
   m.fullvalue(0, "LOOP")       -- one stream completed: valfull[1] = "LOOP"
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "EvMo LOOP", "a full value that matches the cut may speak")
   m.text(0, "ONE-")            -- he turns to ONE-SHOT: the label is fresh, but its
@@ -2028,7 +2019,7 @@ end)
 
 H.test("a turn's label-then-stream pair never flashes the cut (V118)", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "Filt")
   m.text(0, "100")
   m.fullvalue(0, "100")        -- settled: the sweep's stream landed
@@ -2046,7 +2037,7 @@ end)
 
 H.test("a selector slot's full value speaks without prefix agreement (V115)", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   -- the MPC's CURRENT TRACK selector: an empty full name, the "CurT"
   -- parameter label, the compact channel TOKEN ("Sub1") on the 4-char
   -- slot and the channel's display name ("Submix 1") as the full
@@ -2061,7 +2052,7 @@ H.test("a selector slot's full value speaks without prefix agreement (V115)", fu
   -- must land AFTER the label or it is never seen as the marker
   m.fullname(0, "            ")   -- 12 spaces: the selector has no parameter name
   m.fullvalue(0, "Submix 1")
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "CurT Submix 1", "the waived guard lets the full display name speak")
   H.eq(m.slots[1], "Sub1", "the encoder slot keeps its compact token")
@@ -2069,7 +2060,7 @@ end)
 
 H.test("a name-less parameter keeps the stale guard (V115)", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   -- an empty full name AND an empty 4-char parameter label: not a
   -- selector (a name-less parameter has neither marker), so the
   -- prefix agreement still rules -- a stale full value must not
@@ -2078,17 +2069,17 @@ H.test("a name-less parameter keeps the stale guard (V115)", function()
   m.name(0, "    ")
   m.text(0, "LOOP")
   m.fullvalue(0, "ONE_SHOT")   -- stale: not a prefix of the fresh cut
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.ticks(5)
   H.eq(m.title(), "LOOP", "no parameter label, no agreement: the fresh cut alone")
 end)
 
 H.test("a garbled full value falls back to the fresh cut (hyphen lost on the wire)", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.name(0, "EvMo")
   m.text(0, "ONE-")
-  m.turn(1, 1, 4)
+  m.turn(1, 1, 16)
   m.fullvalue(0, "ONESHOT")    -- the hyphen char never arrived on the wire
   m.ticks(5)
   H.eq(m.title(), "EvMo ONE-", "the mismatch does not match the cut, so the cut speaks")
@@ -2105,8 +2096,8 @@ end)
 
 H.test("turns drip out one value pair per encoder per tick", function()
   local m = fresh()
-  m.turn(1, 1, 1)
-  m.turn(1, 1, 1)             -- two detents inside one tick
+  m.turn(1, 1, 13)
+  m.turn(1, 1, 13)             -- two detents inside one tick
   m.ticks(1)
   H.eq(m.value(0), 910, "2 x GAIN 455 coalesced into ONE pair")
   H.eq(m.cccount(10, 0), 1, "exactly one CC 10")
@@ -2114,12 +2105,12 @@ H.test("turns drip out one value pair per encoder per tick", function()
   H.eq(m.slots[1], "-44", "the dB label for 910")
 end)
 
-H.test("OWN window: pages 1-2 ignore the echo for 15 ticks", function()
+H.test("OWN window: the value pages ignore the echo for 15 ticks", function()
   local m = fresh()
-  m.page(2)
+  m.page(14)
   m.setvalue(0, 4000)
   H.eq(litstr(m, 1), "4,5,6,7,8", "echo applies while idle")
-  m.turn(1, 1, 2)
+  m.turn(1, 1, 14)
   m.setvalue(0, 10000)        -- the MPC's echo inside the OWN window
   H.eq(litstr(m, 1), "5,6,7,8", "the echo was swallowed, the ring keeps the turn")
   m.ticks(15)
@@ -2129,13 +2120,13 @@ end)
 
 H.test("push on the Q page sends CC 127, a fine turn does not", function()
   local m = fresh()
-  m.page(4)
+  m.page(16)
   m.press(17)
   m.release(17)
   H.eq(m.cccount(127), 1, "press-release toggles")
   H.eq(m.lastcc(127), 0, "encoder 1 = index 0")
   m.press(17)
-  m.turn(1, 1, 4)             -- held + turn: fine, not a toggle
+  m.turn(1, 1, 16)             -- held + turn: fine, not a toggle
   m.release(17)
   H.eq(m.cccount(127), 1, "a fine turn must not toggle")
 end)
@@ -2162,7 +2153,6 @@ end)
 
 H.run()
 ```
-
 
 
 ### tests/run_tests.sh

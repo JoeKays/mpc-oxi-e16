@@ -36,8 +36,8 @@ local function qscenario(qlinkspecs, ntracks)
   local m = M.new{ qlinks = phys, ntracks = ntracks }
   m.loadscript(LUA_MPC)
   m.onload()
-  m.connect()               -- page 1 state push
-  m.page(4)                 -- Q-page entry: readQ(full) + sweep start
+  m.connect()               -- boot-page (VOL) state push
+  m.page(16)                 -- Q-page entry: readQ(full) + sweep start
   m.ticks(16)               -- the entry sweep: slots 0..15
   return m
 end
@@ -71,13 +71,13 @@ H.test("OnLoad registers exactly the protocol CC set", function()
   H.eq(m.timerms, 20, "timer rate")
 end)
 
-H.test("heartbeat connect pushes the page-1 state exactly", function()
+H.test("heartbeat connect pushes the boot-page (VOL) state exactly", function()
   local m = fresh()
   m.connect()
   H.eq(#m.out, 144, "16 tracks x (2 value + 4 name + 3 colour)")
   local exp = {
     { 0, 10, 64 }, { 0, 11, 0 },            -- 0.5 -> 8192
-    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 65 },   -- "TrkA"
+    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 77 },   -- "TrkM": E1 shows track M.QROT[1]+1 = 13
     { 0, 12, 32 }, { 0, 13, 112 }, { 0, 14, 64 },  -- 0x40E080 >> 1 per channel
   }
   for i, e in ipairs(exp) do
@@ -92,17 +92,17 @@ end)
 H.test("a Volume pair writes the property and clamps to the read-back", function()
   local m = fresh()
   m.connect()
-  m.pair(0, 12000)
-  H.almost(m.tracks[0].Volume.value, 12000 / 16383, "property value")
-  H.eq(m.tracks[0].nsetpan, nil, "no setter on the Volume page")
+  m.pair(0, 12000)                    -- channel 0 = E1 -> track M.QROT[1] + 1 = 13
+  H.almost(m.tracks[M.QROT[1]].Volume.value, 12000 / 16383, "property value")
+  H.eq(m.tracks[M.QROT[1]].nsetpan, nil, "no setter on the Volume page")
 end)
 
 H.test("a Pan pair goes through SetPan() and the property (field finding L4)", function()
   local m = fresh()
   m.connect()
-  m.page(2)
-  m.pair(1, 16383)
-  local t = m.tracks[1]
+  m.page(14)
+  m.pair(1, 16383)                    -- channel 1 = E2 -> track M.QROT[2] + 1 = 14
+  local t = m.tracks[M.QROT[2]]
   H.eq(t.nsetpan, 1, "SetPan called once")
   H.almost(t.lastpan, 1.0, "setter argument")
   H.almost(t.Pan.value, 1.0, "property also written")
@@ -111,11 +111,11 @@ end)
 H.test("an open popup blocks writes (popup crash workaround)", function()
   local m = fresh()
   m.connect()
-  m.page(2)
+  m.page(14)
   m.env.mpc.engineMode.CurrentPopup.value = "Save As"
-  m.pair(2, 10000)
-  H.almost(m.tracks[2].Pan.value, 0.5, "property untouched")
-  H.eq(m.tracks[2].nsetpan, nil, "setter not called")
+  m.pair(2, 10000)                    -- channel 2 = E3 -> track M.QROT[3] + 1 = 15
+  H.almost(m.tracks[M.QROT[3]].Pan.value, 0.5, "property untouched")
+  H.eq(m.tracks[M.QROT[3]].nsetpan, nil, "setter not called")
   m.env.mpc.engineMode.CurrentPopup.value = nil
 end)
 
@@ -390,10 +390,10 @@ H.test("the binding follows the page: 16 adds on Q entry, removes on exit and un
   end
   H.eq(m.bindcount("add"), 16, "one AddInfiniteCCToQLink per channel on Q-page entry")
   H.eq(m.bindcount("remove"), 0, "nothing removed yet")
-  m.page(1)
+  m.page(13)
   H.eq(m.bindcount("remove"), 16, "leaving the Q page unbinds all 16 channels")
   for ch = 0, 15 do H.eq(m.boundat(ch), nil, "channel " .. ch .. " is unbound") end
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   H.eq(m.bindcount("add"), 32, "re-entering the Q page rebinds all 16")
   m.env.OXIE16.OnUnload()
@@ -407,7 +407,7 @@ H.test("a failed mapping call rolls the whole binding back and stays unbound", f
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   H.eq(m.bindcount("add"), 16, "all 16 adds were attempted")
   H.eq(m.bindcount("remove"), 16, "the rollback removed everything again")
@@ -417,7 +417,7 @@ H.test("a failed mapping call rolls the whole binding back and stays unbound", f
     if l:find("rolling back", 1, true) then rolled = true end
   end
   H.eq(rolled, true, "the rollback logged its hint")
-  m.page(1)
+  m.page(13)
   H.eq(m.bindcount("remove"), 16, "leaving the page does not unbind what never bound")
 end)
 
@@ -446,7 +446,7 @@ H.test("a turn on a channel that failed to bind is only metered, never applied i
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(1)
   local q = m.qlinks[M.QROT[8]] -- the physical slot channel 7 would drive
   q.ValueString.value = "Saw "   -- assigned, so a software turn would write it
@@ -484,7 +484,7 @@ H.test("without the qlinks API the Q page stays alive and turns are only metered
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(4)
+  m.page(16)
   m.ticks(16)
   local warned = false
   for _, l in ipairs(m.logs) do
@@ -504,7 +504,7 @@ H.test("a 14-bit pair on the Q page never writes: both halves are consumed by th
   H.eq(#m.out, n, "a pair turn sends nothing")
   H.eq(q.ntouch, nil, "no Touch")
   H.eq(q.twists, nil, "no Twist")
-  H.eq(q.setvs, nil, "no SetValue: the 14-bit path must not fire on page 4")
+  H.eq(q.setvs, nil, "no SetValue: the 14-bit path must not fire on the Q page")
 end)
 
 H.run()

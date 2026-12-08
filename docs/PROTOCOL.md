@@ -28,7 +28,7 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 | CC | Meaning |
 | --- | --- |
 | 96–98 | flash bit bytes `m0 m1 m2`; bit `j` of `mk` lights ring `m*7+j+1` red (overload flash) |
-| 99 | current page (0–7) |
+| 99 | current page (0–15) |
 | 100 | heartbeat (about once per second) |
 | 101–113 | full name of the last-turned Q-Link, 12 chars (rate-limited to once per 100 ticks per Q-Link; the sweep-end NAME pend re-pushes it as a LONE drip-free stream until the send really goes out — the E16 drops namefull on every label change (bank flip); it SELF-pends whenever the wire is not empty) |
 | 81–93 | full value text of the last-turned Q-Link, 12 chars (CC 81 = encoder index, CC 82..93 = text; rate-limited to once per 10 ticks; a rate-limited send is queued and flushed by the tick loop, never lost — the E16 title must not keep the 4-char cut when the full text lags. The flush sends at most ONE queued stream per tick, never a burst: the E16 midi-in drops burst tails. A completed sweep pends the last-turned slot's 4-char text, full value AND full name; the flushes run ONLY in drip-free ticks (never inside a slot's 13-CC drip tick) and deliver them LONE, one per tick in the order text (4 CCs), value (13 CCs), name (13 CCs), so the title heals after EVERY sweep end, ~150 ms. The text is hyphen-escaped on the wire: a `-` (byte 45) is sent as `_` (byte 95) and the E16 decodes 95 back to 45 (ONE-SHOT, the only value with a hyphen, never completes in a stream otherwise); a genuine `_` in a value text would display as `-`, accepted. A stream may only leave on an EMPTY wire: every send counts into wireCC (reset per timer tick and per MIDI callback), sendFullValue/sendFullName self-pend while anything else went out in the same tick — a text push and a stream in one tick would kill the text push and freeze a stale matched pair on the title) |
@@ -78,10 +78,34 @@ E9–E12 → Q-Link 14, 10, 6, 2
 E13–E16→ Q-Link 15, 11, 7, 3
 ```
 
-In the MPC script this is one table: `QROT = { 12, 8, 4, 0, 13, 9, 5, 1, 14,
-10, 6, 2, 15, 11, 7, 3 }`, applied in `ql()` — every channel→Q-Link access goes
-through that accessor (a context-dependent order for plugin pages is a known
-open design item, see LIMITATIONS).
+In the MPC script this is one table, `EROT = { 12, 13, 14, 15, 8, 9, 10, 11,
+4, 5, 6, 7, 0, 1, 2, 3 }`, applied EVERYWHERE the MPC enumerates 0..15: every
+channel→Q-Link access goes through `ql()`, every channel→track access through
+`prop()`/`track()` — E13-E16 are Q-Link 0-3 and tracks 1-4, each E16 row above
+the next four, reading left to right. Field-probed in two steps (post-v1.1.1):
+the identity probe put beat 1 on E13 and beat 16 on E4, so the API enumerates
+its pages bottom-up, and the same physical order now holds for the Q page and
+the mixer pages alike. The rotated table above stays as the column-wise
+reference; plugin UIs and the arrangement (column-wise) remain the open item
+for a per-page order, see LIMITATIONS.
+
+## E16 page layout (v1.2.0, bottom-up like the encoder ids)
+
+The scene pages sit at Shift+push encoder N and are numbered **bottom-up**, the
+same physical order as the Q-Links above (the launcher enumerates its pages
+bottom-up too, `RT_MAX_PAGES` is 16 since the v119 firmware build):
+
+```text
+pages 1–8   = "-" placeholder, kept dark (the top two rows)
+pages 9–12  = SND1–SND4
+pages 13–16 = VOL, PAN, FREE, QLNK   (the bottom row, left to right)
+```
+
+The MPC mirrors this list (`PAGES` in OXIE16.lua); CC 99 carries `page - 1`
+(0–15), pages with an empty name are placeholders and stay dark on both sides.
+The scene boots on the VOL page: `controller.setPage(13)` in `page.onInit`
+(v119 firmware API) also moves the launcher's own page state so the picker
+agrees; without it only the script's view moves.
 
 ## Display model
 

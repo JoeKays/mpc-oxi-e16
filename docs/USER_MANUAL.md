@@ -10,18 +10,24 @@
 
 ## The pages
 
-The E16 has 8 pages, selected with the launcher's page control (CC 99 on the
-wire):
+The E16 has 16 pages, selected with the launcher's page control (Shift + push
+the encoder, CC 99 on the wire). The pages are numbered **bottom-up**, like
+the encoders: page N sits at Shift+push encoder N, so the bottom row holds
+pages 13–16 and the top row pages 1–4:
 
 | Page | Name | What the 16 encoders do |
 | --- | --- | --- |
-| 1 | `VOL` | Track volumes 1–16, MPC fader law on the labels |
-| 2 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
-| 3 | `FREE` | Unused, stays dark |
-| 4 | `QLNK` | The MPC's 16 Q-Links of the current bank |
-| 5–8 | `SND1..SND4` | Track sends 1–4 |
+| 1–8 | `-` | Placeholder, stays dark (the top two rows) |
+| 9–12 | `SND1..SND4` | Track sends 1–4 |
+| 13 | `VOL` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
+| 14 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
+| 15 | `FREE` | Unused, stays dark |
+| 16 | `QLNK` | The MPC's 16 Q-Links of the current bank |
 
-The E16 raster is rotated against the MPC screen on page 4 (three encoder
+The scene boots on the VOL page (`controller.setPage`, v119 firmware); the
+launcher alone would land on page 1, a placeholder.
+
+The E16 raster is rotated against the MPC screen on the Q page (three encoder
 rows read as MPC columns); the mapping is fixed and documented in
 `PROTOCOL.md`, so what you see on the MPC's Q-Link screen is what you get,
 just arranged to the E16's grid.
@@ -31,7 +37,7 @@ just arranged to the E16's grid.
 - **Turn** — one full revolution (36 detents) sweeps the whole range.
 - **Press and hold + turn** — fine mode, 1 of the 128 range units per click
   (about 1/3.5 of a normal detent's step).
-- **Push (page 4)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
+- **Push (page 16)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
   a multi-value enum (e.g. Off → Follow → Page, push always re-selects Follow).
   Pushing a parameter that is neither is ignored.
 
@@ -39,9 +45,9 @@ While you turn, the slot shows the parameter's value text for a second; the
 title line shows **name + value** of the last turned Q-Link permanently after
 that.
 
-## How page 4 talks to the MPC (native binding)
+## How the Q page talks to the MPC (native binding)
 
-On page 4 the MPC script does not translate turns itself. Instead it tells the
+On the Q page the MPC script does not translate turns itself. Instead it tells the
 MPC engine to treat each encoder's value-lo CC as that Q-Link's "infinite knob"
 input (`AddInfiniteCCToQLink`, one binding per encoder, following the same
 rotated slot mapping as the display). What you feel is the engine's own
@@ -51,7 +57,7 @@ handling:
 - booleans and enums step the way the MPC screen does,
 - every detent lands directly, with no popup gating or retry ladder.
 
-The binding follows the page: it is set up on entering page 4, taken down on
+The binding follows the page: it is set up on entering the Q page, taken down on
 leaving it or unloading the script, so the mixer pages are untouched. The
 E16-side scene sends each turn as a signed delta in chunks of at most 63 units
 (signed two's complement on the wire: 1..63 clockwise, 65..127 counter-
@@ -62,7 +68,7 @@ This is the only turn mode: since v1.1.1 the classic software path (the
 script reading turns and driving the Q-Link API itself, with escalation,
 clamping and probes) is gone from the codebase. There is no
 `CFG.nativeQLink` switch anymore. On a device without the
-`mappings.controlSurface.qlinks` binding API the page-4 encoders do
+`mappings.controlSurface.qlinks` binding API the Q-page encoders do
 nothing (the script logs a hint on page entry); if you need the old
 dual-mode script, use the `legacy` branch or the v1.1.0 tag.
 
@@ -72,11 +78,11 @@ dual-mode script, use the `legacy` branch or the v1.1.0 tag.
   colour.
 - **Zero mark** — a value of 0 lights one dimmed LED on each side of the bottom
   seam, in colour: you always see *which* encoder it is, even at zero.
-- **Pan (page 2)** — bipolar like a pan knob: the zero point is the **top**
+- **Pan (page 14)** — bipolar like a pan knob: the zero point is the **top**
   seam. Centre = one dimmed LED each side of the top; hard left lights the
   whole left half, hard right the whole right half.
 - **Red, whole ring** — overload flash (track clipping), highest priority.
-- **Completely dark (page 4)** — this Q-Link is not assigned in the current
+- **Completely dark (page 16)** — this Q-Link is not assigned in the current
   bank. Turning and pushing it does nothing, on purpose.
 - **Slow response while fast-turning** — the ring follows 1–2 detents behind
   and snaps when you stop. Normal, see LIMITATIONS.
@@ -93,7 +99,7 @@ dual-mode script, use the `legacy` branch or the v1.1.0 tag.
 
 ## Colours
 
-On pages 1–2 and 5–8 the rings show **track colours**. On page 4 the MPC groups
+On the VOL/PAN/SND pages the rings show **track colours**. On the Q page the MPC groups
 the Q-Links by the words in their names and gives each group its own colour
 (Attack/Decay/Sustain/Release of one envelope share a family colour; the
 envelope digit itself never splits groups; plugins' `PLUGIN MACRO 1..4` share

@@ -370,8 +370,8 @@ def mpc_constants(path, src):
 def e16_constants(path, src):
     name = path.rsplit("/", 1)[-1]
     good = True
-    if not re.search(r"local N, FULL, NP = 16, 16383, 8\b", src):
-        fail("%s: N, FULL, NP = 16, 16383, 8 not found" % name)
+    if not re.search(r"local N, FULL, NP = 16, 16383, 16\b", src):
+        fail("%s: N, FULL, NP = 16, 16383, 16 not found" % name)
         good = False
     for k, v in {"GAIN": "455", "FINE": "8", "OWN": "15", "SHOW": "50",
                  "QCOL": "{", "PNAME": "{"}.items():
@@ -406,8 +406,8 @@ def e16_constants(path, src):
             fail("%s: %s outside %d..%d" % (name, var, lo, hi))
             good = False
     mnp = re.search(r"local PNAME = \{(.*?)\}", src, re.S)
-    if mnp and len(re.findall(r'"[^"]*"', mnp.group(1))) != 8:
-        fail("%s: PNAME does not have 8 page names" % name)
+    if mnp and len(re.findall(r'"[^"]*"', mnp.group(1))) != 16:
+        fail("%s: PNAME does not have 16 page names" % name)
         good = False
     mq = re.search(r"local QCOL = ([^\n]*)", src)
     if mq and len(re.findall(r"\{\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\}", mq.group(1))) != 4:

@@ -3,9 +3,13 @@
 -- protocol v2, channel messages both ways, since the launcher has neither
 -- midi.sendSysex nor controller.onSysex).
 --
--- Pages: P.1 volume, P.2 pan, P.3 FREE (unused), P.4 the MPC's 16 Q-Links
--- P.5-P.8 sends 1-4. One turn (360 degrees, 36 steps) = full range;
--- (360 degrees, 36 steps) = full range; push and hold + turn = fine (1/8).
+-- Pages, bottom-up like the encoder ids (page N sits at Shift+push encoder N,
+-- the launcher enumerates the rows from the BOTTOM: pages 13-16 are the bottom
+-- row, 9-12 the row above): P.13 volume, P.14 pan, P.15 FREE (unused), P.16
+-- the MPC's 16 Q-Links, P.9-P.12 sends 1-4. Pages 1-8 (the top two rows) are
+-- placeholder pages ("-", kept dark) so VOL/PAN/QLNK sit at the physical
+-- bottom-left where the hand expects them. One turn (360 degrees, 36 steps)
+-- = full range; push and hold + turn = fine (1/8).
 -- The ring is an arc of the value, the label shows the track name and the
 -- value for a second after a turn; overload flashes the ring red.
 -- Value 0 is its own picture: 1 dimmed LED each side of the bottom seam, so the
@@ -17,18 +21,18 @@
 -- scripts nor midi.sendSysex, and MPC scripts get no pitch bend at all):
 --   per channel k (0..15) = encoder k+1, on the current page:
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
---     applied when CC 11 arrives (lo is sent last); on page 4 the value
+--     applied when CC 11 arrives (lo is sent last); on the Q page (16) the value
 --     is the QDELTA turn in 1/8 steps, offset 8192
---     CC 0..3 = name chars 1..4 (pages except 4: track name, page 4: Q-Link
+--     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link
 --     target name), 0..127
 --     CC 12..14 = track colour RGB (each channel >> 1)
---     CC 5..8 = page 4 value text chars 1..4 (trailing spaces trim empty)
+--     CC 5..8 = Q page value text chars 1..4 (trailing spaces trim empty)
 --   on channel 15 additionally:
 --     CC 96,97,98 = flash bit bytes m0 m1 m2 (bit j of mk = ring m*7+j+1)
---     CC 99 = page (0..7), CC 100 = heartbeat
+--     CC 99 = page (0..15), CC 100 = heartbeat
 --   E16 -> MPC sends CC 10/11 value pairs on every turn (one per changed
 --   encoder per tick), CC 99 on page change and CC 100 once a second.
---@scene title="OXIE16 Mixer" pages="VOL,PAN,FREE,QLNK,SND1,SND2,SND3,SND4" pad_pages=8
+--@scene title="OXIE16 Mixer" pages="-,-,-,-,-,-,-,-,SND1,SND2,SND3,SND4,VOL,PAN,FREE,QLNK" pad_pages=16
 --@assign id=1  abbr="1" name="Enc 1" l=0 h=127 manual=true g=1
 --@assign id=2  abbr="2" name="Enc 2" l=0 h=127 manual=true g=2
 --@assign id=3  abbr="3" name="Enc 3" l=0 h=127 manual=true g=3
@@ -62,8 +66,9 @@
 --@assign id=31 abbr="15" name="Push 15" p=true g=15
 --@assign id=32 abbr="16" name="Push 16" p=true g=16
 
-local N, FULL, NP = 16, 16383, 8
-local FREE, QPAGE = 3, 4                         -- page 3 is unused, page 4 is the Q-Link page
+local N, FULL, NP = 16, 16383, 16
+local P_SND, P_VOL, P_PAN, FREE, QPAGE = 9, 13, 14, 15, 16 -- bottom row: VOL/PAN/FREE/QLNK, above: SND1-4
+local function dead(p) return p < P_SND or p == FREE end   -- the 8 placeholder pages and FREE stay dark
 local GAIN = 455           -- value units per encoder step: 36 steps (one turn, 360 degrees) = full range
 local FINE = 8             -- push and hold + turn: GAIN / FINE
 local OWN = 15             -- ticks (20 ms) a turned encoder ignores the MPC
@@ -71,32 +76,32 @@ local SHOW = 50            -- ticks the dB text replaces the track name after a 
 local RED = 60
 local QCOL = { { 0, 255, 255 }, { 0, 255, 0 }, { 255, 255, 0 }, { 255, 0, 255 } }  -- Q-page FALLBACK by row until the MPC's thematic colour arrives
 local DEFCOL = { 0, 255, 51 }       -- RGB when the MPC has not sent one yet
-local PNAME = { "VOLUME", "PAN", "FREE", "Q-LINK", "SEND 1", "SEND 2", "SEND 3", "SEND 4" }   -- page 3 is free
+local PNAME = { "-","-","-","-","-","-","-","-","SEND 1","SEND 2","SEND 3","SEND 4","VOLUME","PAN","-","Q-LINK" }
 local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
-local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {} -- page 4: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
+local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {} -- Q page: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
 for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
   qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
 end
-local pg, tk, alive, title, shown = 1, 0, 0, nil, nil
+local pg, tk, alive, title, shown = 13, 0, 0, nil, nil
 local namefull, nfi, nfx, lastq = {}, nil, "", nil   -- full Q-Link names (CC 101..113), the last turned encoder
 local valfull, vfi, vfx = {}, nil, ""                -- full Q-Link value texts (CC 81..93; NOT 114..126: the
                                                     -- chain-mode range CC 120..127 never reaches the script)
 local valfullExp = {}                               -- V118: tick when a held valfull turns stale (anti-flutter)
 
 local function text(p, x)                       -- label text for value x on page p, at most 4 characters
-  if p == 1 then                                -- MPC fader law: dB = 40 log10(gain) + 6
+  if p == P_VOL then                             -- MPC fader law: dB = 40 log10(gain) + 6
     if x <= 0 then return "-inf" end
     local t = math.floor((40 * math.log(x / FULL, 10) + 6) * 10 + 0.5)
     local a = t < 0 and -t or t
     local s = t < 0 and "-" or "+"
     if a >= 100 then return s .. a // 10 end
     return s .. a // 10 .. "." .. a % 10
-  elseif p == 2 then
+  elseif p == P_PAN then
     local d = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5)
     if d == 0 then return "C" end
     return d < 0 and "L" .. -d or "R" .. d
@@ -136,7 +141,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   local mk = false                                  -- the zero/centre marker runs dimmed (ZDIM)
   if f then
     a, z = 1, 16                                  -- overload: the whole ring flashes
-  elseif pg == 2 then
+  elseif pg == P_PAN then
     -- PAN is bipolar: the zero point is the TOP seam (LEDs 8|9), like a pan knob
     if x == 8191 or x == 8192 then
       a, z, mk = 8, 9, true                       -- dead centre: the first left and right of the seam
@@ -146,7 +151,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
       else a, z = 9, 8 + n end                     -- right: the arc grows from the seam down the right
     end
   elseif x <= 0 then
-    if pg == FREE then a, z = 1, 0                 -- the unused page stays dark
+    if dead(pg) then a, z = 1, 0                    -- an unused page stays dark
     else a, z, mk = 0, 1, true end                 -- ZERO: 1 LED each side of the bottom seam, in colour
   elseif z < 1 then
     z = 1                                         -- dead zone above 0: at least the first LED
@@ -272,7 +277,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
     end
     return
   end
-  if ch < N then                                          -- track ch+1: value, name, colour, page 4 value text
+  if ch < N then                                          -- track ch+1: value, name, colour, Q page value text
     if d1 == 10 then
       hi[ch + 1] = d2 or 0
     elseif d1 == 11 then
@@ -286,7 +291,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       local isb = pg == QPAGE
       if own[i] == 0 or isb then
         v[pg][i] = (hi[i] or 0) << 7 | d2
-        if pg ~= FREE then draw(i) end
+        if not dead(pg) then draw(i) end
       end
     elseif d1 <= 3 then
       if pg == QPAGE then
@@ -309,7 +314,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
           if not t:match("%S") then qt[ch + 1] = ""; valfull[ch + 1] = nil; valfullExp[ch + 1] = nil end
         end
       else nm[ch + 1] = putChar(nm[ch + 1], d1 + 1, d2 or 0) end
-      if pg ~= FREE then draw(ch + 1) end
+      if not dead(pg) then draw(ch + 1) end
     elseif d1 == 12 or d1 == 13 or d1 == 14 then
       -- RGB channel >> 1 on the wire, restored here. On the Q page the colour
       -- is the MPC's THEMATIC one (grouped by name word), stored separately
@@ -321,7 +326,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       else
         col[ci][d1 - 11] = (d2 or 0) << 1
       end
-      if pg ~= FREE then draw(ci) end
+      if not dead(pg) then draw(ci) end
     elseif d1 >= 5 and d1 <= 8 and pg == QPAGE then
       -- a re-pushed identical text must not flash the slot: only a text that
       -- really changed may start the value display window
@@ -369,8 +374,8 @@ function controller.onEncoderTurn(e)
   -- crashing.
   local ep = e.page
   if type(ep) == "number" and ep >= 1 and ep <= NP then pg = ep end
-  if pg == FREE then return end                     -- page 3 is free: do nothing
-  if pg == QPAGE then                                -- Q-Links (page 4): one rotation = the whole 128-unit range
+  if dead(pg) then return end                     -- a placeholder page or FREE: do nothing
+  if pg == QPAGE then                                -- Q-Links (Q page): one rotation = the whole 128-unit range
     lastq = i
     if held[i] then qpt[i] = true end                 -- this push was a fine turn, not a toggle
     if held[i] then
@@ -537,7 +542,12 @@ function page.onInit()
   for id = 1, N do controller.set(id, { manual = true, v = 8192 }) end
   system.setUpdateRate(20)
   pg = controller.getPage()
-  if pg > NP then pg = NP end
+  if pg > NP or pg < P_SND then pg = P_VOL end   -- boot lands on page 1, a placeholder: start on VOL
+  -- Start on the VOL page: the launcher boots every scene at page 1, one of
+  -- the placeholders; setPage (V119 firmware) also moves the launcher's
+  -- own page state so the picker agrees. Without it the script view alone
+  -- moves and the picker highlight stays wrong (cosmetic).
+  if controller.setPage then pcall(controller.setPage, pg) end
   drawAll()
   -- launcher MIDI-in: CC (values, names, colour, flash, page, value text).
   -- Diagnostics: launcher version and feature flags on labels 1..3, and the
@@ -552,7 +562,7 @@ function page.onInit()
     slots.update(2, launcher.has("midiin") and "min1" or "min0")
     slots.update(3, launcher.has("ring") and "rng1" or "rng0")
   end
-  print("E16 mixer script (CCVF 81, hyphen decode, 20-char title, needs the V118 firmware patch)")
+  print("E16 mixer script (CCVF 81, hyphen decode, 20-char title, 16 pages, needs the V119 firmware: RT_MAX_PAGES 16 + setPage)")
   local ok, err = pcall(midi.listen, { cc = true })
   if not ok then showErr("listen " .. tostring(err)) end
   sendCC(15, 99, pg - 1)
@@ -563,15 +573,16 @@ end
 --   * HandleMIDICC(channel, cc, value) instead of HandleMIDISysex; register
 --     every CC it should hear with mappings.script.AddCCToScript(ch, cc):
 --     channels 0..15 for CC 0..8, 10, 11, plus channel 15 for CC 96..100;
---   * CC 10 then CC 11 on channel k = the new value of track k+1 (pages
---     1-6: apply to the mixer, no echo back) or, while page 4 is active,
+--   * CC 10 then CC 11 on channel k = the new value of track k+1 (the
+--     value pages VOL/PAN/SND1-4: apply to the mixer, no echo back) or,
+--     while the Q page is active,
 --     a Q-Link turn in 1/8 steps, offset 8192 (the old QDELTA);
 --   * take CC 99 on channel 15 as the E16's page and CC 100 on channel 15
 --     as its heartbeat (alive marker);
 --   * send values as CC 10/11 pairs on channel = track - 1 (14-bit);
---     for page 4 send: CC 10/11 = Q-Link value, CC 0..3 on channel k =
+--     for the Q page send: CC 10/11 = Q-Link value, CC 0..3 on channel k =
 --     target name chars, CC 5..8 on channel k = value text chars; for
---     pages 1-6 send: CC 10/11 = value, CC 0..3 on channel k = track name
+--     the value pages send: CC 10/11 = value, CC 0..3 on channel k = track name
 --     chars, CC 12..14 = track colour RGB;
 --   * send overload flash as CC 96,97,98 on channel 15 (the old m0 m1 m2
 --     bytes) and page changes as CC 99 on channel 15.

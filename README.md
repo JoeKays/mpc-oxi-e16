@@ -44,7 +44,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 | Piece | Requirement |
 | --- | --- |
 | MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`az01-launch-MPC` service) |
-| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer). Script v1.0.3 needs the V118 day-4 launcher patch (24-char title cap); see the CHANGELOG's v1.0.3 notes |
+| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer). Since v1.2.0 the launcher must be the v119 build (16 scene pages + `controller.setPage`); the scene does not load on v118. See the CHANGELOG's v1.2.0 firmware notice |
 | Link | A working MIDI connection between the two devices (USB or DIN) |
 | Host | Nothing for installation — the release ships ready-to-install files. Only to re-sign the MPC script yourself (different firmware): a machine that can run `build.sh` (see `CONTRIBUTING.md`) |
 
@@ -103,7 +103,9 @@ over SSH. The full deploy reference, including the signing scheme, lives in
 
 ### First steps after install
 
-Turn pages on the E16. Page map: `VOL, PAN, FREE, QLNK, SND1..SND4`. Daily
+Turn pages on the E16 (Shift + push an encoder; the pages sit bottom-up: page
+N = encoder N). Page map: pages 1–8 `-` (dark), 9–12 `SND1..SND4`, bottom row
+13–16 `VOL, PAN, FREE, QLNK`; the scene boots on `VOL`. Daily
 use: turn an encoder, press+turn for fine, push a Q-Link encoder to toggle
 its boolean (see [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)).
 

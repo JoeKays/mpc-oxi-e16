@@ -3,15 +3,17 @@
 -- script with a sandbox env (harness.loadenv), so a missing mock is an error,
 -- never a silent pass.
 --
--- Q-Link indexing: ql(i) reads mpc.controlSurface.qlinks[QROT[i+1]], the
--- PHYSICAL index (the Q-Link rotation the script fixes up). The exported
--- QROT mirrors the script's table; the tests key qlinks by physical index.
+-- E16 channel -> API index: ql(i) reads mpc.controlSurface.qlinks[QROT[i+1]],
+-- the PHYSICAL index, and the mixer pages drive track QROT[i+1] through the
+-- same table. The exported QROT mirrors the script's EROT (the field-probed
+-- bottom-up row order: E1-E4 -> index 12-15 .. E13-E16 -> index 0-3); the
+-- tests key qlinks and tracks by physical index.
 
 -- Load with:  local M = (assert(loadfile "mock_mpc.lua"))(H)
 local H = assert(..., "pass the harness table")
 
 local M = {}
-M.QROT = { 12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3 }
+M.QROT = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }
 
 -- a Q-Link mock: property OBJECTS ({value = ...}) like the device exposes
 -- them (the script reads q.TargetName.value via its getv helper), plus the

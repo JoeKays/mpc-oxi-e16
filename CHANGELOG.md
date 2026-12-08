@@ -1,6 +1,38 @@
 # Changelog
 
-## v1.1.1 (unreleased)
+## v1.2.0 (08.12.2026)
+
+> **FIRMWARE UPDATE REQUIRED:** this release needs the updated
+> e16-launcher custom firmware (the v119 build: `RT_MAX_PAGES` 12 -> 16
+> and the new `controller.setPage` API). **On the v118 launcher the
+> scene does not load at all** (16 pages are rejected at parse). Flash
+> the new firmware FIRST, then deploy the scene and the MPC script;
+> the MPC script alone also runs on v118, but the mixer only works as
+> a pair with the new scene.
+
+### Added
+- E16 scene page layout, bottom-up like the encoder ids: page N now sits
+  at Shift+push encoder N, so the bottom row is pages 13-16 = VOL, PAN,
+  FREE, QLNK, the row above pages 9-12 = SND1-4, and pages 1-8 (the top
+  two rows) are dark placeholders. The scene boots on the VOL page via
+  the new controller.setPage (the launcher alone boots every scene at
+  page 1). CC 99 now carries page - 1 (0..15); the MPC mirrors the
+  16-entry page list.
+
+### Changed
+- Q-Link order, field-probed in two steps: the identity probe put beat 1
+  on E13 and beat 16 on E4, so the API enumerates its pages bottom-up.
+  The bottom-up row order { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7,
+  0, 1, 2, 3 } (renamed `EROT`) is now the ONE physical order for
+  EVERYTHING the MPC enumerates: Q-Links on the Q page AND tracks on
+  the mixer/pan/send pages (E13-E16 = Q-Link 0-3 = tracks 1-4, each row
+  above the next four, left to right). The step sequencer and the main
+  page read horizontally in natural order (they used to read 13/9/5/1,
+  14/10/6/2, ...), and any future page inherits the order for free.
+  Column-wise pages (plugin UIs, arrangement) remain the open item
+  for the per-page order -- that is the next release's job.
+
+## v1.1.1 (08.12.2026)
 
 ### Removed
 - the ENTIRE software turn path for the Q page: applyQ with its
