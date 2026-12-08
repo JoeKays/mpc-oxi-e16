@@ -101,13 +101,58 @@ end)
 
 -- ------------------------------------------------------------------ titles
 
+H.test("Q page: a fast spin is sent in chunks of at most 63", function()
+  local m = fresh()
+  m.page(4)
+  m.turn(1, 30, 4)             -- one event of 30 detents = 106 whole units, over the clamp
+  m.ticks(1)                   -- the first chunk goes out, the rest waits for its tick
+  H.eq(m.value(0), 8192 + 63, "chunk 1: the delta is capped at +63")
+  m.ticks(1)
+  H.eq(m.value(0), 8192 + 43, "chunk 2: the remainder follows on the next tick")
+  m.ticks(1)
+  H.eq(m.value(0), 8192 + 43, "no third send: the wire stays quiet once the turn is through")
+  m.turn(1, -30, 4)           -- and the same against the clock
+  m.ticks(1)
+  H.eq(m.value(0), 8192 - 63, "ccw chunk 1: capped at -63")
+  m.ticks(1)
+  H.eq(m.value(0), 8192 - 43, "ccw chunk 2: the negative remainder keeps its sign")
+end)
+
+H.test("Q page: one full rotation of 36 detents sweeps exactly 128 units", function()
+  local m = fresh()
+  m.page(4)
+  local total = 0
+  for _ = 1, 36 do
+    m.turn(1, 1, 4)
+    m.ticks(1)
+    total = total + (m.value(0) - 8192)
+  end
+  H.eq(total, 128, "36 detents = the whole 128-unit range, remainder-free")
+  total = 0
+  for _ = 1, 36 do
+    m.turn(1, -1, 4)
+    m.ticks(1)
+    total = total + (m.value(0) - 8192)
+  end
+  H.eq(total, -128, "and back: the negative rotation sweeps -128 exactly")
+end)
+
+H.test("Q page: a fine turn below the clamp still goes out whole", function()
+  local m = fresh()
+  m.page(4)
+  m.press(17); m.turn(1, 5, 4); m.release(17)   -- press ids are 17..32 (held[1]), turn ids 1..16
+  m.ticks(1)
+  H.eq(m.value(0), 8192 + 5, "a held turn of 5 is one untouched send")
+  H.eq(m.cccount(127), 0, "a release after a turn is a fine turn, not a toggle")
+end)
+
 H.test("title: full name + full value of the last turned slot", function()
   local m = fresh()
   m.page(4)
   m.fullname(0, "Time Cor")   -- slot 0 on the wire = E16 encoder 1 (lastq)
   m.turn(1, 1, 4)
   m.ticks(1)                  -- the turn's own value pair goes out first
-  H.eq(m.value(0), 8200, "one detent = 8/8 steps = 8192 + 8")
+  H.eq(m.value(0), 8192 + 3, "one detent hands over 128/36 units: 3 whole units first")
   m.text(0, "100")            -- the 4-char value text, as the MPC drip pushes it
   m.fullvalue(0, "100")
   m.ticks(4)                  -- tk reaches a multiple of 5

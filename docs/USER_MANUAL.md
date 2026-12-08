@@ -29,7 +29,8 @@ just arranged to the E16's grid.
 ## Turning things
 
 - **Turn** — one full revolution (36 detents) sweeps the whole range.
-- **Press and hold + turn** — fine mode, 1/8 of a detent per click.
+- **Press and hold + turn** — fine mode, 1 of the 128 range units per click
+  (about 1/3.5 of a normal detent's step).
 - **Push (page 4)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
   a multi-value enum (e.g. Off → Follow → Page, push always re-selects Follow).
   Pushing a parameter that is neither is ignored.
@@ -37,6 +38,31 @@ just arranged to the E16's grid.
 While you turn, the slot shows the parameter's value text for a second; the
 title line shows **name + value** of the last turned Q-Link permanently after
 that.
+
+## How page 4 talks to the MPC (native binding)
+
+On page 4 the MPC script does not translate turns itself. Instead it tells the
+MPC engine to treat each encoder's value-lo CC as that Q-Link's "infinite knob"
+input (`AddInfiniteCCToQLink`, one binding per encoder, following the same
+rotated slot mapping as the display). What you feel is the engine's own
+handling:
+
+- ranges clamp themselves (no more end-of-range specials),
+- booleans and enums step the way the MPC screen does,
+- every detent lands directly, with no popup gating or retry ladder.
+
+The binding follows the page: it is set up on entering page 4, taken down on
+leaving it or unloading the script, so the mixer pages are untouched. The
+E16-side scene sends each turn as a signed delta in chunks of at most 63 units
+(signed two's complement on the wire: 1..63 clockwise, 65..127 counter-
+clockwise), and maps one full rotation of 36 detents onto the whole 128-unit
+range with a remainder-free accumulator.
+
+This is the default mode. Setting `CFG.nativeQLink = false` in the MPC script
+returns to the classic software path, where the script reads the turns and
+drives the Q-Link API itself (with escalation, clamping and probes for
+parameters that ignore writes). The software path is scheduled to be removed
+in v1.1.1; if you rely on it, stay on the v1.1.0 tag or the `legacy` branch.
 
 ## Reading the rings
 

@@ -76,11 +76,11 @@ local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
-local qn, qt, qd, qpt = {}, {}, {}, {} -- page 4: target names, value text, turns waiting to be sent (1/8 steps), turned-while-held
+local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {} -- page 4: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
 for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
-  qn[i], qt[i], qd[i] = "", "", 0
+  qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
 end
 local pg, tk, alive, title, shown = 1, 0, 0, nil, nil
 local namefull, nfi, nfx, lastq = {}, nil, "", nil   -- full Q-Link names (CC 101..113), the last turned encoder
@@ -370,11 +370,20 @@ function controller.onEncoderTurn(e)
   local ep = e.page
   if type(ep) == "number" and ep >= 1 and ep <= NP then pg = ep end
   if pg == FREE then return end                     -- page 3 is free: do nothing
-  if pg == QPAGE then                                -- Q-Links (page 4): send the turn as it is, the MPC clamps; fine = 1/8
+  if pg == QPAGE then                                -- Q-Links (page 4): one rotation = the whole 128-unit range
     lastq = i
     if held[i] then qpt[i] = true end                 -- this push was a fine turn, not a toggle
-    local d8 = held[i] and d or d * 8
-    qd[i] = qd[i] + d8
+    if held[i] then
+      qd[i] = qd[i] + d                              -- fine turn: 1 unit per detent, the finest resolution
+    else
+      -- one rotation = 36 detents (launcher-documented, field-confirmed) = 128 units,
+      -- so each detent is 128/36 units. qf counts in 1/36 units and hands the whole
+      -- units to qd, so the fractional remainder is never lost and a full rotation
+      -- sweeps exactly 128 units even though 128/36 is not an integer
+      qf[i] = qf[i] + d * 128
+      local whole = qf[i] // 36
+      if whole ~= 0 then qd[i] = qd[i] + whole; qf[i] = qf[i] - whole * 36 end
+    end
     -- no local ring ramp: the E16 cannot know the parameter's positions per
     -- detent (TC strength moves ~2.8 positions per detent, not 1), so the ramp
     -- would run at the wrong scale and the MPC's settled push would snap it.
@@ -416,10 +425,15 @@ local function upd()
     if dirty[i] then                           -- one message per encoder per tick, however fast they turn
       dirty[i] = false
       if pg == QPAGE then
-        local u = qd[i] + 8192                  -- page 4: the turn as offset 8192 (QDELTA)
-        qd[i] = 0
-        u = u < 0 and 0 or u > FULL and FULL or u
-        sendVal(i - 1, u)
+        -- the native MPC infinite-CC decoder reads the lo byte as a signed delta
+        -- (1..63 cw, 65..127 ccw, 64 neutral): send the accumulated turn in chunks
+        -- of at most 63, the remainder goes out on the next tick (field-proven
+        -- 08.12.; without the clamp a fast spin wraps the byte and reverses)
+        local d = qd[i]
+        if d > 63 then d = 63 elseif d < -63 then d = -63 end
+        qd[i] = qd[i] - d
+        if qd[i] ~= 0 then dirty[i] = true end
+        if d ~= 0 then sendVal(i - 1, 8192 + d) end
       else
         sendVal(i - 1, v[pg][i])
       end

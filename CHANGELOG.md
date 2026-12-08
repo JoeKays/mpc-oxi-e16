@@ -1,5 +1,56 @@
 # Changelog
 
+## v1.1.0
+
+> **FIRMWARE PAIRING:** the E16-side qd clamp below is part of this
+> script's scene (script/e16mixer.lua) and ships with it -- no new
+> e16-launcher build required. Deploy the scene together with the MPC
+> script; on an older scene a fast spin can wrap the lo byte into the
+> opposite direction.
+
+### Added
+- NATIVE Q-LINK CC BINDING (the new default set path): with
+  CFG.nativeQLink = true the 16 Q-page turns are applied by the MPC
+  engine itself via mappings.controlSurface.qlinks:
+  AddInfiniteCCToQLink binds encoder k's value-lo CC (channel k,
+  CC 11) to the Q-Link slot the E16 ring displays (QROT). Field-proven
+  on the Live III (08.12., five probe runs plus a full field check):
+  the MPC decodes the byte as a signed delta (1..63 cw, 65..127 ccw,
+  64 neutral, 1:1 on the slot scale), min/max/enum/boolean handling
+  comes from the engine (direct feel, no popup gating), and a bound CC
+  still reaches HandleMIDICC -- so applyQ is suppressed for all
+  encoders while the binding is up (double apply would move the
+  parameter twice). The binding follows the page: bound on entering
+  the Q page, unbound on leaving it and on unload; the track pages
+  keep their software path untouched. Fine turns: press-and-turn sends
+  1 instead of 8 units per detent (the finest resolution the native
+  path offers). NO SetQLinkFineAdjust or SetInfiniteCCMagnitude calls:
+  their defaults are the working configuration (probes showed extra
+  calls break ccw). Set CFG.nativeQLink = false to return to the pure
+  software path.
+- E16 scene qd clamp (script/e16mixer.lua): on the Q page the
+  accumulated turn is sent in chunks of at most 63 units, the
+  remainder goes out on the next tick. Without the clamp a fast spin
+  wraps the lo byte into the opposite direction (qd = +80 arrives as
+  -48); with it every turn reaches the MPC with its sign intact. Also
+  skips neutral (d = 0) sends, which frees wire budget.
+- E16 scene rotation mapping (script/e16mixer.lua): one full rotation
+  of an encoder (36 detents, launcher-documented) now sweeps exactly
+  the whole 128-unit native range -- 128/36 units per detent, kept in
+  a 1/36-unit accumulator so no fractional distance is lost (the old
+  mapping was 8 units per detent, ~2.25 rotations per sweep). Fine
+  turns (press-and-turn) stay at 1 unit per detent, the finest
+  resolution; the 128/36 geometry matches the software path's
+  field-validated QSTEPS = 36 feel (about 2.8% per detent).
+
+### Changed
+- The software Q-Link path (applyQ with its escalation, clamping
+  and probe ladder) is now a FALLBACK, reached only via
+  CFG.nativeQLink = false. The plan for v1.1.1 is to remove the
+  software path (and the probe machinery) from the codebase
+  entirely; a `legacy` branch keeps the last state where both
+  modes coexist.
+
 ## v1.0.3
 
 > **REQUIRES A NEWER E16 FIRMWARE than v1.0.2:** flash the matching

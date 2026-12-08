@@ -17,8 +17,10 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 - **Mixer pages** — 16 tracks × volume, pan, sends 1–4. MPC fader law on the
   labels (`-inf`, `-6.0`, `+3.5`), pan as `L50 … C … R50`.
 - **Q-Link page** — all 16 MPC Q-Links, one full turn = full parameter range,
-  press+turn = fine (1/8), push toggles booleans, turns cycle multi-value enums
-  (Off/Follow/Page) with a probe ladder for parameters that ignore writes.
+  press+turn = fine, push toggles booleans and cycles multi-value enums
+  (Off/Follow/Page). Turns are applied by the MPC engine itself via native
+  CC bindings (`AddInfiniteCCToQLink`): ranges, enums and booleans behave
+  exactly like the hardware knobs, no translation logic in between.
 - **Thematic colours** — Q-Links are grouped by the words in their target names
   (rule set in `PROTOCOL.md`) into a fixed 12-colour palette, assigned in
   first-appearance order: two different groups never share a colour on the

@@ -35,6 +35,9 @@ local CFG = {
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
   trace = false,          -- per-detent trace of the verified loop parameters (LOG-DIÄT: off)
+  nativeQLink = true,    -- v1.0.4: on the Q page let the MPC engine apply the turns itself
+                          -- (AddInfiniteCCToQLink, bound only while the Q page is up). Off by
+                          -- default until field-checked; needs the E16 firmware qd clamp (V118+)
 }
 local PAGES = { "Volume", "Pan", "", "Q", "Send1", "Send2", "Send3", "Send4" }   -- page 3 (index 3) is free
 local QPAGE, FREEPAGE = 4, 4 - 1      -- page 4: the MPC 16 Q-Links, page 3: unused
@@ -57,6 +60,7 @@ local CCVF = 81                  -- CC 81..93 on channel 15: the full value text
 local CCPRESS = 127              -- E16 -> MPC: an encoder push on the Q page (value = encoder index 0..15): toggle a boolean
 
 local tick, seen, cur, connected, loaded = 0, 0, 1, false, false
+local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local last, names, cols, vhi = {}, {}, {}, {}
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
@@ -2784,7 +2788,51 @@ local function sendState()                           -- the current page, as CC 
   end
 end
 
+-- NATIVE Q-LINK CC BINDING (v1.0.4): with CFG.nativeQLink the 16 Q-page turns are
+-- applied by the MPC engine itself instead of applyQ: AddInfiniteCCToQLink binds
+-- encoder k's value-lo CC (channel k, CC 11) to the Q-Link slot the E16 ring shows
+-- (QROT), and the MPC decodes the byte as a signed delta (1..63 cw, 65..127 ccw,
+-- 64 neutral, 1:1 on the slot scale). Field-proven 08.12.: (a) defaults only, NO
+-- SetQLinkFineAdjust / SetInfiniteCCMagnitude calls anywhere (they broke ccw),
+-- (b) a bound CC still reaches HandleMIDICC, so applyQ MUST stay suppressed while
+-- bound, (c) the E16 firmware has to send turns in chunks of at most 63 (the
+-- V118+ qd clamp), (d) the binding follows the page: bound on entering the Q
+-- page, unbound on leaving it, so the track pages keep their software path.
+local nativeBound = false
+
+local function qlinkMappings()
+  local ok, q = pcall(function() return S.mappings.controlSurface.qlinks end)
+  if ok and type(q) == "table" then return q end
+  return nil
+end
+
+local function bindNative(on)
+  if CFG.nativeQLink ~= true or on == nativeBound then return end
+  local q = qlinkMappings()
+  if not q then
+    if on then log("native Q-Link binding unavailable (no mappings.controlSurface.qlinks)") end
+    return
+  end
+  local okAll = true
+  for ch = 0, 15 do
+    local ok
+    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, QROT[ch + 1])
+    else ok = callm(q, "RemoveInfiniteCCToQLink", ch, CCLO) end
+    if not ok then okAll = false end
+  end
+  if not okAll then
+    log("native Q-Link binding: a mapping call failed, rolling back")
+    if on then
+      for ch = 0, 15 do callm(q, "RemoveInfiniteCCToQLink", ch, CCLO) end
+      return
+    end
+  end
+  nativeBound = on
+  log("native Q-Link binding " .. (on and "ON (16 slots)" or "OFF"))
+end
+
 local function refresh()                             -- read everything the current page shows and send it
+  bindNative(cur == QPAGE)                            -- the native binding follows the page
   if cur == QPAGE then
     readQ(true)
     if CFG.debug then
@@ -2877,6 +2925,15 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
     end
   end
   if not connected then return end
+  if nativeBound and (ccnum == CCHI or ccnum == CCLO) then
+    if CFG.debug and ccnum == CCLO then            -- ROTATION METER: sum the decoded deltas per encoder
+      local d = value < 64 and value or value > 64 and value - 128 or 0
+      nsweep[ch] = (nsweep[ch] or 0) + d
+      nsweepAt = tick
+    end
+    return
+  end
+                                               -- the MPC engine already applied a bound Q-page turn
   if ccnum == CCHI then
     vhi[ch] = value
   elseif ccnum == CCLO then
@@ -2893,6 +2950,16 @@ function S.HandleTimer()
   tick = tick + 1
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
+    if CFG.debug and nsweepAt > -1000 and tick - nsweepAt > 50 then
+      for i = 0, 15 do                               -- ROTATION METER: flush after the turn stops
+        local n = nsweep[i]
+        if n and n ~= 0 then
+          log(string.format("encoder %d sweep: %+d units of 128 (one FULL rotation should be 128)", i + 1, n))
+        end
+        nsweep[i] = nil
+      end
+      nsweepAt = -1000
+    end
     if connected and tick - seen > CFG.timeout then
       connected = false
       log("E16 gone")
@@ -2962,4 +3029,5 @@ end
 
 function S.OnUnload(...)
   if S.timer then callm(S.timer, "Stop") end
+  bindNative(false)                                  -- never leave a binding behind
 end

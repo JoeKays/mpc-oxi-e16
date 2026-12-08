@@ -39,7 +39,7 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 
 | CC / Chan | Meaning |
 | --- | --- |
-| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 4 — the turn in 1/8-step units, offset 8192; absolute track values on the mixer pages (read-back echo) |
+| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 4 — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — the same byte drives the software path when `CFG.nativeQLink = false`. Absolute track values on the mixer pages (read-back echo) |
 | CC 99 on channel 15 | page change |
 | CC 100 on channel 15 | heartbeat, once per second |
 | CC 127 on channel 15 | a **push** on the Q page (value = encoder index 0–15): toggle a boolean / step an enum |
@@ -50,8 +50,8 @@ Both sides run **20 ms tick loops**.
 
 | Mechanism | Value |
 | --- | --- |
-| E16 detents | 36 per revolution; one revolution = full range (Q page: `QSTEPS = 36`) |
-| Fine mode | press+hold+turn = 1/8 of a detent (`FINE = 8`) |
+| E16 detents | 36 per revolution; on the Q page one revolution = the whole 128-unit range (`128/36` units per detent, remainder-free accumulator) |
+| Fine mode | press+hold+turn = 1 native unit per detent (of the 128-unit range) |
 | Value gain | `GAIN = 455` value units per detent (36 × 455 ≈ 16380 ≈ FULL) |
 | Own-echo window | `OWN = 15` ticks: a turned encoder ignores MPC ring values (mixer read-back echo; on the Q page ring values are always accepted) |
 | Value display window | `SHOW = 50` ticks: the value text replaces the slot name after a turn |
