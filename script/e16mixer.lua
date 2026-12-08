@@ -12,10 +12,10 @@
 -- = full range; push and hold + turn = fine (1/8).
 -- The ring is an arc of the value, the label shows the track name and the
 -- value for a second after a turn; overload flashes the ring red.
--- Value 0 is its own picture: 1 dimmed LED each side of the bottom seam, so the
--- colour is visible even at zero; PAN is bipolar with the zero point at the
--- TOP seam, like a pan knob: centre = first left and right (dimmed), panned
--- arcs grow from the seam down the panned side.
+-- Value 0 is its own picture: 1 LED each side of the bottom seam at the full
+-- arc colour (form-only distinction from the arcs); PAN is bipolar with the
+-- zero point at the TOP seam, like a pan knob: centre = first left and
+-- right of the seam, panned arcs grow from the seam down the panned side.
 --
 -- Protocol v3 (CC only, both ways; the launcher has neither SysEx in for
 -- scripts nor midi.sendSysex, and MPC scripts get no pitch bend at all):
@@ -117,9 +117,22 @@ end
 local HAS_RING = launcher ~= nil and launcher.has("ring")
 
 local DIM = 1                                         -- master brightness of these rings, 1..10 (10 = full)
-local ZDIM = 5                                       -- the zero/centre marker in tenths of an arc LED
+-- the zero/centre marker in tenths of an arc LED -- now 10/10: the marker is
+-- drawn in the EXACT arc colour and is distinguished by FORM alone (2 LEDs
+-- symmetric around the seam instead of an arc shape). The marker saga, all
+-- four field findings of 08.12.: linear at 5/10 washed orange (255,128,0) out
+-- to (12,6,0) and the mark read RED (the eye loses hue at low luminance); a
+-- gamma-2 curve fixed that but TANGERINE read YELLOW (curves bend the R:G
+-- RATIO, 1.8:1 became 1.3:1) and outshone dark colours' small arcs; linear
+-- at 8/10 kept the ratios but STILL shifted tone on the device: the bright
+-- orange read YELLOWER in its arc, the dark one REDDER -- at DIM = 1 the arc
+-- values are so small (max channel 25) that the eye shifts perceived hue
+-- with every luminance step, so ANY brightness gap between marker and arc
+-- changes the tone. Conclusion: no gap at all, identical colour, form-only
+-- distinction -- the one option that cannot shift hue
+local ZDIM = 10
 local function dim(c) return c * DIM // 10 end        -- scale an RGB channel down before ring.set
-local function mdim(c) return c * DIM * ZDIM // 100 end -- ... and the marker down from the arc level
+local function mdim(c) return c * DIM * ZDIM // 100 end -- the marker level (ZDIM 10 = the arc level: hue-identical)
 
 local function paintRing(i)                        -- per-LED RGB, the MPC's own track colour
   if pg == QPAGE and qn[i]:match("%S") == nil and qt[i] == "" then
@@ -138,13 +151,19 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   end
   local x = f and FULL or v[pg][i]
   local a, z = 1, (x * 16 + 8191) // FULL           -- lit LED window, from the stock formula
-  local mk = false                                  -- the zero/centre marker runs dimmed (ZDIM)
+  local mk = false                                  -- the zero/centre marker: arc colour, distinguished by form (2 seam LEDs)
   if f then
     a, z = 1, 16                                  -- overload: the whole ring flashes
   elseif pg == P_PAN then
-    -- PAN is bipolar: the zero point is the TOP seam (LEDs 8|9), like a pan knob
-    if x == 8191 or x == 8192 then
-      a, z, mk = 8, 9, true                       -- dead centre: the first left and right of the seam
+    -- PAN is bipolar: the zero point is the TOP seam (LEDs 8|9), like a pan knob.
+    -- The CENTRE MARK follows the label's own rounding (d == 0 is "C"): the
+    -- label rounds a whole +-81.9-unit band to C, so the ring must show the
+    -- centre mark for exactly that band too -- an 8150 showed "C" while the
+    -- ring drew a 1-LED arc (field finding, 08.12.: "C but the zero mark
+    -- missing"). Outside the band the arc grows from the seam as before
+    local d = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5)
+    if d == 0 then
+      a, z, mk = 8, 9, true                       -- the label's "C": the first left and right of the seam
     else
       local n = math.max(1, math.ceil(math.abs(x - 8191.5) / 8191.5 * 8))
       if x < 8191.5 then a, z = 9 - n, 8           -- left: the arc grows from the seam down the left

@@ -113,7 +113,7 @@ agrees; without it only the script's view moves.
 | --- | --- | --- |
 | Slot labels | 4 chars each | sanitized to printable ASCII 32–126; abbreviations applied (see USER_MANUAL) |
 | Title line | 15 chars rendered | the e16-launcher THROWS at 16+ (g_title[16]); the E16 trims the name so the value fits: the value has priority, the whole string is capped at 15. Wire ceiling 12 (full name) + 1 + 12 (full value) |
-| Ring | 16 LEDs | per-LED RGB through the launcher's `ring.set`/`ring.show`; master brightness `DIM = 1/10`, zero/centre marker at `ZDIM = 5/10` of an arc LED |
+| Ring | 16 LEDs | per-LED RGB through the launcher's `ring.set`/`ring.show`; master brightness `DIM = 1/10`, zero/centre marker at the FULL arc level (`ZDIM = 10/10`) in the exact arc colour, distinguished by form alone (2 LEDs symmetric around the seam instead of an arc; dimmed or curve-scaled markers read red/yellow -- at DIM 1 every luminance gap shifts the perceived hue) |
 
 The title shows **name + value of the last turned Q-Link** in one line
 (`Spl Dec 100`, `LOOP Bar: 7`); `NO MPC` overrides it when the link is dead.

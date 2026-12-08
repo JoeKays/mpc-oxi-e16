@@ -1,8 +1,8 @@
 -- test_e16.lua — black-box tests for script/e16mixer.lua through its firmware
 -- callbacks (midi.onCC, controller.onEncoderTurn/Press/Release, page.onInit,
 -- page.onPageChange, system.update) with a mocked e16-launcher API.
--- Ring expectations: 1 dimmed marker LED per side of the
--- bottom seam, bipolar PAN at the top seam, unassigned = dark, ZDIM dimming.
+-- Ring expectations: 1 marker LED per side of the
+-- bottom seam in the ARC colour (form-only distinction), bipolar PAN at the top seam, unassigned = dark.
 --
 -- Run: lua5.4 tests/test_e16.lua
 
@@ -34,12 +34,12 @@ end
 
 -- ------------------------------------------------------------------- rings
 
-H.test("page-1 zero: 1 dimmed marker LED each side of the bottom seam", function()
+H.test("page-1 zero: 1 marker LED each side of the bottom seam", function()
   local m = fresh()
   m.setvalue(0, 0)
   H.eq(litstr(m, 1), "1,16", "the zero marker")
-  H.triple(m.led(1, 1), { 0, 12, 2 }, "marker at ZDIM (mdim), DEFCOL 0,255,51")
-  H.triple(m.led(1, 16), { 0, 12, 2 }, "marker on the other side")
+  H.triple(m.led(1, 1), { 0, 25, 5 }, "marker at ZDIM 10 = the arc level (form-only distinction), DEFCOL 0,255,51: 51//10 = 5")
+  H.triple(m.led(1, 16), { 0, 25, 5 }, "marker on the other side")
 end)
 
 H.test("page-1 value 455: the first LED above the dead zone", function()
@@ -54,9 +54,15 @@ H.test("PAN is bipolar at the top seam (Builds Y-Y3)", function()
   m.page(14)
   m.setvalue(0, 8191)
   H.eq(litstr(m, 1), "8,9", "centre: first left and right of the seam")
-  H.triple(m.led(1, 8), { 0, 12, 2 }, "centre runs dimmed")
+  H.triple(m.led(1, 8), { 0, 25, 5 }, "centre in the arc colour (form-only distinction)")
   m.setvalue(0, 8192)
   H.eq(litstr(m, 1), "8,9", "8192 is centre too")
+  m.setvalue(0, 8150)
+  H.eq(litstr(m, 1), "8,9", "8150 is inside the label's C band (d = 0): the centre mark")
+  m.setvalue(0, 8233)
+  H.eq(litstr(m, 1), "8,9", "8233 too: the ring agrees with the \"C\" label, no arc")
+  m.setvalue(0, 8274)
+  H.eq(litstr(m, 1), "9", "outside the band (d = 1, \"R1\"): the arc grows from the seam")
   m.setvalue(0, 0)
   H.eq(litstr(m, 1), "1,2,3,4,5,6,7,8", "hard left: the whole left half")
   m.setvalue(0, 16383)
@@ -74,8 +80,8 @@ H.test("overload flash: the whole ring red, 30 ticks", function()
   m.ticks(2)
   -- the page-1 zero marker sits at LEDs 1 and 16 (the bottom seam), NOT at 8
   -- (that is the PAN centre) -- the first draft checked 8 and failed
-  H.triple(m.led(1, 1), { 0, 12, 2 }, "back to the zero marker when the flash ends")
-  H.triple(m.led(1, 16), { 0, 12, 2 }, "the marker on the other side of the seam")
+  H.triple(m.led(1, 1), { 0, 25, 5 }, "back to the zero marker when the flash ends")
+  H.triple(m.led(1, 16), { 0, 25, 5 }, "the marker on the other side of the seam")
   H.triple(m.led(1, 8), { 0, 0, 0 }, "and LED 8 dark again: only the marker is lit")
 end)
 
@@ -94,9 +100,9 @@ H.test("assigned Q slot: label, value text, thematic colour", function()
   m.name(0, "Filt")
   m.text(0, "50% ")
   H.eq(m.slots[1], "50%", "the value text replaces the label after a change")
-  H.triple(m.led(1, 1), { 0, 12, 12 }, "zero marker in the QCOL fallback cyan")
+  H.triple(m.led(1, 1), { 0, 25, 25 }, "zero marker in the QCOL fallback cyan")
   m.colour(0, 0, 255, 255)    -- the MPC's thematic colour (RGB >> 1 on the wire)
-  H.triple(m.led(1, 1), { 0, 12, 12 }, "marker follows the thematic colour")
+  H.triple(m.led(1, 1), { 0, 25, 25 }, "marker follows the thematic colour")
 end)
 
 -- ------------------------------------------------------------------ titles

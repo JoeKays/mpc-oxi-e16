@@ -76,11 +76,17 @@ dual-mode script, use the `legacy` branch or the v1.1.0 tag.
 
 - **Arc** — the value, lit clockwise from the bottom seam, in the parameter's
   colour.
-- **Zero mark** — a value of 0 lights one dimmed LED on each side of the bottom
-  seam, in colour: you always see *which* encoder it is, even at zero.
+- **Zero mark** — a value of 0 lights one LED on each side of the bottom
+  seam, in the track's colour: you always see *which* encoder it is, even
+  at zero. The mark runs at the FULL arc brightness and is distinguished
+  from the arcs by its form alone (two LEDs symmetric around the seam
+  instead of an arc shape), so its tone never shifts against the arc
+  (an orange track stays orange at zero, it does not fade to red).
 - **Pan (page 14)** — bipolar like a pan knob: the zero point is the **top**
-  seam. Centre = one dimmed LED each side of the top; hard left lights the
-  whole left half, hard right the whole right half.
+  seam. Centre = one LED each side of the top; hard left lights the
+  whole left half, hard right the whole right half. The centre mark covers
+  exactly the values the label still rounds to "C", so ring and label never
+  disagree about where the middle is.
 - **Red, whole ring** — overload flash (track clipping), highest priority.
 - **Completely dark (page 16)** — this Q-Link is not assigned in the current
   bank. Turning and pushing it does nothing, on purpose.

@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.2.1 (08.12.2026)
+
+> Scene-only fix: flash the updated `e16mixer.lua` (or re-run
+> `scripts/pack-release.sh v1.2.1`). No new firmware, no MPC script
+> change.
+
+### Fixed
+- E16 PAN: the centre mark now covers the SAME band the label calls "C".
+  The label rounds pan to 50 steps, so "C" is a whole band around the
+  middle (about +-82 units of 16383), but the ring drew the centre mark
+  only at exactly 8191/8192 -- a pan of 8150 showed "C" while the ring
+  drew a 1-LED arc instead of the centre mark (field finding, 08.12.:
+  "C but the zero mark missing"). The ring uses the label's own rounding
+  now: d == 0 (the "C" band) draws the centre mark, outside it the arc
+  grows from the seam as before.
+- E16 zero/centre marker read RED instead of the track colour (field
+  finding, 08.12.: an orange track's ring at value 0). The marker was
+  dimmed to 5/10 of an arc LED with LINEAR channel scaling: the ratios
+  survive a linear downscale exactly, but at that luminance the eye
+  loses the hue and (255,128,0) read as red. Two curve attempts failed
+  in the field: a gamma-2 (sqrt) curve fixed orange but read TANGERINE
+  as YELLOW (gamma bends the channel ratio, 1.8:1 became 1.3:1) and
+  made dark colours brighter than their own small-value arcs; the
+  per-channel cap fixed the brightness but kept the yellow. Linear at
+  8/10 still shifted tone on the device: the arc of a bright orange
+  read yellower than its mark, a dark orange's arc redder -- at DIM 1
+  the arc values are so small (max channel 25) that the eye shifts the
+  perceived hue with every luminance step, so ANY brightness gap
+  between mark and arc changes the tone. Final fix: NO gap at all --
+  the marker now runs at the full arc level (ZDIM 10/10) in the exact
+  arc colour and is distinguished by FORM alone (2 LEDs symmetric
+  around the seam instead of an arc shape), the one option that cannot
+  shift hue. Affects the zero mark on VOL/PAN/SND and the PAN centre.
+
 ## v1.2.0 (08.12.2026)
 
 > **FIRMWARE UPDATE REQUIRED:** this release needs the updated
