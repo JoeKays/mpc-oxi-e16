@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.1.1 (unreleased)
+
+### Removed
+- the ENTIRE software turn path for the Q page: applyQ with its
+  escalation ladder, the probe/verification machinery (fine grid,
+  nudge, dead-window, stuck-window, wide-enum logic), the CURRENT
+  TRACK selector, the BARS/PLAYHEAD pulse model and the CFG.nativeQLink
+  switch. The native Q-Link CC binding (v1.1.0) is the ONLY turn path:
+  on the Q page a bound CC 10/11 is consumed by the binding alone --
+  HandleMIDICC only meters it (the rotation meter), marks the ring
+  fresh (qevAt) and remembers the turned slot for the title. There is
+  no fallback: on a device without mappings.controlSurface.qlinks the
+  Q-page encoders do nothing (the script logs a hint on page entry).
+  Roll back to the legacy branch or the v1.1.0 tag for the dual-mode
+  script.
+- the tests for the removed path were replaced by native-binding tests:
+  binding lifecycle (page entry/exit, unload), rollback on a failed
+  mapping call, bound turns never calling Touch/Twist/SetValue/
+  SetPosition, dead 14-bit pair turns on the Q page, and the rotation
+  meter sums (tests/test_mpc.lua against a new qlinks mock in
+  tests/mock_mpc.lua).
+
+### Changed
+- nothing user-visible beyond the removal: pushes (boolean toggle,
+  AUTO SCROLL), the readback (ring, texts, full streams) and the whole
+  track-page software path are unchanged. The ring for Bar-style
+  parameters now comes from the text-change poll alone.
+
 ## v1.1.0
 
 > **FIRMWARE PAIRING:** the E16-side qd clamp below is part of this

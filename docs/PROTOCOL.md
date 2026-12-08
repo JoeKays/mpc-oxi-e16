@@ -39,7 +39,7 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 
 | CC / Chan | Meaning |
 | --- | --- |
-| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 4 — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — the same byte drives the software path when `CFG.nativeQLink = false`. Absolute track values on the mixer pages (read-back echo) |
+| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 4 — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — since v1.1.1 the native binding is the only consumer on page 4, the script itself only meters the byte. Absolute track values on the mixer pages (read-back echo) |
 | CC 99 on channel 15 | page change |
 | CC 100 on channel 15 | heartbeat, once per second |
 | CC 127 on channel 15 | a **push** on the Q page (value = encoder index 0–15): toggle a boolean / step an enum |

@@ -38,7 +38,9 @@ inert for others, and community references ship the opposite generalisation
 inconsistent; neither blanket rule is true.
 *Workaround:* by-name engage for known classes, an escalation path with probe
 ladders (twist → SetPosition probes → latch), and never generalising without a
-field log for that parameter class.
+field log for that parameter class. (v1.1.1: that ladder lived in the removed
+software turn path; the native binding sidesteps these write primitives for
+turns, pushes still use them.)
 
 **L6 — MIDI output ports are bound at service start, not dynamically**
 `[dv]` If the E16 re-registers (reboot, USB-storage round trip) while the MPC
@@ -87,7 +89,8 @@ parameters is `[p?]` pending that log.
 
 **L14 — debug caches must stay numeric** `[dv]` Writing a string into a rate
 limit cache crashed `applyQ` on every subsequent detent (`attempt to sub a
-'number' with a 'string'`). Numeric sentinels only.
+'number' with a 'string'`). Numeric sentinels only. (v1.1.1: `applyQ` is gone;
+the rule stays for every remaining cache.)
 
 **L15 — the MPC Lua VM leaks a truthy global** `[dv]` The bare identifier `q`
 resolved to a function on the device (a page-entry crash proved it). All

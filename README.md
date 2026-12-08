@@ -20,7 +20,9 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   press+turn = fine, push toggles booleans and cycles multi-value enums
   (Off/Follow/Page). Turns are applied by the MPC engine itself via native
   CC bindings (`AddInfiniteCCToQLink`): ranges, enums and booleans behave
-  exactly like the hardware knobs, no translation logic in between.
+  exactly like the hardware knobs, no translation logic in between. Since
+  v1.1.1 this is the only turn path (the old software path lives on the
+  `legacy` branch).
 - **Thematic colours** — Q-Links are grouped by the words in their target names
   (rule set in `PROTOCOL.md`) into a fixed 12-colour palette, assigned in
   first-appearance order: two different groups never share a colour on the

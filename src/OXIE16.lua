@@ -34,10 +34,6 @@ local CFG = {
   noPopup = { [""] = true, ["No Popup"] = true, ["Insert Effect Parameter Edit"] = true },
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
-  trace = false,          -- per-detent trace of the verified loop parameters (LOG-DIÄT: off)
-  nativeQLink = true,    -- v1.0.4: on the Q page let the MPC engine apply the turns itself
-                          -- (AddInfiniteCCToQLink, bound only while the Q page is up). Off by
-                          -- default until field-checked; needs the E16 firmware qd clamp (V118+)
 }
 local PAGES = { "Volume", "Pan", "", "Q", "Send1", "Send2", "Send3", "Send4" }   -- page 3 (index 3) is free
 local QPAGE, FREEPAGE = 4, 4 - 1      -- page 4: the MPC 16 Q-Links, page 3: unused
@@ -139,116 +135,6 @@ local function trackColour(i)
   return c
 end
 
--- CURRENT TRACK walks the WHOLE mixer channel list (V112/V113, the
--- 11:50/12:01 field logs): the sequence's tracks, then 8 submixes,
--- 4 return tracks, 16 master buses, and ONE main out pair at the very
--- top ("Out 31/32 <none>", 12:02:04 -- the V94-era clamp at 32 was
--- exactly this top cell of a 4-track project: 4 + 28 + 1 = 33 cells).
--- Value N = mixer channel N+1 and the read is v * 127 / cmax, so
--- cmax = channel count - 1 = track count + 28. The 12:01 log PROVED
--- the slot-existence count wrong: the empty normalTracks slots EXIST
--- as objects with a Name property (the V112 pcall count said 16
--- tracks = 44 channels while the user's mixer really has 14 = 43, his
--- report: only the track titles were right) -- the prior now counts
--- the slots whose name has a non-space character, and the MPC's own
--- channel texts recalibrate the count in the field (parseCurT below).
--- A track literally named "Submix n" could still poison that -- the
--- class match at the quiet re-anchor rejects most of it
-local SUBMIX, RETR, MAST = 8, 4, 16
-
-local function curTTracks()
-  local n = 0
-  for i = 0, 15 do
-    local nm = getv(prop(i, "Name"))
-    if type(nm) == "string" and nm:match("%S") then n = n + 1 end
-  end
-  return n
-end
-
-local function curTChannels()
-  return curTTracks() + SUBMIX + RETR + MAST + 1 -- + 1: the MAIN out pair on top
-end
-
--- the display name of a shadow cell: the channel class with the
--- mixer's own 1-based channel number -- a TRACK is "n name" (V115,
--- the user: its channel number and its REAL name from the mixer's track
--- list, "1 Drums", not the anonymous "Trk n"), then submixes,
--- returns, masters (master m = USB pair 2m-1/2m), the main pair at
--- the top (the user: the title names WHAT the channel is)
-local function curTLabel(c, cm)
-  local tr = cm - 28                  -- the track count: cells 0..tr-1
-  local ch = c + 1
-  if ch <= tr then
-    -- tr counts only NAMED tracks, so a cell below it always has a
-    -- name; "Trk n" is the safety net, never the rule
-    local nm = getv(prop(ch - 1, "Name"))
-    if type(nm) == "string" and nm:match("%S") then
-      return string.format("%d %s", ch, nm)
-    end
-    return string.format("Trk %d", ch)
-  end
-  if ch <= tr + SUBMIX then return string.format("Submix %d", ch - tr) end
-  if ch <= tr + SUBMIX + RETR then return string.format("Return %d", ch - tr - SUBMIX) end
-  if ch <= tr + SUBMIX + RETR + MAST then
-    local m = ch - tr - SUBMIX - RETR
-    return string.format("Master %d/%d", m * 2 - 1, m * 2)
-  end
-  return "Out 31/32"                  -- the main out pair, the top cell
-end
-
--- V115: the selector's 4-char slot carries a compact channel TOKEN
--- (the user: "T1", "Sub1", "Ret1", "Out1") -- the class letters and the
--- 1-based number within the class; a master from 10 on compacts to
--- "O10".."O16" ("Out10" would not fit the 4 characters), the main out
--- pair is "Main". The token is a COMPACT FORM of the full label, never
--- its prefix, so the E16 (V115) waives its prefix-agreement guard for
--- selector slots (they identify themselves with an empty full name):
--- the title keeps the whole display name ("CurT 1 Drums", "CurT
--- Submix 1") while the encoder slot reads the token. The MPC's own
--- texts still feed the recalibration (parseCurT), never the display
-local function curTCut(c, cm)
-  local tr = cm - 28
-  local ch = c + 1
-  local tok
-  if ch <= tr then
-    tok = string.format("T%d", ch)
-  elseif ch <= tr + SUBMIX then
-    tok = string.format("Sub%d", ch - tr)
-  elseif ch <= tr + SUBMIX + RETR then
-    tok = string.format("Ret%d", ch - tr - SUBMIX)
-  else
-    local m = ch - tr - SUBMIX - RETR
-    if m <= MAST then
-      if m <= 9 then tok = string.format("Out%d", m) else tok = string.format("O%d", m) end
-    else
-      tok = "Main"
-    end
-  end
-  return tok .. string.rep(" ", 4 - #tok)
-end
-
--- the MPC's own channel texts carry the class and the 1-based number
--- ("Submix 3", "Return 4", "USBOut13/14"). Value v = tracks + d with
--- d = k-1 (submix k), k+7 (return k), m+11 (master m), and
--- r = v * 127 / cmax with cmax = tracks + 28 -- together:
---   tracks = (28*r - 127*d) / (127 - r)
--- The main out text calibrates nothing (its read is 127 at every
--- track count). Returns the class name, its number and d, or nil
-local function parseCurT(s)
-  s = tostring(s):gsub("^%s+", ""):gsub("%s+$", "")
-  local k = tonumber(s:match("^Submix%s+(%d+)"))
-  if k then return "Submix", k, k - 1 end
-  k = tonumber(s:match("^Return%s+(%d+)"))
-  if k then return "Return", k, k + 7 end
-  local a = tonumber(s:match("^USBOut%s*(%d+)"))
-  if a then
-    local m = math.floor((a + 1) / 2 + 0.5)
-    return "Master", m, m + 11
-  end
-  return nil
-end
-
--- ---------------------------------------------------------------- send (CC only)
 
 local sent, sentFail = 0, 0                    -- diagnostics: CCs sent / SendMIDICC calls that failed
 local wireCC = 0                              -- CCs sent since the current tick / MIDI callback began: a
@@ -284,214 +170,28 @@ end
 -- qlinks[0..15]: TargetName and ValueString are properties; GetPosition/Touch/Twist are functions. Twist wraps at the
 -- ends and GetPosition lags one change (open-mpc FINDINGS 26), so every turn is clamped: delta = target - GetPosition().
 -- The unit of a position is not documented: values above 1.5 are taken as 0..127, otherwise as 0..1 (see the log).
-local QSTEPS = 36                                       -- one E16 DETENT moves a Q-Link by 1/36 of its range: one
-                                                       -- revolution = the whole range (360 degrees = 100%); one full
-                                                       -- turn delivers exactly 36 single increments
 local qdbg = 0
-local qseqS                        -- the last seen sequence length in bars (V109:
-                                   -- a scalar, NOT a per-slot Q field -- the playhead
-                                   -- step caches it, fallback 128)
 local Q = {}                                     -- ALL per-Q-Link state, one field per former parallel array
-for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "qresend", "lastTog", "qesc",
-  "qpreS", "qacc", "qlastp", "qabs", "qtgt", "qhold", "qknown", "qchk", "qclamp", "qclUp",
-  "qenum", "qbcAt", "qnorm", "qposp", "qsetp", "qinrt", "qtwst", "qnoop", "qkind", "qppbAt",
-  "qevAt", "qkAt", "qdbgl", "qdbgt", "qbsend", "qaccAt", "qbars", "qboff", "qcap", "qsnap", "qaccW", "qwide", "qdcN", "qd8", "qescU", "qdead", "qvsrc",
-  "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend", "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg",
-  "qg1", "qg2", "qg3", "qfine", "qfmx", "qfzN", "qfzX", "qfzF", "qfzS", "qfzA", "qplay", "qsel",
-  "qselT", "qselW", "qselAt", "qselM" }) do Q[f] = {} end
--- Field docs, all per Q-Link (Q.<name>[k], k = 0..15):
+for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "lastTog",
+  "qenum", "qbcAt", "qhold", "qevAt", "qdbgl", "qbsend", "qvsrc",
+  "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend",
+  "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg", "qlastp" }) do Q[f] = {} end
+-- Field docs, all per Q-Link (Q.<name>[k], k = 0..15); the native binding
+-- applies every turn, so what remains is READBACK and PUSH state only:
 --   qp/qtxt/qname = the cached positions / value texts / target names
---   qkey = the name word its colour group is keyed on
---   qmax = scale, qresend = resend, lastTog = last toggle, qesc = escalation
---   qpreS = pre-twist pos, qacc = bool turn acc, qlastp = debounce, qabs = absolute mode
---   qtgt = target, qhold = display hold, qknown = known discrete param
---   qchk = clamp probe, qclamp = clamp boundary, qclUp = boundary is upper, qenum = multi-value enum
---   qbcAt = bank change tick
---   qnorm = ZOOM/SCROLL: SetValue is normalized 0..1, one revolution = the whole range
---   qposp = tick a SetPosition probe was sent, qsetp = SetPosition confirmed as the working set path
---   qinrt = SetPosition mode must never revert (H-SC, also Twist-inert), qtwst = SetPosition failed
---   here, stay on Twist, qnoop = consecutive frozen (noop) detents, the rejection signature
---   qkind = "start"/"end" for the LOOP START/END parameters
---   qppbAt = tick of the last pulses-per-bar check
---   qevAt/qkAt = tick of the last detent / of the last model refresh
---   qdbgl/qdbgt = last logged target / tick of it (debug rate limit)
---   qbsend = push the boolean ring until this tick (past the E16 echo window)
---   qaccAt = tick of the last turn event on a boolean
---   qbars/qboff = a "Bar: n" parameter without a model getter / its SetValue offset (bar = value + offset)
---   qcap = the last twist went into a range end and could not move
---   qsnap = the smallest ring travel a real value change ever moved this slot (>= 2 detents = a snapping/enum parameter)
---   qaccW = wide-item accumulator of the OLD batching design (kept cleared, one nil write per
---           multi-detent event; the wide-item step needs no accumulator)
---   qwide = item width (FULL units): the ATOMIC observed position jump (one item) -- fed by a
---           single detent that moved on an ESCALATED twist (the ladder only climbs over dead
---           windows, so no readback can be pending: the jump is one clean item; the gate lives
---           BOTH at the window eval and at the text change, which cancels the eval on a fast
---           readback, 18:10), or after a dead run (capped at 1.5 x qsnap, so a coalesced
---           multi-item jump can never pose as one item); self-corrected downward; only the
---           wide-item step reads it, qsnap keeps its escalation meaning (Model jumped when
---           it read qsnap, 12:25)
---   qdcN = events since the last readback window (separates lone windows from coalesced ones)
---   qd8 = the last event's detent count (a coalesced 2-detent event is no single detent)
---   qescU = the escalation the last event's twist went out with (the text change resets
---          qesc before the window eval reads it, 18:10: the golden-event gate needs this copy)
---   qdead = run of dead TRUE-single-detent windows (wall rest and zoom/scroll never count) --
---           the wide-item signature; dead multi-detent windows neither count nor reset it
+--   qkey = the name word its colour group is keyed on, qcolv = its resolved colour
+--   qmax = detected scale (applyToggle's whole-range twist), qlastp = two-poll ring agreement
+--   lastTog = last push/turn toggle (debounce), qhold = keep the lagged MPC text off the display
+--   qenum = a settled text other than on/off marks a multi-value parameter (no push toggle)
+--   qbcAt = bank change tick (guards the enum detection), qevAt = last bound turn (ring follows while fresh)
+--   qdbgl = last debug sentinel, qbsend = re-push the ring past the E16 echo window
 --   qvsrc = how the value string was read ("prop"/"func")
 --   qfullAt/qvalAt = last tick a full name / a full value text was sent (rate limit)
---   qvalPend = a rate-limited-off full value text is pending; the tick flush sends it
---   qvalFresh = that pend is OUR OWN fresh display text (a detent/settle): the flush
---               bypasses the 200 ms rate limit, the title must not lag the encoder text
---   qtextPend = the sweep end re-pushes the title slot's 4-char text; its LONE flush
---   makes the E16's qt-cache wipe land (only an arriving, changed 4-char text wipes
---   valfull -- a push that rides a burst tick never arrives)
---   qnamePend = the sweep end re-pushes the title slot's full NAME the same way:
---   the E16 drops namefull whenever the 4-char label changes (bank flip), and
---   without this pend the title would fall back to the bare label forever
---   qen2 = the Off/Follow/Page enum is active here, qen2p = a set is pending, qen2t = its verify
+--   qvalPend/qvalFresh/qtextPend/qnamePend = the LONE stream flushes after a sweep end
+--   qen2 = the AUTO SCROLL enum is active, qen2p = a set is pending, qen2t = its verify
 --   tick, qen2x = the expected text, qen2o = the old state (rollback on an inert set)
---   qcolv = the slot's resolved colour VALUE (a QPAL entry): qthemeKeys assigns one colour
---   per group so two groups never share a slot on a page; nil until the keys are computed
---   qasg = true/false whether the Q-Link is assigned at all (name source answers or a value
---   text exists); nil before the first read behaves as assigned. applyQ/applyToggle ignore
---   unassigned Q-Links entirely: no inert-param probing, no escalation spam on empty slots
---   qg1/qg2/qg3 = the last three text-change positions (ring units) of the fine-grid lattice
---   qfine = the measured FINE GRID spacing (ring units per value, under the 2-detent gate):
---   one detent always crosses one bucket, the escalation stays off on these
---   qfmx = the largest legitimate value travel ever observed (capped at 1.5 x qsnap):
---   the value lattice compresses at a range end (CurT 0 <-> 3 travels 387 while
---   the interior travels 516, 19:50) and a nudge measured on the compressed edge
---   undershoots every interior value -- the nudge ladder takes its span from here,
---   fed in parallel to EVERY qsnap feed: the lattice confirm alone fires far too
---   rarely (19:50: the lagging text cancels the qg feeds, qfmx stayed nil and
---   the 387 edge poisoned the nudge span for the whole session)
---   qfzN/qfzX = consecutive frozen dead windows on a fine grid / the position (ring units)
---   they froze at: 4+ on an unchanged position means dropped twists -- a SetPosition
---   nudge retries with every lost detent, read-anchored, the grid itself stays
---   qfzA = detents lost since the last landing: the nudge restores ALL of them in one
---   SetPosition (the read trails a landing by 1-3 s, 19:56 -- one detent per nudge
---   crawled at one value per four clicks), consumed at the nudge, re-seeded by the
---   landing window's own dropped twist, cleared by any native delivery
---   qfzF/qfzS = failed nudges so far (the read never moved off the last nudge's
---   source) / that source position: the first two nudges stay idempotent, then
---   the target escalates one value per failure up to four, and six failures mean
---   the MPC ignores writes here altogether -- the nudging pauses with one hint
---   qplay = the PLAYHEAD flag: its read creeps one position behind its own clock
---   while every write lands, so the creep fakes a fine grid (129 ring units off
---   slow turning, 09:32) and a mid-burst read stall is lag, not a drop -- the
---   slot never counts a frozen window and never nudges, and the frozen run re-arms
---   on every value-text change everywhere, so a delivering parameter can never
---   fire a stale accumulated nudge (its texts change; a true CurT drop freezes).
---   V104: its twist goes through RAW too -- the read counts bars while the
---   twist scale is 3.53 units per bar, so the read-clamped target shrank the
---   step near the sequence ends (09:47: -3.53 -> -3.0 -> -2.0 -> -1.0 -> 0.0,
---   the scrub died mid-bar at bar 1); the MPC's own handler clamps at the ends
---   V105: one twist of mx/nst units moves the playhead exactly one bar
---   (linear, field-proven), so one revolution spans the WHOLE sequence now
---   ((mx + 1)/nst bars per detent, was 36 bars per revolution), and the
---   bank-change sweep sets its scale (qmax 127) at once: the undetected-
---   scale mapping rendered the second bar as a 100% ring flash (09:54)
---   V106: the twist unit scales with the sequence length S (bars): v units
---   move v*1296/(127*S) bars (09:47/09:54 at S=36: 3.53 = 1 bar, 14.11 = 4;
---   10:02 at S=126: the 12.54 step moved 1.016 bar, fine 1.568 = 48 ticks).
---   V104's and V105's constants were each right only at ONE length -- the
---   feel stayed "one bar per detent" because the sequence grew by the same
---   factor as the step. The step reads S live from the loop model now
---   (127*S/1296, cached in the module-local qseqS, one bar per detent at ANY length), and
---   fine detents land on WHOLE BEATS: the tick offset to the next beat
---   boundary comes from the value text, the twist from the same step
---   V107: the 10:22 log (S=1489) solved the last piece: v units move
---   v*1296/(127*S) READ POSITIONS, not bars -- the 0..127 read spans
---   max(S,128) bars (the 128-bar timeline 1:1 up to 128 bars, the WHOLE
---   sequence beyond: position 127 = bar 1489, so one detent jumped ~11.7
---   bars there). ONE REVOLUTION spans the whole read again, like every
---   other parameter (mx/nst positions per detent), and ONE BAR costs
---   127*min(S,128)/1296 units instead -- the S cancels against the read
---   scale beyond 128 bars, V105's 12.5432 was exactly one bar on long
---   sequences by accident. The beat snap twists with that one-bar unit:
---   one fine detent = one whole beat at ANY length
---   V108: the 10:39 field log (S=1489) caught the TWIST FLOOR: one unit
---   moves max(24, 1296*384/(127*S)) ticks -- the S-scaled unit up to ~163
---   bars, 1/16 bar (24 ticks) beyond, so a bar costs min(127*S/1296, 16)
---   units and V107's one-bar 12.54 moved only ~75 of the 96 beat ticks
---   (the fine detents stopped on x:y:24 every other click) while the
---   coarse 514.75 made 12,360 instead of 15,883 ticks per detent. The
---   beat snap twists INTEGER units on the capped scale (one beat = 4),
---   and the step counts whole bars again: max(S,mx+1)/nst per detent,
---   one revolution = the whole read exactly (the 36th detent clamps)
---   V109: the 10:50 field log KILLED the S-scaling: at BARS 126 the
---   V108 beat twist 3.0868 landed on 3 device units = 72 ticks and the
---   fine detents stuck on x:y:24/x:y:00 alternating -- while the coarse
---   43.9012 landed 1,056 ticks = 44 units and the S=1489 log showed
---   661.78 -> 15,888 = 662 units on the same day: ONE UNIT = 24 TICKS
---   = 1/16 BAR AT ANY SEQUENCE LENGTH, the device rounds every twist
---   to whole units, the S-scaled unit (V104-V108) and the 163-bar cap
---   were artifacts of the old position analyses. The READ spans the
---   SEQUENCE (position 127 = [S:4:72] at BARS 126 too), not the
---   128-bar timeline -- so the step counts sequence bars: ceil(S*16/nst)
---   INTEGER units per detent (one revolution = the whole sequence at
---   EVERY length, the 36th detent clamps; BARS 36 = one bar per
---   detent), and the beat snap twists dtk/24 -- integer 1..4, one
---   beat = exactly 4 units, the device never rounds anything again
---   V110: the 11:28 field log caught the CurT TITLE: the device lattice's
---   read 0 is a below-track-1 SPECIAL STATE (no track at all, its own
---   text: "Nouvel reg" 18:56, "Drums" 11:28), and the old detent clamp
---   let the shadow sit there, showing a 0-based "Trk 0" while the MPC
---   counts tracks 1-based (SetValue IS the 1-based track index,
---   field-proven: SetValue(32) -> track 32). Detents now clamp the
---   shadow to [1..32] = real track numbers only: the bottom detent
---   lands on track 1, the special state is never a detent target (the
---   shadow may still ANCHOR there from a quiet read, any detent then
---   leaves it for track 1), and the title never shows "Trk 0" again
---   V111: the 11:38 field log CORRECTED the model: with V110's clamp at
---   cell 1 the bottom was MPC track 2, so the lattice is 0-BASED --
---   cell N = MPC track N+1 (value 0 IS track 1, its text "Drums" 11:28
---   was track 1's NAME, not a special state; the V94-era "SetValue =
---   1-based track" was a mislabel the position evidence could never
---   distinguish). Behaviour back to V109 (cells 0..32, cell 0 through
---   SetPosition 0), the title shows c + 1 = the MPC's own 1-based track
---   number -- AND TWO DETENTS PER TRACK (the user: less prone to
---   mis-inputs): detents bank in a carry, only whole pairs move the
---   cell, a single stray detent never selects anything
---   V112: the 11:50 field log rewrote the lattice model: the CURRENT
---   TRACK parameter walks the WHOLE mixer channel list -- the
---   sequence's tracks, then 8 submixes, 4 return tracks, 16 master
---   buses (SetValue(14) = "Submix 1" with 14 tracks, SetValue(25) =
---   "Return 4", SetValue(32) = "USBOut13/14", the top "Out 31/32" =
---   master 16), value N = mixer channel N+1, and the read is
---   v * 127 / cmax -- the V94-era "4 positions per value, clamp at
---   32" was an artifact of that day's channel count (5 tracks + 28 =
---   33 values, 127/32 rounds to 4), not a constant. cmax = track
---   count + 27, the track count is the sequence's existing
---   normalTracks slots (up to 16, longer sequences undercount). The
---   title label now names the channel class -- "Trk n", "Submix n",
---   "Return n", "USB Out p/q" -- instead of counting everything as
---   tracks (the user's explicit request), and the V111 2-detent carry is
---   GONE again ("war auch nicht so"): one detent = one channel
---   V113: the 12:01 field log corrected the COUNT and the TOP: the
---   empty normalTracks slots EXIST as objects (the slot-existence
---   count said 16 tracks = 44 channels, but the user's mixer really has
---   14 = 43 -- his report: only the track titles were right, the
---   class titles sat 2 askew "wie vorher"), and the channel list has
---   ONE more member: the MAIN out pair above the 16 masters ("Out
---   31/32 <none>", 12:02:04 -- the V94-era clamp at 32 was exactly
---   this top cell of a 4-track project: 4 + 28 + 1 = 33 cells). So
---   cmax = track count + 28, the prior counts the normalTracks slots
---   whose name has a non-space character, and the MPC's own channel
---   texts RECALIBRATE the count at the quiet re-anchor: value v =
---   tracks + d (d = k-1 submix k, k+7 return k, m+11 master m) and
---   r = v * 127 / cmax give tracks = (28r - 127d) / (127 - r) -- a
---   settled "Submix 3" at read 48 pins 14 tracks = 43 channels. The
---   main out calibrates nothing (its read is 127 everywhere), its
---   label is "Out 31/32"
---   qsel/qselT/qselW/qselAt/qselM = the CURRENT TRACK selector: the shadow cell,
---   its settle deadline, the last written cell, the last detent tick, the
---   mixer channel count (name-counted prior, recalibrated from the MPC's
---   own class texts). The Q-Link layer drops whole
---   bursts of upward twists on this parameter while its SetValue is the LATTICE
---   INDEX, 0-based (V111) -- so no twist is forwarded at all: each detent
---   steps the shadow cell, the display shows the target at once, and ONE SetValue
---   lands it after ~250 ms of rest, open loop. A long-quiet read re-anchors the
---   shadow, so an external selection on the MPC screen always wins
+--   qasg = true/false whether the Q-Link is assigned at all; nil before the first read
+--   behaves as assigned. applyToggle ignores unassigned Q-Links.
 local lastTurn = nil        -- the last turned Q-Link: the E16 title shows its value, the sweep refreshes the full text
 local qdbg2At = -100        -- log throttle: the full-value diagnostic of the title slot
 
@@ -512,29 +212,7 @@ local function ql(i)
   return nil
 end
 
--- direct sequencer model access: GetLoopStart and GetEndOrLoop report the real
--- loop region at once, in pulses at 960 PPQ: 1 bar 4/4 = 3840 pulses (probe
--- 01.12.: set Bar 2 -> GetLoopStart 3840, loop end Bar 126 -> GetEndOrLoop
--- 483840, so start pulse = (bar-1)*3840 and end pulse = bar*3840). Unlike
--- GetPosition they do not lag behind fast turns, so for the loop parameters
--- they are the truth the clamp probe and the display follow.
-
 local qsN, qsNext = 0, 0    -- pending re-pushes of the Q-page state (after a page entry) and the next tick of one
-local qppb = 3840           -- pulses per bar (960 PPQ, 4/4); the settled MPC text calibrates other time signatures
-local function seqPulse(kind)               -- kind "start"/"end": the model pulse, or nil
-  local ok, r = callm(mpc.sequencer, kind == "end" and "GetEndOrLoop" or "GetLoopStart")
-  if ok and type(r) == "number" then return r end
-  return nil
-end
-local function pulsePos(kind, p)            -- the equivalent Q-Link position (0..127)
-  if not p then return nil end
-  local bar = math.floor(p / qppb + 0.5)    -- start pulses are 0-based, end pulses bar * ppb
-  return math.max(0, math.min(127, kind == "end" and bar - 1 or bar))
-end
-local function pulseBar(kind, p)            -- the 1-based bar the MPC text shows
-  local pos = pulsePos(kind, p)
-  return pos and pos + 1
-end
 
 -- Name abbreviations: HORIZONTAL->H, VERTICAL->V, PLUGIN->P,
 -- MACRO->M, CURRENT->CUR, TRACK->T, VOLUME->Vol, INSTRUMENT->Ins, TIME CORRECT->Tc,
@@ -546,7 +224,7 @@ end
 -- case-insensitively on word boundaries, glued CamelCase names are split
 -- (ChorusI -> Chorus I). No "-" joiners. Abbreviations are
 -- CamelCase themselves (Ch I, ChDr, Vol); CHORUS (like LOOP)
--- stays spelled out in the title. By-name matching (applyQ) and the
+-- stays spelled out in the title. By-name matching and the
 -- journal keep the RAW TargetName.
 local SUBS = {
   { "time correct", "Tc" }, { "time division", "Td" },
@@ -603,7 +281,7 @@ local function titlename(s) return shortname(s, TITLES) end -- title: spaces kep
 -- -- the parenthesised tail is the parameter, the prefix is the track it
 -- sits on (Amp insert on track "Audio 004": "Audio 004 (Model)"). The display
 -- paths (labels, theme keys, title) strip to the parameter; by-name matching
--- (applyQ) and the journal keep the RAW name, as ever. The strip needs a
+-- and the journal keep the RAW name, as ever. The strip needs a
 -- letter in prefix and group (a name that is only "(%)" is a unit, not a
 -- track scope) and takes the LAST balanced group, so track names that carry
 -- parentheses of their own ("Pad (Lead) (Tune)" -> "Tune") stay correct.
@@ -905,21 +583,11 @@ local function sendFullName(k)                        -- the full target name of
   local q = ql(k)
   local nm = getv(q and q.TargetName)
   if nm == nil or nm == "" then nm = select(2, callm(q, "GetTargetName")) end
-  -- V114: the SELECTOR's title IS the channel label ("CurT Submix 1"):
-  -- its parameter name ("Cur Track") only reads as noise next to the
-  -- channel the knob just landed on (12:11 field log: the title showed
-  -- "Cur Track 1" while the channel was Submix 1). Push the name EMPTY:
-  -- the E16 then falls back to the 4-char slot label, which names the
-  -- parameter tight and short. V115: the empty full name is ALSO the
-  -- selector's marker -- the E16 waives its prefix-agreement guard
-  -- for it, so the title keeps the whole display name ("CurT 1
-  -- Drums") next to the encoder's compact token ("T1")
-  if Q.qsel[k] ~= nil then nm = "" end
   -- diagnostic:
   -- when BOTH name sources yield nothing the title has no name part at all --
   -- log once per parameter what the API answers, so the log proves WHICH
   -- source is empty (the MPC's own screen reads its names elsewhere)
-  if Q.qsel[k] == nil and tostring(nm or ""):gsub("^%s+", ""):gsub("%s+$", "") == "" and (Q.qdbgl[k] or 0) ~= -2 then
+  if tostring(nm or ""):gsub("^%s+", ""):gsub("%s+$", "") == "" and (Q.qdbgl[k] or 0) ~= -2 then
     Q.qdbgl[k] = -2
     log(string.format("Q-Link %d: no target name from the API (property=%q, GetTargetName=%q) -- title has no name part",
         k + 1, tostring(getv(q and q.TargetName)), tostring(select(2, callm(q, "GetTargetName")))))
@@ -991,14 +659,7 @@ local function sendFullValue(k, fresh)                  -- the full value text (
   -- characters of the squeezed text -- Model names differ at the FRONT
   -- ("Jcm800", "Fender DRRI", "VOX_AC30_CLEAN"), and the last-12 rule broke
   -- them all into shared tails like "_out_of_tune" (12:25 field log)
-  if Q.qsel[k] ~= nil then
-    -- V115: a selector's display name ("1 Drums", "Submix 1") keeps its
-    -- separating space -- and the E16 title gives the VALUE priority and
-    -- trims its own "CurT" name to whatever is left of the 15, so a
-    -- "Master 19/20" stays whole on the wire: cap at the stream limit
-    -- 12, never the glued "14LushBassG" the generic squeeze would make
-    if #vs > 12 then vs = vs:sub(1, 12) end
-  elseif #vs > 12 then
+  if #vs > 12 then
     vs = vs:gsub("%s", "")
     if #vs > 12 then vs = vs:sub(1, 12) end
   end
@@ -1085,6 +746,7 @@ local function en2Action(k, q, vs, dir)
   end
   local tp = EN2P[nxt]
   local nvc = nxt == "off" and "Off" or (nxt == "page" and "Page" or "Follow")
+  Q.qen2[k] = true
   Q.qen2p[k] = 0
   Q.qen2o[k] = vs
   Q.qen2x[k] = nxt
@@ -1123,7 +785,7 @@ local function sendQSlot(i)                          -- one slot: value, name, v
   -- the value text too: a Q-Link is not always a percentage (dB, absolute
   -- values), so the E16 must never fall back to its own "%" formatting.
   if Q.qtxt[i] ~= nil and Q.qtxt[i] ~= "" then
-    sendText(i, Q.qsel[i] ~= nil and curTCut(Q.qsel[i], (Q.qselM[i] or curTChannels()) - 1) or valtext(Q.qtxt[i]))
+    sendText(i, valtext(Q.qtxt[i]))
   end
   -- the thematic colour rides along in the drip: 13 CCs per slot instead of
   -- 10, still one slot per tick, so the E16's midi-in stays safe
@@ -1176,7 +838,7 @@ local function qsweepTick()                          -- called from pollQ, once 
       if Q.qtextPend[k] then
         Q.qtextPend[k] = nil
         if Q.qtxt[k] ~= nil and Q.qtxt[k] ~= "" then
-          sendText(k, Q.qsel[k] ~= nil and curTCut(Q.qsel[k], (Q.qselM[k] or curTChannels()) - 1) or valtext(Q.qtxt[k]))
+          sendText(k, valtext(Q.qtxt[k]))
         end
         return
       end
@@ -1195,21 +857,16 @@ local function qsweepTick()                          -- called from pollQ, once 
 end
 
 local function sendQState()
-  for i = 0, 15 do
-    Q.qesc[i] = 1 -- fresh page entry: normal step size, no stale escalation
-    Q.qescU[i] = 1
-  end
   qsRefill = true    -- a real state push: the sweep's completion refills the title slot
   startQSweep()
 end
 
-local function resendQState()                         -- sendQState without the step-escalation reset
+local function resendQState()                         -- same push, without a fresh-push marker
   -- a restarted E16 boots with empty name and text slots, and the one state
   -- push at its page switch can be lost (USB re-enumeration, a message gap).
   -- Nothing else would ever fill them: the E16 would fall back to its own
-  -- "%" formatting. Re-push the state a few times after a page entry; do not
-  -- touch Q.qesc here, a turn may already be escalating steps.
-  qsRefill = true    -- a real state push: the sweep's completion refills the title slot
+  -- "%" formatting. Re-push the state a few times after a page entry.
+  qsRefill = true
   startQSweep()
 end
 
@@ -1241,25 +898,12 @@ local function readQ(full)                              -- full: positions, name
     local l = qlabel(pfx and cutPrefix(qraw[i], pfx) or qraw[i])
     if l ~= Q.qname[i] then
       -- a different bank is active: this is a different parameter, so the
-      -- detected scale, escalation and debounce state of the old one are wrong
+      -- cached display and debounce state of the old one are wrong
       Q.qname[i] = l; namesChanged = true
-      log(string.format("Q-Link %d -> %s (bank change, scale state reset)", i + 1, l))
-      Q.qmax[i] = nil; Q.qesc[i] = 1; Q.qlastp[i] = nil; Q.qpreS[i] = nil; Q.qacc[i] = 0; Q.qsnap[i] = nil; Q.qaccW[i] = nil
-      Q.qwide[i] = nil; Q.qdcN[i] = nil; Q.qd8[i] = nil; Q.qescU[i] = 1; Q.qdead[i] = nil; Q.qg1[i] = nil; Q.qg2[i] = nil; Q.qg3[i] = nil
-      Q.qfine[i] = nil; Q.qfmx[i] = nil; Q.qfzN[i] = nil; Q.qfzX[i] = nil; Q.qfzF[i] = nil; Q.qfzS[i] = nil; Q.qfzA[i] = nil; Q.qplay[i] = nil
-      Q.qsel[i] = nil; Q.qselT[i] = nil; Q.qselW[i] = nil; Q.qselAt[i] = nil; Q.qselM[i] = nil
-      Q.qabs[i] = nil; Q.qtgt[i] = nil; Q.qhold[i] = nil; Q.qknown[i] = nil; Q.qchk[i] = nil; Q.qclamp[i] = nil; Q.qkind[i] = nil
-      Q.qbars[i] = nil; Q.qboff[i] = nil; Q.qcap[i] = nil; Q.qnorm[i] = nil; Q.qposp[i] = nil; Q.qsetp[i] = nil; Q.qnoop[i] = nil
-      Q.qinrt[i] = nil; Q.qtwst[i] = nil; Q.qen2[i] = nil; Q.qen2p[i] = nil; Q.qen2t[i] = nil; Q.qen2o[i] = nil; Q.qen2x[i] = nil
+      log(string.format("Q-Link %d -> %s (bank change, display state reset)", i + 1, l))
+      Q.qmax[i] = nil; Q.qlastp[i] = nil; Q.qhold[i] = nil
+      Q.qen2[i] = nil; Q.qen2p[i] = nil; Q.qen2t[i] = nil; Q.qen2o[i] = nil; Q.qen2x[i] = nil
       Q.qenum[i] = nil; Q.qbcAt[i] = tick
-      -- the playhead's read IS 0..127 (one position per bar): set its
-      -- scale at once -- qposition's undetected-scale mapping (mx = 1)
-      -- rendered the second bar (p = 1) as a 100% ring flash (09:54)
-      -- -- and pre-arm the never-nudge flag before the first detent
-      if qraw[i]:upper():find("PLAYHEAD", 1, true) then
-        Q.qplay[i] = true
-        Q.qmax[i] = 127
-      end
       Q.qkey[i] = nil; Q.qcolv[i] = nil
     end
     if full then
@@ -1342,89 +986,6 @@ local function pollQ()
         Q.qbsend[i] = tick + 60
       end
     end
-    -- CURRENT TRACK selector: the settle write, and the quiet-time
-    -- re-anchor plus the cell name cache
-    if Q.qsel[i] ~= nil then
-      if Q.qselT[i] and tick >= Q.qselT[i] then
-        Q.qselT[i] = nil
-        if Q.qselW[i] ~= Q.qsel[i] then
-          Q.qselW[i] = Q.qsel[i]
-          -- cell 0 = MPC track 1 goes through SetPosition: SetValue(0)
-          -- is unprobed and a set always landed on this parameter
-          -- (20:07), even while every twist was dropped. V111: the 11:38
-          -- field log proved cell 0 is a REAL target (the lattice is
-          -- 0-based, cell N = MPC track N+1) -- V110's clamp at 1 cut
-          -- track 1 off and the bottom became track 2
-          if Q.qsel[i] >= 1 then
-            callm(q, "SetValue", Q.qsel[i])
-          else
-            callm(q, "SetPosition", 0)
-          end
-          if CFG.debug and qdbg < 300 then
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d (SELECTOR): settled -> %s %d", i + 1,
-                Q.qsel[i] >= 1 and "SetValue" or "SetPosition", Q.qsel[i]))
-          end
-        end
-      elseif tick % 5 == 0 and tick - (Q.qevAt[i] or 0) > 200 then
-        -- 5 s of quiet: the read is settled truth, an external selection
-        -- on the MPC screen re-anchors the shadow -- and its value text
-        -- teaches the cell's name
-        local sp = qposition(i)
-        local r = math.floor(sp / FULL * 127 + 0.5)
-        local vst = tostring(vs):gsub("^%s+", ""):gsub("%s+$", "")
-        -- the settled MPC text names the channel class; with the read
-        -- it pins the track count exactly, so the name-counted prior
-        -- recalibrates here (V113: the 12:01 log showed the prior off
-        -- by the ghost slots while every class title sat 2 askew). A
-        -- text whose class does not match our own placement of the
-        -- channel is a track name or a boundary blur -- deeper
-        -- channels recalibrate fine, so skip it
-        local cn, cnum, cd = parseCurT(vst)
-        if cn and r >= 1 and r <= 126 then
-          local cm0 = (Q.qselM[i] or curTChannels()) - 1
-          local tr0 = cm0 - 28
-          local ch0 = math.max(0, math.min(cm0, math.floor(r * cm0 / 127 + 0.5))) + 1
-          local pred = ch0 <= tr0 and "Trk"
-            or (ch0 <= tr0 + SUBMIX and "Submix"
-            or (ch0 <= tr0 + SUBMIX + RETR and "Return" or "Master"))
-          if pred == cn then
-            local t = math.floor((28 * r - 127 * cd) / (127 - r) + 0.5)
-            if t >= 0 and t <= 16 and t + 29 ~= Q.qselM[i]
-                and math.abs((t + cd) * 127 / (t + 28) - r) <= 0.75 then
-              Q.qselM[i] = t + 29
-              if CFG.debug and qdbg < 300 then
-                qdbg = qdbg + 1
-                log(string.format("Q-Link %d (SELECTOR): recalibrated %d mixer channels (%s %d at read %d)", i + 1, t + 29, cn, cnum, r))
-              end
-            end
-          end
-        end
-        local cm = (Q.qselM[i] or curTChannels()) - 1
-        local c = math.max(0, math.min(cm, math.floor(r * cm / 127 + 0.5)))
-        if c ~= Q.qsel[i] then
-          Q.qsel[i] = c
-          Q.qselW[i] = c
-          -- V114: an external selection on the MPC screen moves the
-          -- shadow here -- the display follows with the cell's own
-          -- label: the adoption above never shows the MPC's text for a
-          -- selector slot, so without this push the title would sit at
-          -- the old channel until the next detent
-          local nm = curTLabel(c, cm)
-          Q.qtxt[i] = nm
-          local rp = math.floor(c / cm * FULL + 0.5)
-          Q.qp[i] = rp
-          Q.qlastp[i] = rp
-          sendText(i, curTCut(c, cm))
-          sendFullValue(i, true)
-          sendVal(i, rp)
-        end
-        -- V115: nothing caches the MPC's own text as a display name any
-        -- more -- curTLabel reads a track's REAL name from the mixer's
-        -- track list itself, and the MPC's channel texts feed only the
-        -- recalibration above, never the display
-      end
-    end
     -- continuous parameters: after a turn the E16's OWN window swallows the
     -- ring values, and without another text change nothing would ever push
     -- the settled position again -- the ring stayed one turn behind (12:31,
@@ -1433,11 +994,10 @@ local function pollQ()
     -- re-pushed until it sticks. Loop, bar and boolean parameters drive
     -- their rings themselves.
     local lv = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-    -- (a "Bar: n" text is text-anchored before its first detent too: Q.qkind/Q.qbars
-    -- are nil until then, and GetPosition for those is exactly the stale junk
-    -- the text is not allowed to consult -- the ring comes from the text)
-    if tick % 5 == 0 and not Q.qkind[i] and not Q.qbars[i] and lv ~= "on" and lv ~= "off"
-        and lv ~= "follow" and lv ~= "page" and Q.qsel[i] == nil
+    -- (a "Bar: n" text positions the ring from the text (below), never from
+    -- GetPosition -- for those it is stale junk the text must not consult)
+    if tick % 5 == 0 and lv ~= "on" and lv ~= "off"
+        and lv ~= "follow" and lv ~= "page"
         and not tostring(vs):match("^Bar:") then
       local x = qposition(i)
       -- while the knob turns GetPosition lags a couple of changes, but the
@@ -1454,135 +1014,15 @@ local function pollQ()
       end
       Q.qlastp[i] = x
     end
-    if Q.qkind[i] and Q.qabs[i] then
-      -- loop parameters: the model drives the target and the display. The MPC
-      -- value text lags several changes behind our sets, so it is not
-      -- consulted here at all.
-      if tick - (Q.qkAt[i] or 0) >= 5 then
-        Q.qkAt[i] = tick
-        local pl = seqPulse(Q.qkind[i])
-        local rp = pulsePos(Q.qkind[i], pl)
-        if rp then
-          -- no detent for a moment: settle the target on the model (this also
-          -- picks up external changes made on the MPC screen)
-          if tick - (Q.qevAt[i] or 0) > 8 then Q.qtgt[i] = rp end
-          local b = pulseBar(Q.qkind[i], pl) or 1
-          local tv = string.format("Bar: %d", b)
-          if tv ~= Q.qtxt[i] then
-            Q.qtxt[i] = tv
-            local x = math.floor((b - 1) / 127 * FULL + 0.5)
-            Q.qp[i] = x
-            Q.qlastp[i] = x
-            sendText(i, valtext(tv))
-            sendFullValue(i, true)
-            sendVal(i, x)
-          end
-          -- settled and idle: calibrate the pulses per bar once from the MPC
-          -- text (default 3840 = 960 PPQ in 4/4); the divisibility check
-          -- rejects lagged text
-          local bar = tonumber(tostring(vs):match("Bar:%s*(%d+)"))
-          if bar and bar > 1 and pl and pl > 0 and tick - (Q.qevAt[i] or 0) > 25
-              and tick - (Q.qppbAt[i] or -1000) > 100 and pl % (bar - 1) == 0 then
-            Q.qppbAt[i] = tick
-            local cand = pl / (bar - 1)
-            if cand >= 480 and cand <= 7680 and math.abs(cand - qppb) > 0.5 then
-              qppb = cand
-              log(string.format("pulses per bar calibrated: GetLoopStart %d at Bar %d -> %d", pl, bar, cand))
-            end
-          end
-        end
-      end
-    elseif Q.qbars[i] and Q.qabs[i] then
-      -- a text-anchored bar parameter (e.g. BARS): the MPC value text is its
-      -- only truth, and it lags one to two changes behind during turns, so
-      -- re-anchor only when the knob rests -- and calibrate the SetValue
-      -- mapping only then too (during a turn the lag would fake an offset)
-      if tick - (Q.qkAt[i] or 0) >= 5 then
-        Q.qkAt[i] = tick
-        local bar = tonumber(tostring(vs):match("Bar:%s*(%d+)"))
-        if bar then
-          local boff = Q.qboff[i] or 0
-          local rp = bar - boff
-          if tick - (Q.qevAt[i] or 0) > 8 then
-            -- settled: does the applied bar match the target's bar? An exact
-            -- off-by-one means the SetValue mapping is the other one
-            -- (Bar = value + 1 vs Bar = value)
-            local exp = math.floor((Q.qtgt[i] or rp) + 0.5) + boff
-            if bar ~= exp and math.abs(bar - exp) == 1 and bar > 1 and (Q.qtgt[i] or rp) > 1 then
-              Q.qboff[i] = boff == 0 and 1 or 0
-              rp = bar - Q.qboff[i]
-              log(string.format("Q-Link %d: SetValue mapping calibrated: bar = value %s 1", i + 1, Q.qboff[i] == 1 and "+" or "-"))
-            end
-            Q.qtgt[i] = rp    -- re-anchor on the settled truth (also external changes)
-          end
-          -- show the text truth only when settled: during a turn our own
-          -- synthetic display is ahead of it and they would bounce
-          local tv = string.format("Bar: %d", bar)
-          if tick - (Q.qevAt[i] or 0) > 8 and tv ~= Q.qtxt[i] then
-            Q.qtxt[i] = tv
-            -- the same ABSOLUTE share as everywhere else on BARS: the
-            -- settled bar against 12600 (a settle that jumped back to
-            -- the old /127 share made the ring bounce after a turn)
-            local x = math.floor(bar / 12600 * FULL + 0.5)
-            Q.qp[i] = x
-            Q.qlastp[i] = x
-            sendText(i, valtext(tv))
-            sendFullValue(i, true)
-            sendVal(i, x)
-          end
-        end
-      end
-    end
-    -- our own fresh set may be on the display (qhold, or a known discrete
-    -- param): the MPC's value text still catches up behind it and would
-    -- briefly push the display the wrong way -- nothing below may run in
-    -- that window
-    local hold = (Q.qhold[i] or 0) + (Q.qknown[i] and 30 or 0) > tick
-    -- V114: a selector slot never adopts the MPC's channel text for its
-    -- display: the masters report "Out 1/2"/"USBOut21/22" and the title
-    -- would flip off "Master 1/2" one second after every detent (the
-    -- submix and return texts happen to match our label format, so the
-    -- poison never showed there). The shadow cell's own label is the
-    -- display truth; an external screen selection surfaces through the
-    -- quiet re-anchor below
-    if Q.qsel[i] ~= nil and not hold then
-      vs = curTLabel(Q.qsel[i], (Q.qselM[i] or curTChannels()) - 1)
-    end
+    -- our own fresh set may be on the display (qhold): the MPC's value text
+    -- still catches up behind it and would briefly push the display the wrong
+    -- way -- nothing below may run in that window
+    local hold = (Q.qhold[i] or 0) > tick
     if not hold and Q.qtxt[i] == nil then
       Q.qtxt[i] = vs
     elseif not hold and vs ~= Q.qtxt[i] then
       Q.qtxt[i] = vs
-      -- the value text changed, so the last turn really moved the parameter:
-      -- normal step size again, and no stale resend must escalate later
-      Q.qesc[i] = 1
-      Q.qresend[i] = nil
-      -- a text change is also a LANDING: the parameter delivers, its
-      -- frozen read is lag, not a drop -- the nudge run re-arms, or a
-      -- stale run fires accumulated nudges on parameters that were
-      -- delivering all along (09:32: the playhead, whose read creeps
-      -- behind its own clock, jumped bars past the knob mid-burst while
-      -- its texts kept changing). CurT-style true drops keep their
-      -- behaviour: their texts freeze for the whole dropped burst
-      Q.qfzN[i], Q.qfzX[i], Q.qfzF[i], Q.qfzS[i], Q.qfzA[i] = nil, nil, nil, nil, nil
-      -- the pending window's eval is cancelled just above (qresend = nil):
-      -- consume its event count here too, but remember the facts first -- the
-      -- golden-event gate in the qwide feed below reads them (18:10 field
-      -- log: without this the count grew past 1 and the gate could never fire)
-      local gN, gD8, gE = Q.qdcN[i], Q.qd8[i], Q.qescU[i]
-      Q.qdcN[i] = 0
-      if Q.qabs[i] then
-        local _, rp = callm(q, "GetPosition")
-        -- resync only when IDLE and on a big difference (external change on
-        -- the MPC screen). During our own turn the anchored target already
-        -- tracks the truth every detent, and this resync pulled Q.qtgt back to
-        -- the LAGGING position on every text change -- the in-flight credit
-        -- was stolen mid-turn (13:58: t jumped 51.5 -> 50.5, 124.5 -> 120.5),
-        -- each hiccup cost detents and the knob needed more than one
-        -- revolution for the range
-        if type(rp) == "number" and tick - (Q.qevAt[i] or 0) > 15
-            and math.abs(rp - (Q.qtgt[i] or rp)) > 3 then Q.qtgt[i] = rp end
-      end
-      sendText(i, Q.qsel[i] ~= nil and curTCut(Q.qsel[i], (Q.qselM[i] or curTChannels()) - 1) or valtext(vs))
+      sendText(i, valtext(vs))
       sendFullValue(i, true)
       -- ring: GetPosition can lag or briefly report a wrong value; only push a
       -- position that two consecutive polls agree on. Booleans are the
@@ -1614,123 +1054,6 @@ local function pollQ()
           end
         else
           x = boolpos(vs, qposition(i))
-          -- a real value change: measure the ring travel it moved. A
-          -- snapping (enum) parameter jumps whole values, far more than
-          -- the ~one detent a continuous one travels per click -- qsnap
-          -- keeps the smallest ever seen (the escalation gate reads it)
-          local d = math.abs(x - (Q.qlastp[i] or x))
-          if d > 0 and tick - (Q.qevAt[i] or -1000) < 60 then
-            if Q.qsnap[i] == nil or Q.qsnap[i] > d then Q.qsnap[i] = d end
-            -- the nudge span wants the LARGEST legitimate value travel,
-            -- not the smallest: the CurT lattice compresses at its range
-            -- end (0 <-> 3 travels 387 while the interior travels 516,
-            -- 19:50) and the min feed let the edge poison every interior
-            -- nudge for a whole session. Capped at 1.5 x qsnap so a
-            -- coalesced double jump (two fast detents observed as one
-            -- travel) can never inflate it
-            if (Q.qfmx[i] or 0) < d and d <= 1.5 * (Q.qsnap[i] or d) then Q.qfmx[i] = d end
-            -- qwide, the wide-item step width: an ATOMIC observed jump (positions
-            -- are item-aligned, this measures two consecutive observations)
-            -- IS one item -- 12:30 field log: Cab IR jumped 52 -> 63 -> 74 ->
-            -- 84, one item each. Feed it only after a run of dead SINGLE-
-            -- detent windows (the wide-item signature), and self-correct
-            -- DOWNWARD on any smaller observed jump, so no inflated width can
-            -- survive (the 12:25 Model jump). Model's one-item jump is ~4
-            -- positions and stays under the wide-item gate on its own. A
-            -- dead-run feed is CAPPED at 1.5 x qsnap: fast turning coalesces
-            -- several items into one observed jump (17:48: 42 -> 10, d = 32)
-            -- and one item can never exceed the smallest ever observed travel
-            -- by half. The THIRD arm is the golden-event gate: a TRUE single
-            -- detent (gD8 = +-8, alone in its cancelled window) that moved on
-            -- an ESCALATED twist (gE > 1) crossed exactly one item boundary
-            -- -- the sibling of the eval-side feed, for the FAST readback that
-            -- erases esc and cancels the eval before it can run (18:10)
-            if ((Q.qdead[i] or 0) >= 2 and d <= 1.5 * (Q.qsnap[i] or d))
-                or (Q.qwide[i] and d < Q.qwide[i])
-                or ((gN or 0) == 1 and math.abs(gD8 or 0) == 8
-                    and (gE or 1) > 1
-                    and d <= 1.5 * (Q.qsnap[i] or d)) then
-              Q.qwide[i] = d
-            end
-            -- qfine, the FINE GRID: CurT-style parameters (the MPC main
-            -- screen, 18:37 field log) sit on a position LATTICE -- one
-            -- bucket per m positions with m around ONE detent, far below
-            -- the wide-item gate: Cur TRACK's 32 tracks live at 3, 7,
-            -- 11, ..., every observed delta a multiple of 4. One detent
-            -- ALWAYS crosses a bucket from a bucket center there, so a
-            -- dead eval window is READBACK LAG (GetPosition trailed four
-            -- events behind in that log), never a swallowed detent --
-            -- escalation retried detents that had long landed: three
-            -- tracks per click, and the absolute mode it latched then
-            -- needed four detents per track. THREE consecutive
-            -- observations on one lattice confirm the grid; any delta
-            -- off the lattice clears it again (a continuous parameter
-            -- quantized near a detent can fake it briefly, but a frozen
-            -- escalation costs it nothing either: its one-detent retries
-            -- cross just as well)
-            if x ~= Q.qg1[i] then
-              Q.qg3[i], Q.qg2[i], Q.qg1[i] = Q.qg2[i], Q.qg1[i], x
-              -- every observed text change feeds qsnap its travel: a
-              -- value change moved the read this much ring, so below the
-              -- 2-detent gate one detent crosses one value -- the narrow
-              -- freeze must protect from the FIRST observation, not only
-              -- after the 3-observation confirm (19:09: Cur TRACK's
-              -- descent fed qsnap nothing -- the eval feed is canceled
-              -- whenever the lagging text arrives first -- and the dead
-              -- evals ran the raw machinery into the absolute mode). min
-              -- keeps a constant read lag harmless: the odd coalesced or
-              -- doubled observation only inflates the delta, never
-              -- deflates it
-              local dov = math.abs(Q.qg1[i] - (Q.qg2[i] or Q.qg1[i]))
-              if dov > 0 and (Q.qsnap[i] == nil or Q.qsnap[i] > dov) then
-                Q.qsnap[i] = dov
-                if (Q.qfmx[i] or 0) < dov and dov <= 1.5 * (Q.qsnap[i] or dov) then Q.qfmx[i] = dov end
-              end
-              if Q.qg3[i] then
-                local da = math.abs(Q.qg2[i] - Q.qg3[i])
-                local db = math.abs(Q.qg1[i] - Q.qg2[i])
-                local mm = math.min(da, db)
-                if mm >= 2 and mm < 2 * (FULL + 1) / 36
-                    and math.abs(da / mm - math.floor(da / mm + 0.5)) < 0.01
-                    and math.abs(db / mm - math.floor(db / mm + 0.5)) < 0.01 then
-                  if Q.qfine[i] == nil or math.abs((Q.qfine[i] or 0) - mm) > 0.1 then
-                    if Q.qabs[i] then
-                      Q.qabs[i] = nil
-                      Q.qesc[i] = 1
-                      if CFG.debug and qdbg < 300 then
-                        qdbg = qdbg + 1
-                        log(string.format("Q-Link %d: fine grid (%.2f ring units, %.2f detents per value) confirmed, "
-                            .. "leaving the absolute mode -- one detent crosses one value", i + 1, mm, mm * 36 / (FULL + 1)))
-                      end
-                    elseif CFG.debug and qdbg < 300 then
-                      qdbg = qdbg + 1
-                      log(string.format("Q-Link %d: fine grid (%.2f ring units, %.2f detents per value) confirmed, the escalation stays off", i + 1, mm, mm * 36 / (FULL + 1)))
-                    end
-                  end
-                  Q.qfine[i] = mm
-                  -- the largest confirmed spacing sticks: the lattice
-                  -- COMPRESSES at a range end (19:40: the CurT 0 <-> 3
-                  -- edge travels 387 while the interior travels 516),
-                  -- and a nudge measured on the compressed edge under-
-                  -- shoots every interior value by one position -- one
-                  -- small spacing must never poison the climb
-                  if (Q.qfmx[i] or 0) < mm then Q.qfmx[i] = mm end
-                elseif Q.qfine[i] and Q.qg1[i] > 2 * Q.qfine[i]
-                    and Q.qg1[i] < FULL - 2 * Q.qfine[i]
-                    and math.abs(db / Q.qfine[i] - math.floor(db / Q.qfine[i] + 0.5)) >= 0.01 then
-                  -- a delta off the lattice: not a grid after all -- but
-                  -- NEVER at a range end: the value lattice compresses
-                  -- there (CurT bottom, 18:56:31: 3 -> 0 -> 3 is spacing
-                  -- 3, not 4), and the cleared grid opened the generic
-                  -- machinery whose absolute mode is poison on these
-                  -- (18:56:18: SetValue(32) jumped to Out 31/32)
-                  Q.qfine[i] = nil
-                  Q.qfmx[i] = nil
-                end
-              end
-            end
-            Q.qdead[i] = nil
-          end
           if x == Q.qlastp[i] and x ~= Q.qp[i] then
             Q.qp[i] = x
             sendVal(i, x)
@@ -1738,276 +1061,6 @@ local function pollQ()
         end
         Q.qlastp[i] = x
       end
-    elseif not hold and Q.qresend[i] == tick then
-      -- after a twist GetPosition lags one change: send the settled position
-      -- (and the ring with it) even when the value text did not change again.
-      local x = boolpos(vs, qposition(i))
-      if x ~= Q.qpreS[i] then
-        -- the twist moved: normal step size is enough again -- remember the
-        -- ladder first: esc0 > 1 means EVERY window since the last move was
-        -- dead, so no readback move can still be pending and the jump this
-        -- window measured is clean (exactly one item -- the feed below)
-        local esc0 = Q.qesc[i]
-        Q.qesc[i] = 1
-        Q.qfzN[i], Q.qfzX[i], Q.qfzF[i], Q.qfzS[i], Q.qfzA[i] = nil, nil, nil, nil, nil -- a real move ends any frozen-window run
-        -- the realized travel feeds the enum detector (qsnap) too
-        local d = math.abs(x - Q.qpreS[i])
-        if d > 0 and (Q.qsnap[i] == nil or Q.qsnap[i] > d) then Q.qsnap[i] = d end
-        -- and the nudge span takes the largest legitimate travel: a nudge
-        -- landing (the only up move on a write-dead slot) must teach the
-        -- interior span here even when no twist ever landed up
-        if (Q.qfmx[i] or 0) < d and d <= 1.5 * (Q.qsnap[i] or d) then Q.qfmx[i] = d end
-        -- PRIMARY qwide feed: a TRUE single detent (qd8 = +-8, alone in its
-        -- window) that moved on an ESCALATED twist crossed exactly ONE item
-        -- boundary -- 17:48:22 and 17:59:10: the escalated click, d = 10 =
-        -- one item. The ladder gate is better than a dead-run count: it
-        -- climbs over ANY dead window, so a fast start (whose burst windows
-        -- never count as lone dead singles, 17:59: qdead stayed 0 and the
-        -- feed missed its one shot) measures just as well as a slow one. A
-        -- coalesced multi-detent event never feeds here (its escalated
-        -- twist covers two wide items exactly), narrow enums never
-        -- escalate (their singles move, so their ladder stays at 1 -- and
-        -- the 1.5 x qsnap cap rejects a multi-item jump anyway, Model 12:25)
-        if (Q.qdcN[i] or 0) == 1 and math.abs(Q.qd8[i] or 0) == 8
-            and (esc0 or 1) > 1
-            and d <= 1.5 * (Q.qsnap[i] or d)
-            and (Q.qwide[i] == nil or d < Q.qwide[i]) then
-          Q.qwide[i] = d
-        end
-        -- qdead is NOT reset for moved MULTI-detent windows either: the
-        -- dead-run signature survives them, the caps at both feeds make
-        -- that safe (17:48: erasing it here kept the run from ever firing)
-        if x == Q.qlastp[i] and x ~= Q.qp[i] then
-          Q.qp[i] = x
-          sendVal(i, x)
-          sendFullValue(i, true)
-        end
-        Q.qlastp[i] = x
-      else
-        -- the twist moved nothing: a stepped parameter, make the steps bigger
-        -- (but never because the knob sits at a range end: nothing can move
-        -- there -- and never for zoom/scroll: their step is fixed, one
-        -- revolution is the whole range, and a lag hiccup must neither triple
-        -- the step (13:58) nor push the parameter toward the absolute mode)
-        -- A dead window with EXACTLY ONE TRUE detent (qd8 = +-8, alone:
-        -- Cab IR slow single detents never move it, 12:30/17:48 field logs)
-        -- counts towards the wide-item signature. Wall rest (qcap) and
-        -- zoom/scroll (qnorm) never count -- dead there means nothing -- and
-        -- dead MULTI-detent windows neither count NOR reset any more
-        -- (17:48: the reset kept eating the signature right before every
-        -- real move, batching never engaged in a whole session). The
-        -- 1.5 x qsnap caps at both qwide feeds replace the reset's
-        -- protection: a coalesced multi-item jump (Model fast turning:
-        -- 42 -> 10) can never pose as one item.
-        if not (Q.qcap[i] or Q.qnorm[i]) and (Q.qdcN[i] or 0) == 1
-            and math.abs(Q.qd8[i] or 0) == 8 then
-          Q.qdead[i] = (Q.qdead[i] or 0) + 1
-        end
-        if Q.qcap[i] or Q.qnorm[i] then
-          -- at a range end nothing can move (Q.qcap), and a zoom/scroll hiccup
-          -- is almost always read lag: no escalation, and the log says
-          -- what actually happened instead of a false escalation claim.
-          -- A NUMERIC sentinel: the per-detent log gates do arithmetic with
-          -- Q.qdbgl (math.abs(t - (Q.qdbgl[k] or -99))) -- a string here crashed
-          -- applyQ on every later detent (13:06: scroll, zoom and BARS dead
-          -- after a twist against the wall)
-          if CFG.debug and Q.qdbgl[i] ~= -1 and qdbg < 300 then
-            Q.qdbgl[i], Q.qdbgt[i] = -1, tick
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d: %s", i + 1,
-                Q.qcap[i] and "at range end, twist ignored"
-                    or "no movement (range end or lag), twist step unchanged"))
-          end
-        elseif Q.qfine[i] or ((Q.qsnap[i] or 0) > 0 and (Q.qsnap[i] or 0) < 2 * (FULL + 1) / 36) then
-          -- a FINE GRID / NARROW-VALUE parameter: one detent crosses one
-          -- value. CONFIRMED grids (qfine, the site-1 lattice detector)
-          -- and anything whose smallest real value travel (qsnap) ever
-          -- measured under the 2-detent gate: one detent ALWAYS crosses
-          -- a bucket from a bucket center. The 19:09 field log proved
-          -- the confirm alone is too fragile to protect a slot -- the
-          -- read stalls broke the 3-observation run, the descent ran
-          -- the raw machinery, and the absolute mode engaged on
-          -- CURRENT TRACK, whose SetValue is the LATTICE INDEX (V112:
-          -- 0-based, value N = mixer channel N+1 -- the "tracks" below
-          -- were the same misread the 11:38 log corrected):
-          -- SetValue(4) -> track 4 (pos 15), SetValue(11) -> track 11
-          -- (pos 43), SetValue(39) clamped to track 32 (pos 127) -- and
-          -- the corridor chase turned each jump into the next target.
-          -- So the freeze applies from the FIRST measured value on,
-          -- confirmed or not. A dead window here is readback lag
-          -- (GetPosition trails several events behind, the 18:37/18:55
-          -- Cur TRACK logs): the step stays at one detent -- an
-          -- escalation would retry detents that had already landed.
-          -- EXCEPT when the read stays frozen for four consecutive
-          -- windows: the twists are being DROPPED then (18:46: Cur
-          -- TRACK hung at "Ganzes Stuck" for ten-plus clicks). Sets
-          -- still apply while twists are dropped (the 18:46 and
-          -- 18:56:21 SetPosition probes moved it instantly), so nudge
-          -- ONE value in the turn direction via SetPosition,
-          -- read-anchored and idempotent. The grid stays, the
-          -- escalation stays off, and the absolute mode can never
-          -- touch these
-          local gr = Q.qfmx[i] or Q.qfine[i] or Q.qsnap[i]
-          if Q.qplay[i] then
-            -- PLAYHEAD never nudges: its read creeps one position behind
-            -- its own clock while every write lands -- a mid-burst read
-            -- stall is lag, not a drop (09:32: the creep confirmed a
-            -- bogus "fine grid" of 129 ring units off slow turning, and
-            -- the first fast coalesced burst stalled the read long
-            -- enough for the accumulated nudge to throw the playhead
-            -- bars past the knob). The run never counts, the nudge can
-            -- never fire; the one-detent step stays
-            Q.qfzN[i], Q.qfzA[i] = nil, nil
-            if CFG.debug and Q.qdbgl[i] ~= -1 and qdbg < 300 then
-              Q.qdbgl[i], Q.qdbgt[i] = -1, tick
-              qdbg = qdbg + 1
-              log(string.format("Q-Link %d: the playhead read lags its own clock, never nudged", i + 1))
-            end
-          elseif x == (Q.qfzX[i] or -1) then
-            Q.qfzN[i] = (Q.qfzN[i] or 0) + 1
-            -- every frozen window's detents were dropped -- the nudge
-            -- must restore ALL of them, not just the last window's
-            -- (the read shows a landing 1-3 s late, 19:56, so a one-
-            -- detent nudge delivered one value per four clicks)
-            Q.qfzA[i] = (Q.qfzA[i] or 0) + math.abs(Q.qd8[i] or 8) / 8
-          else
-            Q.qfzN[i] = 1
-            Q.qfzX[i] = x
-            -- a landing re-seeds the count with the landing window's
-            -- own twist: that twist was dropped too (the landing is the
-            -- SetPosition, not the twist). And the run-START window is
-            -- dead as well -- its twist was dropped along with the read
-            -- (V116, found by the first real CI run: the seed here left
-            -- the window out and the FIRST nudge of a frozen run
-            -- restored one value short -- 3 of 4, 6 of 8). Native
-            -- delivery that only lagged proves itself in the very next
-            -- moved window, which resets the whole run anyway
-            Q.qfzA[i] = math.abs(Q.qd8[i] or 0) / 8
-            Q.qfzF[i], Q.qfzS[i] = nil, nil -- the read moved: the nudge ladder re-arms
-          end
-          if Q.qfzN[i] >= 4 then
-            Q.qfzN[i] = 0
-            local dir = (Q.qd8[i] or 8) >= 0 and 1 or -1
-            -- FAILED-NUDGE LADDER: a nudge whose read is still sitting on
-            -- the previous nudge's source position failed -- the MPC
-            -- ignored that SetPosition. The first two nudges stay
-            -- read-anchored and idempotent (a transient freeze heals
-            -- with one value), then the target escalates one value per
-            -- failure up to four: the nudge may just undershoot a
-            -- compressed lattice (19:18: the Cur TRACK range end fed
-            -- qsnap 387 while the interior value travels 516 -- one
-            -- 387 step lands 129 ring short of the next bucket). After
-            -- SIX failures the writes are dead for good (19:25: Cur
-            -- TRACK drops EVERY upward write, Twist of any size and
-            -- SetPosition alike, while downward ones apply instantly):
-            -- another nudge changes nothing, so the nudging pauses with
-            -- one hint and the native knob remains the only lever.
-            -- Any real move re-arms the whole ladder
-            if Q.qfzS[i] ~= nil and x == Q.qfzS[i] then
-              Q.qfzF[i] = (Q.qfzF[i] or 0) + 1
-            end
-            Q.qfzS[i] = x
-            if (Q.qfzF[i] or 0) >= 6 then
-              if Q.qfzF[i] == 6 and CFG.debug and qdbg < 300 then
-                qdbg = qdbg + 1
-                log(string.format("Q-Link %d: every SetPosition nudge failed to move the read -- the MPC ignores writes here, the native knob still moves it; nudging paused", i + 1))
-              end
-            else
-              -- the target lands one position PAST the next read going
-              -- up, and one position SHORT of the previous read going
-              -- down, scaled by the window's detent count. Cur TRACK
-              -- quantizes SetPosition and no-ops a set that floors
-              -- back into the CURRENT value cell (19:31/19:36: 3.00
-              -- and 7.00 from "Ganzes Stuck", 10.00 from pos 7), and
-              -- the value reads sit one position UNDER their cell
-              -- start -- so UP must overshoot the next read (4.00
-              -- from "Nouvel reg" landed "Ganzes Stuck" twice), while
-              -- DOWN must not: the V97 down target x - gr - 129 landed
-              -- one value PAST the target cell (19:40:33: from pos 7
-              -- it wrote 3.00, which floors into "Nouvel reg", TWO
-              -- values down -- a single down click jumped straight to
-              -- track 1). x - gr + 129 stays one position above the
-              -- previous read, inside the target cell, and stays a
-              -- harmless no-op when the twist had already landed
-              -- behind the lagging read. The span itself comes from
-              -- qfmx, the largest legitimate travel ever observed: a
-              -- span measured on the compressed range end (19:50: the
-              -- 0 <-> 3 edge fed 387 while the interior travels 516,
-              -- and the min-poisoned span made every interior lv1
-              -- nudge no-op -- only the lv2 escalation crossed, one
-              -- value per three nudge windows) must never win.
-              -- And the set restores EVERY detent the frozen run
-              -- lost, not just the last window's: the read shows a
-              -- nudge landing 1-3 s late (19:56), so a one-detent
-              -- nudge delivered one value per four clicks -- four
-              -- clicks' worth of lost detents land as four values in
-              -- one SetPosition, one value per click overall
-              local n = math.max(1, math.floor((Q.qfzA[i] or 0) + 0.5))
-              Q.qfzA[i] = 0
-              local lv = (Q.qfzF[i] or 0) <= 1 and 1 or math.min((Q.qfzF[i] or 0), 4)
-              local pt = (x + dir * gr * lv * n + (FULL + 1) / 127) * 127 / (FULL + 1)
-              if pt < 0 then pt = 0 elseif pt > 127 then pt = 127 end
-              callm(ql(i), "SetPosition", pt)
-              if CFG.debug and qdbg < 300 then
-                qdbg = qdbg + 1
-                log(string.format("Q-Link %d: the readback never caught up, this is not lag -- SetPosition nudge -> %.2f", i + 1, pt))
-              end
-            end
-          elseif CFG.debug and Q.qdbgl[i] ~= -1 and qdbg < 300 then
-            Q.qdbgl[i], Q.qdbgt[i] = -1, tick
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d: fine grid (%.1f ring units, %.1f detents per value), no movement is readback lag, the step stays at one detent", i + 1, gr, gr * 36 / (FULL + 1)))
-          end
-        elseif (Q.qsnap[i] or 0) >= 2 * (FULL + 1) / 36 and Q.qwide[i] then
-          -- a snapping (enum) parameter never escalates: on it one detent IS
-          -- one whole value, the MPC only reports the new position late (or
-          -- drops the detent mid-update). A false "no movement" here used to
-          -- triple the step, and the next click then jumped three values at
-          -- once (08:44: Osc Range 16' -> 2', Shape HalfSaw -> Square). The
-          -- same detent retries on the next click instead, and the value
-          -- text change resets the step on its own
-          if CFG.debug and Q.qdbgl[i] ~= -1 and qdbg < 300 then
-            Q.qdbgl[i], Q.qdbgt[i] = -1, tick
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d: snapping parameter, the step stays at one value", i + 1))
-          end
-        elseif (Q.qsnap[i] or 0) >= 2 * (FULL + 1) / 36 then
-          -- WIDE items (qsnap >= 2 detents) with the width not yet measured:
-          -- the singles stay dead below the item width, and freezing the
-          -- ladder here kept them dead for a whole session after any fast
-          -- start (17:59 field log: qsnap was fed by multi-detent moves
-          -- before a single ever moved, so the gate closed before the
-          -- primary feed ever fired). So the ladder CLIMBS, bounded at 3.6x
-          -- (twist <= ~12.7): one escalated single crosses exactly ONE item
-          -- boundary (two need more than 2 x 7.11), the golden-event feed
-          -- measures the width from it, and the gate above then freezes the
-          -- ladder again -- one click is one value from there. Narrow
-          -- enums never reach this branch (their qsnap stays below it)
-          Q.qesc[i] = math.min((Q.qesc[i] or 1) * 3, 3.6)
-          if CFG.debug and qdbg < 300
-              and (Q.qdbgl[i] ~= Q.qesc[i] or tick - (Q.qdbgt[i] or 0) > 10) then
-            Q.qdbgl[i], Q.qdbgt[i] = Q.qesc[i], tick
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d: wide items, step climbs to cross one (%.1fx)", i + 1, Q.qesc[i]))
-          end
-        else
-          Q.qesc[i] = math.min((Q.qesc[i] or 1) * 3, 24)
-          if Q.qabs[i] then
-            -- the MPC rejected our absolute target (clamped): follow it instead
-            -- of drifting away from the real value
-            local _, rp = callm(q, "GetPosition")
-            if type(rp) == "number" then Q.qtgt[i] = rp end
-          end
-          if CFG.debug and qdbg < 300
-              and (Q.qdbgl[i] ~= Q.qesc[i] or tick - (Q.qdbgt[i] or 0) > 10) then
-            Q.qdbgl[i], Q.qdbgt[i] = Q.qesc[i], tick
-            qdbg = qdbg + 1
-            log(string.format("Q-Link %d: no movement, step escalation now %.1f/72 of range", i + 1, Q.qesc[i]))
-          end
-        end
-      end
-      Q.qresend[i] = nil
-      Q.qdcN[i] = 0      -- the window's detents are consumed, whatever it saw
     end
   end
   if tick % 25 == 0 and readQ(false) then
@@ -2025,677 +1078,6 @@ local function pollQ()
                                                 -- the title's full streams belong to real pushes only
                                                 -- (the re-arm here repeated them in idle forever, 18:10)
   qsweepTick()                                  -- the state drip: one slot per tick
-end
-
-local function applyQ(k, x)                             -- x: turn in 1/8 steps, offset 8192
-  if popupOpen() then return end
-  if Q.qasg[k] == false then return end               -- an unassigned Q-Link: turning is quatsch, ignore
-  local q = k < 16 and ql(k)
-  if not q then return end
-  local d8 = x - 8192
-  Q.qevAt[k] = tick        -- a detent arrived: GetPosition values are real now (just lagging)
-  Q.qdcN[k] = (Q.qdcN[k] or 0) + 1   -- for the qwide single-detent rule (wide-item width)
-  Q.qd8[k] = d8                      -- the last event's detent count: a coalesced 2-detent
-                                     -- event must never pose as a single detent there
-  Q.qescU[k] = Q.qesc[k] or 1        -- the escalation THIS twist goes out with: the text
-                                     -- change below resets qesc before the window eval can
-                                     -- read it (18:10 field log), so the golden-event gate
-                                     -- needs its own per-event copy
-  -- Boolean Q-Links ("on"/"off"): turning toggles too, but only after a
-  -- deliberate twist; a push (CC 127) toggles immediately.
-  local vs = qval(q, k):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-  lastTurn = k
-  -- zoom/scroll parameters are a class of their own (13:30): their SetValue is
-  -- NORMALIZED 0..1, and they shall span their whole range in ONE E16
-  -- revolution (36 detents) instead of two
-  local tn0 = tostring(getv(q.TargetName) or ""):upper()
-  Q.qnorm[k] = (tn0:find("SCROLL", 1, true) or tn0:find("ZOOM", 1, true)) and true or nil
-  -- PLAYHEAD: its read creeps one position behind its own clock while
-  -- every write lands -- the creep fakes a fine grid, and a mid-burst
-  -- read stall must never count towards a nudge (09:32 field log: the
-  -- accumulated nudge threw the playhead bars past the knob while its
-  -- twists were delivering fine). Set on every detent, cleared on bank
-  -- change; the eval reads it and never counts a frozen window then
-  Q.qplay[k] = tn0:find("PLAYHEAD", 1, true) and true or nil
-  -- undetected scale (the knob rests at 0, GetPosition reports 0 and the
-  -- detection cannot fire): assume the standard 0..127 scale, NOT mx=1 --
-  -- a 1/72 step of one raw unit (0.0139) moves nothing, the escalation then
-  -- switches to absolute SetValue mode and SetValue(1.0) on e.g. V-SC jumps
-  -- it to 100% (its SetValue is normalized 0..1). A boolean's twist
-  -- toggles once regardless of the amount, so 127 is safe there too.
-  local mx = Q.qmax[k] or 127
-  -- AUTO SCROLL (arrangement view): a three-value enum (Off/Follow/Page),
-  -- inert to the step twists. A deliberate turn (32 units,
-  -- like the booleans: four slow clicks, two coalesced pairs -- the
-  -- field-approved feel, do not "fix" it) cycles it forward/backward via
-  -- en2Action (the SetPosition bucket map); no step logic, no escalation
-  -- and no absolute
-  -- mode may run for it. This MUST come BEFORE the boolean branch: its "off"
-  -- state would otherwise run the boolean path. The position never touches
-  -- the ring directly: the text drives it (boolpos).
-  if tn0:find("AUTO SCROLL", 1, true) and (vs == "follow" or vs == "page" or vs == "off") then
-    Q.qen2[k] = true
-    if tick - (Q.qaccAt[k] or 0) > 15 then Q.qacc[k] = 0 end
-    Q.qaccAt[k] = tick
-    Q.qacc[k] = (Q.qacc[k] or 0) + math.abs(d8)
-    if Q.qacc[k] >= 32 and tick - (Q.lastTog[k] or -1000) >= 10 then
-      Q.qacc[k] = 0
-      Q.lastTog[k] = tick
-      en2Action(k, q, vs, d8 < 0 and -1 or 1)
-      sendFullName(k)
-    end
-    return
-  end
-  -- EV MODE (a THREE-value enum, DADSR/LOOP/ONE-SHOT): the generic step
-  -- path would walk it at ONE VALUE PER CLICK, far too fast to land on the
-  -- middle value. Like AUTO SCROLL and the booleans, a deliberate turn
-  -- steps it: the clicks accumulate (one click = 8 units; a fast pair can
-  -- coalesce into one 16 event, the account counts clicks, not events) and
-  -- only the third click (24) lets ONE click's worth of twist through
-  -- (d8 = +/-8 = one value). The swallowed clicks produce no twist at all,
-  -- so the escalation below cannot grow on them. The name match is
-  -- space-stripped and covers BOTH spellings: the RAW target name is
-  -- "EnvMode1"-style, the title's "Ev Mode1" is the ABBREVIATED name
-  -- (SUBS maps env/envelope -> "Ev") -- a future "EvMode" spelling would
-  -- miss the ENVMODE match, so both run. The 10-tick debounce is the same
-  -- the booleans and AUTO SCROLL have: a hard spin cannot rattle through
-  -- the three values faster than the display can follow. AUTO SCROLL keeps
-  -- its own two-click threshold above: it is field-proven as it is.
-  local tnu = tn0:gsub("%s", "")
-  if tnu:find("ENVMODE", 1, true) or tnu:find("EVMODE", 1, true) then
-    if tick - (Q.qaccAt[k] or 0) > 15 then Q.qacc[k] = 0 end
-    Q.qaccAt[k] = tick
-    Q.qacc[k] = (Q.qacc[k] or 0) + math.abs(d8)
-    if Q.qacc[k] >= 24 and tick - (Q.lastTog[k] or -1000) >= 10 then
-      Q.qacc[k] = 0
-      Q.lastTog[k] = tick
-      d8 = d8 < 0 and -8 or 8
-      if CFG.debug and qdbg < 300 then
-        qdbg = qdbg + 1
-        log(string.format("Q-Link %d (EV MODE): deliberate turn, one value step (%s)", k + 1, d8 > 0 and "+" or "-"))
-      end
-    else
-      return
-    end
-  end
-  -- booleans only: a multi-value enum can have "on"/"off" among its values
-  -- (e.g. the division enum), its Q.qenum latch keeps the toggle away from
-  -- it and lets the generic step path below walk its values instead (one
-  -- detent = one value)
-  if (vs == "on" or vs == "off") and not Q.qenum[k] then
-    -- one click is 8 units on the wire, a FAST pair coalesces into a
-    -- single d8=16 event inside one 20 ms tick, and turns seconds apart
-    -- must not add
-    -- up either: the threshold is 32 (two coalesced pairs, four slow
-    -- clicks -- the field-approved feel, do not "fix" it), and a rest
-    -- longer than 300 ms resets the account
-    if tick - (Q.qaccAt[k] or 0) > 15 then Q.qacc[k] = 0 end
-    Q.qaccAt[k] = tick
-    Q.qacc[k] = (Q.qacc[k] or 0) + math.abs(d8)
-    if Q.qacc[k] >= 32 and tick - (Q.lastTog[k] or -1000) >= 10 then
-      Q.qacc[k] = 0
-      Q.lastTog[k] = tick
-      -- left = off, right = on, no wrapping: a deliberate turn
-      -- only ever sets the direction's end value; turning towards the end the
-      -- boolean already sits on is ignored (the same hard stop the enums and
-      -- AUTO SCROLL have). The twist stays inside the range, so the MPC's
-      -- wrap-at-the-ends can never flip it behind our back.
-      if (d8 > 0 and vs == "off") or (d8 < 0 and vs == "on") then
-        local nv = d8 < 0 and "Off" or "On"
-        -- Twist over the whole range clamps at the end, which survives
-        -- GetPosition lagging one change behind.
-        callm(q, "Touch")
-        callm(q, "Twist", d8 < 0 and -mx or mx)
-        Q.qresend[k] = tick + 5
-        sendBoolState(k, nv) -- the new state at once, not the lagged MPC text
-        if CFG.debug and qdbg < 300 then
-          qdbg = qdbg + 1
-          log(string.format("Q-Link %d: turn sets boolean %s -> %s", k + 1, vs, nv))
-        end
-      elseif CFG.debug and qdbg < 300 then
-        qdbg = qdbg + 1
-        log(string.format("Q-Link %d: boolean at [%s], twist towards it ignored", k + 1, vs))
-      end
-    end
-    return
-  end
-  -- AMP/CAB PACK NEXT is a momentary trigger, not a position: GetPosition is
-  -- always 0, the value text stays "0%", but every write fires ONE pack
-  -- advance (18:22 field log: the packs cycled under the plain step twists
-  -- while E9/E10 themselves never showed anything but 0%). The step machinery
-  -- below would escalate over the always-dead readbacks, declare the twists
-  -- unreliable, switch to absolute mode just to have SetValue rejected and
-  -- probe-dance (SetPosition -> 8.00). One detent, one advance instead: a
-  -- single normal-detent twist per event -- the amount that provably fires --
-  -- both directions, whatever the MPC does not want it clamps away itself.
-  -- No window, no escalation, no wall rest: none of it can mean anything on
-  -- a parameter whose position never changes
-  if tn0:find("PACK NEXT", 1, true) then
-    local st = (Q.qmax[k] or 127) / QSTEPS
-    callm(q, "Touch")
-    callm(q, "Twist", d8 > 0 and st or -st)
-    sendFullName(k)
-    return
-  end
-  -- CURRENT TRACK is an absolute SELECTOR, not a chase (20:07): the MPC's
-  -- Q-Link layer drops whole bursts of upward twists on it while downward
-  -- ones land instantly, the read trails a landing by 1-3 s and flickers
-  -- mid-burst -- no relative mechanism can ever feel right on that. Its
-  -- lattice is the WHOLE mixer channel list (V112/V113, the 11:50/12:01
-  -- field logs): the sequence's tracks, then 8 submixes, 4 returns, 16
-  -- masters and the main out pair on top, value N = channel N+1, read
-  -- = v * 127 / cmax -- the old "33 cells, 4 positions per value" was
-  -- an artifact of the V94 project's channel count, not a constant,
-  -- and the count itself is name-counted and recalibrated from the
-  -- MPC's own class texts. So no twist is forwarded at all: every
-  -- detent steps a shadow cell, the display shows the target at once
-  -- (the MPC read is seconds late), and ONE SetValue lands it after a
-  -- short settle. Open loop, no read verification, no escalation, no
-  -- absolute mode -- the whole step machinery below never runs for it
-  if tn0:find("CURRENT TRACK", 1, true) then
-    -- anchor the shadow on the read ONLY at the first turn and after a
-    -- bank change: a time-gated re-anchor here re-read a read that
-    -- trails a landing by 1-3 s (the 2 s rest gate fired right inside
-    -- that window), yanked the shadow back to the OLD cell and the next
-    -- detent landed from the wrong base -- a turn, a short pause, a
-    -- turn "skipped". The quiet-time re-anchor is pollQ's job alone
-    -- (200 ticks: settled truth, an external MPC-screen selection wins)
-    if Q.qsel[k] == nil then
-      local sp = qposition(k)
-      local r = math.floor(sp / FULL * 127 + 0.5)
-      Q.qselM[k] = curTChannels()
-      local cm = Q.qselM[k] - 1
-      Q.qsel[k] = math.max(0, math.min(cm, math.floor(r * cm / 127 + 0.5)))
-      Q.qselW[k] = Q.qsel[k]
-      if CFG.debug and qdbg < 300 then
-        qdbg = qdbg + 1
-        log(string.format("Q-Link %d (SELECTOR): %d mixer channels, cell %d from read %d", k + 1, Q.qselM[k], Q.qsel[k], r))
-      end
-    end
-    Q.qselAt[k] = tick
-    -- V112: one detent = ONE channel (the V111 2-detent carry felt wrong
-    -- in the field) -- and the cell clamps at the channel list's ends,
-    -- the wall eats nothing
-    local cm = (Q.qselM[k] or curTChannels()) - 1
-    local c = Q.qsel[k] + d8 / 8
-    if c < 0 then c = 0 elseif c > cm then c = cm end
-    Q.qsel[k] = c
-    Q.qselT[k] = tick + 10            -- ONE SetValue after ~250 ms of rest
-    -- the target on the display at once: the cell's own display name
-    -- (a track is "n name" with its REAL name, submix/return/master
-    -- the class label -- the user: the title names WHAT the channel is,
-    -- not a count); the hold keeps the lagging MPC text from bouncing
-    -- it back before the landing confirms it. V115: the 4-char slot
-    -- carries the compact channel TOKEN (curTCut), never valtext's
-    -- number squeeze -- the E16 title keeps the full display name via
-    -- its selector exception
-    local nm = curTLabel(c, cm)
-    Q.qtxt[k] = nm
-    Q.qhold[k] = tick + 40
-    local rp = math.floor(c / cm * FULL + 0.5)
-    Q.qp[k] = rp
-    Q.qlastp[k] = rp
-    sendText(k, curTCut(c, cm))
-    sendFullValue(k, true)
-    sendVal(k, rp)
-    if CFG.debug and qdbg < 300 then
-      qdbg = qdbg + 1
-      log(string.format("Q-Link %d (SELECTOR): cell %d [%s], one %s after the settle", k + 1, c, nm,
-          c >= 1 and "SetValue" or "SetPosition"))
-    end
-    return
-  end
-  local _, pos = callm(q, "GetPosition")
-  pos = type(pos) == "number" and pos or 0
-  -- Q.qesc: the step escalation for discrete parameters (e.g. loop start/end in
-  -- bars), sticky per Q-Link. If a twist moved nothing, the next steps get
-  -- 3x bigger, up to 1/3 of the range per detent.
-  -- one E16 revolution is 36 detents, and QSTEPS is 36 now too: EVERY
-  -- parameter spans its whole range in one turn, zoom/scroll
-  -- lost their special meaning (both are 36) but keep their own mode below
-  local nst = QSTEPS
-  -- PLAYHEAD does NOT use the generic range mapping: the MPC scales its
-  -- twist unit with the sequence length (the step below), so a fixed
-  -- constant is only ever right at one length. The endless bar parameters
-  -- (LOOP START/END, BARS) keep their own +1-per-detent absolute paths
-  -- above.
-  -- PLAYHEAD: the 10:50/10:51 field logs caught the REAL unit: ONE UNIT
-  -- = 24 ticks = 1/16 bar AT ANY SEQUENCE LENGTH -- at BARS 126 the V108
-  -- coarse 43.9012 moved 1,056 ticks = 44 units and the beat 3.0868
-  -- rounded down to 3 units = 72 ticks (the fine detents stuck on
-  -- x:y:24), at BARS 1489 the 661.78 moved 15,888 = 662 units: the
-  -- S-scaled unit and the 163-bar cap of V104-V108 were analysis
-  -- artifacts, the device always rounds to whole 24-tick units. The
-  -- READ spans the SEQUENCE (position 127 = [S:4:72]), so the step
-  -- counts sequence bars: ceil(S*16/nst) units per detent -- always an
-  -- INTEGER unit count, so the device never rounds the step either;
-  -- one revolution = the whole sequence at EVERY length and the 36th
-  -- detent clamps at the end (S live from the loop model, cached in
-  -- the module-local qseqS, fallback the last known or 128; BARS 36 = 16 units = one
-  -- bar per detent again). The beat snap below twists with the same
-  -- 24-tick unit -- one beat = exactly 4 integer units -- and a
-  -- mid-bar landing stays the fine detent's job
-  local step
-  local seqS                        -- the sequence length: the step needs it
-  if Q.qplay[k] then
-    local ep = seqPulse("end")
-    seqS = ep and math.max(1, math.floor((ep - (seqPulse("start") or 0)) / qppb + 0.5))
-        or qseqS or 128
-    qseqS = seqS
-    step = math.ceil(seqS * 16 / nst)
-  else
-    step = mx / nst * (Q.qesc[k] or 1)
-  end
-  -- PLAYHEAD: the read counts BARS while the twist scale is 3.53 units
-  -- per bar, so clamping the target to [0, mx] off the read mixes units:
-  -- near the sequence ends it shrank the twist (-3.53 -> -3.0 -> -2.0 ->
-  -- -1.0 -> 0.0, 09:47) and the scrub decelerated and died mid-bar at
-  -- bar 1 while the knob kept turning. The raw twist goes through and
-  -- the MPC's own handler clamps at the sequence ends; every parameter
-  -- whose read IS its value keeps the clamp below
-  local target = Q.qplay[k] and pos + d8 / 8 * step
-      or math.max(0, math.min(mx, pos + d8 / 8 * step))
-  -- a twist into a range end cannot move anything by design: that is not a
-  -- swallowed step, and the escalation must not grow on it (it would push a
-  -- boundary into a pointless absolute mode, 12:26: TC strength at 100%)
-  Q.qcap[k] = (d8 > 0 and pos >= mx - 0.001) or (d8 < 0 and pos <= 0.001) or nil
-  -- escalation >= 3 means plain twists are being swallowed (e.g. loop start):
-  -- switch this Q-Link to absolute SetValue mode for good. We track our own
-  -- target there, because GetPosition lags one change behind.
-  if not Q.qabs[k] then
-    local tn = tostring(getv(q.TargetName) or ""):upper()
-    if tn:find("LOOP START", 1, true) or tn:find("LOOP END", 1, true) then
-      -- known discrete clamped parameters: go absolute right away, no detent lost
-      Q.qabs[k] = true
-      Q.qknown[k] = true -- 1 raw unit = 1 bar, we can predict the display
-      Q.qkind[k] = tn:find("LOOP START", 1, true) and "start" or "end"
-      Q.qmax[k] = 127 -- the loop parameters span Bars 1..128 (position 0..127):
-                    -- the detected scale can still be unset after a bank
-                    -- change (knob at 0) and must not cap the target to 1
-      -- start from the truth, not from the lagged knob position (which can be
-      -- a stale value from before the bank switch): the settled value text
-      -- first, then the model pulse, then the position as the last resort
-      local vs0 = tostring(qval(q, k)):gsub("^%s+", ""):gsub("%s+$", "")
-      local b0 = tonumber(vs0:match("Bar:%s*(%d+)"))
-      local p0 = seqPulse(Q.qkind[k])
-      if b0 then
-        Q.qtgt[k] = b0 - 1
-      elseif p0 then
-        Q.qtgt[k] = pulsePos(Q.qkind[k], p0)
-      else
-        Q.qtgt[k] = pos
-      end
-      Q.qchk[k] = Q.qtgt[k]
-      log(string.format("Q-Link %d (%s): loop parameter, absolute SetValue mode from Bar %d (text [%s], model pulse %s)",
-          k + 1, tn, math.floor(Q.qtgt[k] + 0.5) + 1, vs0, tostring(p0)))
-    elseif tonumber(tostring(qval(q, k)):match("Bar:%s*(%d+)")) then
-      -- another bar-valued parameter (e.g. BARS): no model getter for it, so
-      -- the MPC value text is the anchor. GetPosition is useless here (it
-      -- reported a stale position from the previous bank at Bar 126), and
-      -- the generic escalation below would engage absolute mode at that
-      -- garbage -- SetValue(1) then truncated the value to Bar 1.
-      Q.qabs[k] = true
-      Q.qbars[k] = true
-      Q.qboff[k] = 0        -- observed 12:25: SetValue(1) -> Bar 1, so Bar = value; calibrated from the settled text
-      local b0 = tonumber(tostring(qval(q, k)):match("Bar:%s*(%d+)"))
-      Q.qtgt[k] = math.max(0, b0 - Q.qboff[k])
-      -- never the mx=1 fallback: it clamped every target to 1. But ANY low
-      -- cap cages the knob, three field logs prove it: 13:47 (cap 127 at
-      -- Bar 1489), 13:56 (cap floored at the anchor locked out the next
-      -- bar of a long sequence) and 08:51 (cap 127 again at a SHORT Bar
-      -- 126 anchor: the knob climbed to Bar 127 and noop'd there, one bar
-      -- short of growing the sequence). A bar parameter must always be
-      -- able to climb PAST its anchor -- the value IS the sequence's
-      -- length/position and grows beyond the settled read. The anchor
-      -- itself is the only real boundary: the MPC clamps at its own limit,
-      -- the text stays there, the target pins to it and the noop settles
-      -- after two in-flight credits. The MPC's own BARS maximum is 12600
-      -- (the user, 09:51): the cap IS the real scale -- the ring share via
-      -- qposition scales with it, and no bar target can ever hit it by
-      -- hand anyway (a revolution at L=12600 spans 350 bars per detent)
-      Q.qmax[k] = 12600
-      log(string.format("Q-Link %d (%s): bar parameter, text-anchored absolute mode from Bar %d",
-          k + 1, tn, b0))
-    elseif tn:find("HORIZONTAL SCROLL", 1, true) then
-      -- ONLY H-SC takes SetPosition mode: it is Twist-inert (13:50) and its
-      -- SetPosition applies promptly. The zoom/scroll siblings must NOT: the
-      -- MPC applies their SetPosition in heavy BATCHES (14:23: V-ZO position
-      -- frozen at 11 for five detents, then +14 in one burst = several zoom
-      -- levels at once -- smooth on the first detents while the queue is
-      -- empty, stuttering once it backs up). Their Twist by contrast applies
-      -- ONE zoom level per detent, monotonic (14:12: +4 per detent, clean
-      -- full sweep) -- they stay on the twist path below, protected by the
-      -- 14:15 rules: fixed step mx/36, no escalation, no generic absolute.
-      Q.qabs[k] = true
-      Q.qsetp[k] = true
-      Q.qmax[k] = 127
-      Q.qinrt[k] = true -- Twist-inert by design: this one may never revert
-      -- anchor from the settled percent text (GetPosition can be stale after
-      -- a bank change, the 12:25 lesson), the position only as the last
-      -- resort; if the two disagree, force-sync the position to the truth
-      local pct0 = tonumber(tostring(qval(q, k)):match("(%d+)%%"))
-      Q.qtgt[k] = pct0 and pct0 / 100 * 127 or pos
-      if math.abs(pos - Q.qtgt[k]) > 2 then callm(q, "SetPosition", Q.qtgt[k]) end
-      log(string.format("Q-Link %d (%s): inert parameter, SetPosition mode from %.2f",
-          k + 1, tn, Q.qtgt[k]))
-    end
-  end
-  -- zoom/scroll NEVER take the GENERIC absolute mode: their SetValue is
-  -- normalized and was only ever dangerous (13:16 V-SC), and every false
-  -- engagement has hiccuped a turn (13:50, 13:58). Only H-SC engages BY NAME
-  -- above, straight into SetPosition; the zoom/scroll siblings stay on
-  -- Twist (their SetPosition is batched by the MPC, 14:23). This generic
-  -- switch stays as the safety net for the remaining parameters
-  -- (PLAY, TC STRENGTH, ...).
-  -- NARROW-VALUE slots (a measured value travel under the 2-detent gate)
-  -- must NEVER take the generic absolute mode: their SetValue semantics
-  -- are not position semantics (19:09:49: Cur TRACK's SetValue is the
-  -- 0-based lattice index, cell N = mixer channel N+1 -- V113: tracks,
-  -- submixes, returns, masters, the main out; SetValue(4) -> pos 15,
-  -- and the corridor chase amplified it to the lattice top within
-  -- three clicks). The narrow-value freeze above keeps their step at
-  -- one detent, this belt is for any path that still reaches 9x
-  if not Q.qabs[k] and not Q.qnorm[k] and not Q.qfine[k]
-      and not ((Q.qsnap[k] or 0) > 0 and (Q.qsnap[k] or 0) < 2 * (FULL + 1) / 36)
-      and (Q.qesc[k] or 1) >= 9 then
-    -- TWO no-movement events (Q.qesc 3, then 9): a single settled read can lag
-    -- behind during fast turning (13:58: H-ZO went absolute off ONE hiccup
-    -- while its twists were moving perfectly) -- one false negative must not
-    -- switch modes
-    Q.qabs[k] = true
-    Q.qesc[k] = 1 -- start the absolute mode with the normal step
-    Q.qtgt[k] = pos
-    Q.qnoop[k] = nil
-    log(string.format("Q-Link %d: twists unreliable, switching to absolute SetValue mode at %.4f", k + 1, pos))
-  end
-  if Q.qabs[k] then
-    if Q.qtgt[k] == nil then Q.qtgt[k] = pos end
-    if Q.qkind[k] or Q.qbars[k] then
-      -- loop and other bar parameters, anchored targets: the MPC applies our
-      -- sets with a delay of one to two turn events, so a free-running target
-      -- races past the truth at a boundary and every lagging read then looks
-      -- like a clamp (false clamps, bouncing display). Instead the truth
-      -- anchors the target on every detent: sets not yet visible in it count
-      -- as in flight, up to a small credit. The target stops at a boundary by
-      -- itself, turning back works on the first detent, and no clamp
-      -- detection is needed at all. The anchor is the sequencer model for the
-      -- loop parameters and the MPC value text for the others (BARS).
-      -- V118 (day-3 test run): keep the MPC's lagged value text OFF the
-      -- display too -- pollQ's generic text push overwrote the fresh
-      -- detent display with the one-change-behind text a tick later (the
-      -- title flashed back to the old bar and the ring to its share);
-      -- the settle branch re-anchors on the truth once the knob rests
-      Q.qhold[k] = tick + 40
-      Q.qevAt[k] = tick
-      local rp
-      if Q.qkind[k] then
-        rp = pulsePos(Q.qkind[k], seqPulse(Q.qkind[k]))   -- the model does not lag behind turns
-      else
-        local bar = tonumber(tostring(qval(q, k)):match("Bar:%s*(%d+)"))
-        rp = bar and (bar - (Q.qboff[k] or 0)) or nil   -- the text lags a little, like the model
-      end
-      if not rp then rp = Q.qtgt[k] end
-      local inflight = math.max(0, math.min((Q.qtgt[k] or rp) - rp, 2))
-      local t
-      if Q.qbars[k] then
-        -- BARS is the SEQUENCE LENGTH (the user, 08:54): one slow detent is
-        -- ONE bar -- fine -- but a fast window (two detents or more in the
-        -- 5-tick account) goes COARSE: ceil(L/36) bars per detent, so one
-        -- revolution spans the whole current length. The 08:54 field log:
-        -- winding 1489 bars down one single-bar detent at a time is
-        -- useless ("runter nur super langsam"). The step re-reads the
-        -- length every window, so the coarse step shrinks as L shrinks
-        local n = math.abs(d8) / 8
-        local st = n <= 1 and 1 or math.max(2, math.ceil(math.max(rp, 1) / 36))
-        t = rp + (d8 > 0 and st or -st) * n + inflight
-      else
-        t = rp + d8 / 8 * (Q.qesc[k] or 1) + inflight
-      end
-      if t < 0 then t = 0 end
-      local mxq = Q.qmax[k] or mx   -- detected at the engage, 127 for 0..127 scales
-      if t > mxq then t = mxq end
-      -- the loop end bounds the loop start (observed maximum: 2 bars below it)
-      if Q.qkind[k] == "start" then
-        local el = seqPulse("end")
-        if el then
-          local cap = (pulseBar("end", el) or 130) - 3
-          if t > cap then t = cap end
-        end
-      end
-      local noop = math.abs(t - (Q.qtgt[k] or t)) < 0.25   -- nothing new to send
-      Q.qtgt[k] = t
-      if not noop then
-        callm(q, "Touch")
-        callm(q, "SetValue", t)
-      end
-      sendFullName(k)
-      -- the display: what the model really holds for the loop parameters (it
-      -- can neither overshoot a boundary nor bounce), the target bar for the
-      -- text-anchored ones (the text catches up within one to two changes)
-      local b
-      if Q.qkind[k] then
-        local p2 = seqPulse(Q.qkind[k])
-        b = p2 and pulseBar(Q.qkind[k], p2) or math.floor(t + 0.5) + 1
-      else
-        b = math.max(1, math.floor(t + 0.5) + (Q.qboff[k] or 0))
-      end
-      local tv = string.format("Bar: %d", b)
-      Q.qtxt[k] = tv
-      -- the LOOP parameters keep the model share ((b-1)/127 = the knob's
-      -- own 0..127 scale). BARS shows the ABSOLUTE share instead (the user,
-      -- 09:51: "einfach immer den absolutprozentwert anzeigen"): the
-      -- target bar against the MPC's real BARS maximum 12600 -- straight
-      -- from the target, never GetPosition (its scale is the MPC's own
-      -- internal one, it lags during a turn and the ring JUMPED around,
-      -- 09:01). Same share as the pollQ text path above: sweep, turn
-      -- and settle all agree on one smooth ring
-      if Q.qkind[k] then
-        Q.qp[k] = math.floor((b - 1) / 127 * FULL + 0.5)
-      else
-        Q.qp[k] = math.floor(b / 12600 * FULL + 0.5)
-      end
-      Q.qlastp[k] = Q.qp[k]
-      sendText(k, valtext(tv))
-      sendFullValue(k, true)
-      sendVal(k, Q.qp[k])
-      -- LOG-DIÄT: the loop parameters are verified (per-detent trace only
-      -- with CFG.trace); the text-anchored ones are new and log under
-      -- CFG.debug, rate-limited
-      if (Q.qbars[k] and CFG.debug and qdbg < 300 or CFG.trace)
-          and (math.abs(t - (Q.qdbgl[k] or -99)) > 0.25 or tick - (Q.qdbgt[k] or 0) > 10) then
-        Q.qdbgt[k] = tick
-        Q.qdbgl[k] = t
-        if Q.qbars[k] then qdbg = qdbg + 1 end
-        log(string.format("Q-Link %d: set -> %.1f (d8=%d%s); %s = Bar %s",
-            k + 1, t, d8, noop and ", noop" or "", Q.qkind[k] and "model" or "target", tostring(b)))
-      end
-      return
-    end
-    -- GENERIC ABSOLUTE PATH: GetPosition lags one to two changes behind (on
-    -- H-SC even 2-3 detents mid-turn, 14:19), so the target FREE-RUNS with
-    -- the knob but stays inside a CORRIDOR around the lagging position read:
-    -- full speed in both directions, yet a wall, a rejected set or an inert
-    -- parameter pins it at the corridor edge -- the target freezes and the
-    -- noop below goes quiet, no clamp probe. (The old anchor-plus-credit
-    -- only compensated ASCENDING lag: descending H-SC ran at ~60% with a
-    -- frozen noop detent every other detent and "at range end" spam in the
-    -- middle of the range, and the accumulated false noops even reverted
-    -- V-ZO to Twist although its SetPosition works, 14:19.)
-    local _, rp = callm(q, "GetPosition")
-    if type(rp) ~= "number" then rp = Q.qtgt[k] or 0 end
-    -- the SetPosition probe from below moved it: SetPosition works where
-    -- SetValue is rejected, use it as this Q-Link's set path from now on
-    if Q.qposp[k] and rp ~= (Q.qchk[k] or -999) and tick - Q.qposp[k] < 25 then
-      Q.qsetp[k] = true
-      Q.qposp[k] = nil
-    end
-    Q.qchk[k] = rp
-    -- raw units per detent: the SAME step as the twist path (one revolution =
-    -- the whole range for zoom/scroll), escalated Q.qesc only for the others
-    local rstep = Q.qnorm[k] and mx / 36 or (Q.qesc[k] or 1)
-    local t = (Q.qtgt[k] or rp) + d8 / 8 * rstep
-    local cor = 4 * rstep
-    if t > rp + cor then t = rp + cor end
-    if t < rp - cor then t = rp - cor end
-    if t < 0 then t = 0 end
-    local mxq = Q.qmax[k] or mx
-    if t > mxq then t = mxq end
-    local noop = math.abs(t - (Q.qtgt[k] or t)) < 0.25
-    Q.qtgt[k] = t
-    if noop then
-      Q.qnoop[k] = (Q.qnoop[k] or 0) + 1
-      -- SetPosition turned out INERT on this zoom/scroll parameter (it moves
-      -- H-SC but maybe not all of its siblings): three frozen detents
-      -- strictly inside the range -> permanently back to Twist, the working
-      -- (if laggy) path. Never for H-SC: it is Twist-inert by design
-      -- (Q.qinrt), reverting it would kill the knob.
-      if Q.qsetp[k] and Q.qnorm[k] and not Q.qinrt[k] and Q.qnoop[k] >= 3
-          and t > 0.25 and t < mxq - 0.25 then
-        Q.qabs[k] = nil
-        Q.qsetp[k] = nil
-        Q.qtgt[k] = nil
-        Q.qnoop[k] = nil
-        Q.qtwst[k] = true
-        log(string.format("Q-Link %d: SetPosition inert, back to Twist mode", k + 1))
-        return
-      end
-      -- THREE frozen detents strictly inside the range are the signature of
-      -- rejected sets (an inert parameter like H-SC), never a wall: probe
-      -- SetPosition once. A single frozen detent can be lag jitter mid-turn
-      -- (13:58: a spurious probe fired on H-ZO at 75 because the old resync
-      -- had frozen the target) -- it must not fire the probe and jump.
-      if not Q.qsetp[k] and not Q.qposp[k] and Q.qnoop[k] >= 3
-          and t > 0.25 and t < mxq - 0.25 then
-        Q.qposp[k] = tick
-        Q.qnoop[k] = nil
-        local pt = rp + d8 / 8 * rstep * 4
-        callm(q, "SetPosition", pt)
-        Q.qtgt[k] = pt
-        log(string.format("Q-Link %d: SetValue rejected, SetPosition probe -> %.2f", k + 1, pt))
-        return
-      end
-      -- at a wall or on an inert parameter: one log line, no set spam
-      if CFG.debug and Q.qdbgl[k] ~= -1 and qdbg < 300 then
-        Q.qdbgl[k], Q.qdbgt[k] = -1, tick
-        qdbg = qdbg + 1
-        log(string.format("Q-Link %d: at range end, twist ignored", k + 1))
-      end
-      return
-    end
-    Q.qnoop[k] = nil
-    callm(q, "Touch")
-    -- zoom/scroll SetValues are NORMALIZED 0..1 (13:16: V-SC jumped to 100%
-    -- and STUCK there: every later target was still > 1, clamped to max);
-    -- SetPosition is the raw path, working where SetValue is rejected
-    if Q.qsetp[k] then
-      callm(q, "SetPosition", t)
-    else
-      callm(q, "SetValue", Q.qnorm[k] and t / mxq or t)
-    end
-    sendFullName(k)
-    Q.qresend[k] = tick + 5
-    -- LOG-DIÄT: one line per real change (or every 200 ms), not per detent
-    if CFG.debug and qdbg < 300 and (math.abs(t - (Q.qdbgl[k] or -99)) > 0.25 or tick - (Q.qdbgt[k] or 0) > 10) then
-      Q.qdbgt[k] = tick
-      Q.qdbgl[k] = t
-      qdbg = qdbg + 1
-      local _, gp = callm(q, "GetPosition")
-      log(string.format("Q-Link %d: absolute set -> %.4f (d8=%d, rstep=%.2f); MPC now: pos=%s value=[%s]",
-          k + 1, t, d8, rstep, tostring(gp), qval(q, k)))
-    end
-    return
-  end
-  Q.qpreS[k] = Q.qp[k] or 0
-  -- Send levels carry -INF BELOW the twist floor: GetPosition reports 0 for
-  -- -42.14 dB AND for -INF dB (12:06 field log: pos 0 -> 0, only the value
-  -- text flips), and the native knob reaches -INF by twisting down AT the
-  -- floor. Clamping the twist to 0 there means the E16 can never go below
-  -- -42.14 dB -- so for SEND parameters at the floor the raw (unclamped)
-  -- twist goes through and the MPC's own handler does the -INF transition.
-  -- Up from -INF is unchanged: pos 0 plus an up-twist targets the normal
-  -- first step. Everything else keeps the clamped wall rest (Wand-Ruhe,
-  -- no escalation: Q.qcap is set either way, and the readback stays quiet
-  -- because -INF and the floor share position 0).
-  local tw = target - pos
-  if tw == 0 and d8 < 0 and pos <= 0.001
-      and tostring(getv(q.TargetName) or ""):upper():find("SEND", 1, true) then
-    tw = d8 / 8 * step
-    if CFG.debug and Q.qdbgl[k] ~= -1 and qdbg < 300 then
-      Q.qdbgl[k], Q.qdbgt[k] = -1, tick
-      qdbg = qdbg + 1
-      log(string.format("Q-Link %d: send at the floor, raw twist %.4f passed through for -INF",
-          k + 1, tw))
-    end
-  end
-  -- PLAYHEAD fine detents land on WHOLE BEATS: the fixed step/8 walked the
-  -- playhead in 48-tick half-beat steps (10:02/10:04 field logs), so a
-  -- scrub that lands mid-beat could never reach a beat boundary again.
-  -- One fine detent moves exactly ONE BEAT in the turn direction, and a
-  -- start mid-beat first snaps to the boundary: the tick offset comes
-  -- from the settled value text [bar : beat : tick], the twist from the
-  -- FLAT 24-tick unit (the 10:50 field log: the S-scaled beat 3.0868
-  -- landed on 3 device units = 72 ticks and the fine detents stuck on
-  -- x:y:24; the 10:51 log confirmed 4 units = one exact beat at BARS
-  -- 1489) -- dtk/24 is always an INTEGER 1..4 at any sequence length,
-  -- the device never rounds the snap again. While the sequence plays
-  -- the text runs with the clock and the snap is relative to the
-  -- just-read position; an unparsable text keeps the old fixed
-  -- step/8 fallback
-  if Q.qplay[k] and math.abs(d8) < 8 then
-    local bt, tk = tostring(qval(q, k)):match("%d+%s*:%s*(%d+)%s*:%s*(%d+)")
-    if bt then
-      local tpb = 96                     -- text ticks per beat (960 PPQ / 10)
-      local off = (tonumber(bt) - 1) * tpb + tonumber(tk)
-      local rem = off % tpb
-      local dtk = (d8 > 0 and (rem == 0 and tpb or tpb - rem))
-          or (rem == 0 and -tpb or -rem)
-      tw = dtk / (qppb / 10) * 16   -- 24 ticks per unit: one beat = exactly 4 integer units
-      target = pos + tw
-    end
-  end
-  -- WIDE-ITEM STEP: a parameter whose measured item width (qwide, the atomic
-  -- item jump) is WIDER than a normal detent ignores the single small twist
-  -- (Cab IR, 12:14/17:48 field logs: ~10 positions per item vs 3.53 per
-  -- detent -- a slow detent dies below the item width). With the width
-  -- measured, a SINGLE detent twists exactly ONE ITEM: one click is one
-  -- value, no dead detents, no ladder climbing (18:10: the ladder needed two
-  -- clicks per item, the first always dead). The width is safe to spend:
-  -- it is capped at 1.5 x qsnap at both feeds, and a twist below TWO items
-  -- can only ever cross ONE boundary, so a mis-measured width can never
-  -- skip a value. MULTI-detent events (fast turning, a crisp 2-detent
-  -- click) pass through RAW exactly as before -- 17:48 field log: they
-  -- cross the MPC's own threshold by themselves, one item per click -- and
-  -- clear the accumulator of the old batching design. Narrow enums (Model:
-  -- ~4 positions per item) never enter here (qw stays under 2 x step).
-  local qw = Q.qwide[k] and Q.qwide[k] / (FULL + 1) * mx or 0
-  if qw > 2 * step and math.abs(d8) > 8 then
-    Q.qaccW[k] = nil
-  elseif qw > 2 * step then
-    target = math.max(0, math.min(mx, pos + (d8 > 0 and qw or -qw)))
-    tw = target - pos
-    -- tw == 0 into a range end: the wall branch above already owns the case
-    -- ("at range end, twist ignored"), a "one click, one value" claim would
-    -- be a lie here (18:17: three of them at pos 127 before the qnoop return)
-    if CFG.debug and tw ~= 0 and Q.qdbgl[k] ~= -1 and qdbg < 300 then
-      Q.qdbgl[k], Q.qdbgt[k] = -1, tick
-      qdbg = qdbg + 1
-      log(string.format("Q-Link %d: wide item (width %.1f): one click, one value (Twist %.1f)",
-          k + 1, qw, tw))
-    end
-  end
-  callm(q, "Touch")
-  callm(q, "Twist", tw)
-  Q.qresend[k] = tick + 5
-  sendFullName(k)
-  -- LOG-DIÄT: one line per real change (or every 200 ms), not per detent
-  if CFG.debug and qdbg < 300 and (math.abs(target - (Q.qdbgl[k] or -99)) > 0.25 or tick - (Q.qdbgt[k] or 0) > 10) then
-    Q.qdbgt[k] = tick
-    Q.qdbgl[k] = target
-    qdbg = qdbg + 1
-    local _, after = callm(q, "GetPosition")
-    log(string.format("Q-Link %d: d=%d/8 steps, position %.4f -> target %.4f (Twist %.4f, esc %.1f); GetPosition now %s, value text [%s]",
-        k + 1, d8, pos, target, tw, Q.qesc[k] or 1, tostring(after), qval(q, k)))
-  end
 end
 
 local function applyToggle(k)                           -- an E16 encoder push on the Q page: toggle a boolean
@@ -2728,15 +1110,13 @@ local function applyToggle(k)                           -- an E16 encoder push o
     end
     return
   end
-  -- same fallback as the turn path (applyQ): Q.qmax is nil right after a bank
-  -- change, and a Twist of just 1 cannot cross a boolean's value bucket --
-  -- only a whole-range twist reliably clamps at the far end and flips it
+  -- Q.qmax can be nil right after a bank change, and a Twist of just 1
+  -- cannot cross a boolean's value bucket -- only a whole-range twist
+  -- reliably clamps at the far end and flips it, surviving the one-change
+  -- GetPosition lag.
   local mx = Q.qmax[k] or 127
-  -- Twist over the whole range clamps at the end, which survives GetPosition
-  -- lagging one change behind.
   callm(q, "Touch")
   callm(q, "Twist", vs == "on" and -mx or mx)
-  Q.qresend[k] = tick + 5
   -- show the new state at once instead of waiting for the MPC's lagged value
   -- text: slot, title and ring come from the state we just set
   sendBoolState(k, vs == "on" and "Off" or "On")
@@ -2788,16 +1168,16 @@ local function sendState()                           -- the current page, as CC 
   end
 end
 
--- NATIVE Q-LINK CC BINDING (v1.0.4): with CFG.nativeQLink the 16 Q-page turns are
--- applied by the MPC engine itself instead of applyQ: AddInfiniteCCToQLink binds
--- encoder k's value-lo CC (channel k, CC 11) to the Q-Link slot the E16 ring shows
--- (QROT), and the MPC decodes the byte as a signed delta (1..63 cw, 65..127 ccw,
--- 64 neutral, 1:1 on the slot scale). Field-proven 08.12.: (a) defaults only, NO
--- SetQLinkFineAdjust / SetInfiniteCCMagnitude calls anywhere (they broke ccw),
--- (b) a bound CC still reaches HandleMIDICC, so applyQ MUST stay suppressed while
--- bound, (c) the E16 firmware has to send turns in chunks of at most 63 (the
--- V118+ qd clamp), (d) the binding follows the page: bound on entering the Q
--- page, unbound on leaving it, so the track pages keep their software path.
+-- NATIVE Q-LINK CC BINDING (v1.1.1): the ONLY turn path. AddInfiniteCCToQLink
+-- binds encoder k's value-lo CC (channel k, CC 11) to the Q-Link slot the E16 ring
+-- displays (QROT), and the MPC decodes the byte as a signed delta (1..63 cw,
+-- 65..127 ccw, 64 neutral, 1:1 on the slot scale). Field-proven 08.12.: (a)
+-- defaults only, NO SetQLinkFineAdjust / SetInfiniteCCMagnitude calls anywhere
+-- (they broke ccw), (b) a bound CC still reaches HandleMIDICC, so it must not be
+-- applied a second time in software (the old applyQ path is REMOVED, v1.1.1),
+-- (c) the E16 firmware has to send turns in chunks of at most 63 (the V118+ qd
+-- clamp), (d) the binding follows the page: bound on entering the Q page,
+-- unbound on leaving it and on unload; the track pages keep their software path.
 local nativeBound = false
 
 local function qlinkMappings()
@@ -2807,7 +1187,7 @@ local function qlinkMappings()
 end
 
 local function bindNative(on)
-  if CFG.nativeQLink ~= true or on == nativeBound then return end
+  if on == nativeBound then return end
   local q = qlinkMappings()
   if not q then
     if on then log("native Q-Link binding unavailable (no mappings.controlSurface.qlinks)") end
@@ -2925,24 +1305,26 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
     end
   end
   if not connected then return end
-  if nativeBound and (ccnum == CCHI or ccnum == CCLO) then
-    if CFG.debug and ccnum == CCLO then            -- ROTATION METER: sum the decoded deltas per encoder
+  if cur == QPAGE and (ccnum == CCHI or ccnum == CCLO) then
+    -- a bound Q-page turn: the MPC engine already applied it natively, the
+    -- software path is gone (v1.1.1) -- only the meter and the ring-follow
+    -- freshness marker consume it
+    if ccnum == CCLO then
       local d = value < 64 and value or value > 64 and value - 128 or 0
-      nsweep[ch] = (nsweep[ch] or 0) + d
-      nsweepAt = tick
+      if CFG.debug then                        -- ROTATION METER: sum the decoded deltas per encoder
+        nsweep[ch] = (nsweep[ch] or 0) + d
+        nsweepAt = tick
+      end
+      if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
+      if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
     end
     return
   end
-                                               -- the MPC engine already applied a bound Q-page turn
   if ccnum == CCHI then
     vhi[ch] = value
   elseif ccnum == CCLO then
     local x = ((vhi[ch] or 0) << 7) | value
-    if cur == QPAGE then
-      applyQ(ch, x)
-    else
-      applySet(ch, x)
-    end
+    applySet(ch, x)
   end
 end
 
@@ -3024,7 +1406,9 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v2.0 V118 (protocol v3, CC only; EV MODE 3-click gate, positional Q-Link colours, uniform 13-CC drips, streams ONLY on an empty wire) loaded; waiting for the E16 (heartbeat)")
+  log("mixer v1.1.1 V118 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire)"
+      .. " loaded; waiting for the E16 (heartbeat)")
 end
 
 function S.OnUnload(...)

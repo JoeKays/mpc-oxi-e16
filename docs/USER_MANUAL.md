@@ -58,11 +58,13 @@ E16-side scene sends each turn as a signed delta in chunks of at most 63 units
 clockwise), and maps one full rotation of 36 detents onto the whole 128-unit
 range with a remainder-free accumulator.
 
-This is the default mode. Setting `CFG.nativeQLink = false` in the MPC script
-returns to the classic software path, where the script reads the turns and
-drives the Q-Link API itself (with escalation, clamping and probes for
-parameters that ignore writes). The software path is scheduled to be removed
-in v1.1.1; if you rely on it, stay on the v1.1.0 tag or the `legacy` branch.
+This is the only turn mode: since v1.1.1 the classic software path (the
+script reading turns and driving the Q-Link API itself, with escalation,
+clamping and probes) is gone from the codebase. There is no
+`CFG.nativeQLink` switch anymore. On a device without the
+`mappings.controlSurface.qlinks` binding API the page-4 encoders do
+nothing (the script logs a hint on page entry); if you need the old
+dual-mode script, use the `legacy` branch or the v1.1.0 tag.
 
 ## Reading the rings
 

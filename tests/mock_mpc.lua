@@ -48,6 +48,16 @@ function M.qlink(o)
     q.setvs[#q.setvs + 1] = v
     return true
   end
+  -- NATIVE BINDING (v1.1.1): AddInfiniteCCToQLink binds an E16 channel's
+  -- CC 11 to this slot and the MPC engine applies the delta itself. nat(d)
+  -- is that native application: the position moves 1:1 on the 128 ring
+  -- scale, clamped like the device; the texts stay the device's own -- a
+  -- test updates them via its spec's natext(q, o) the way the device would.
+  q.nat = function(d)
+    o.pos = math.max(0, math.min(127, (o.pos or 0) + d))
+    if o.natext then o.natext(q, o) end
+    return true
+  end
   -- enum mode (o.grid = number of values, o.texts = their value texts):
   -- the MPC snaps an enum's knob to whole values and one hardware detent
   -- (127/36 of the position range) turns exactly ONE value, however big
@@ -160,6 +170,9 @@ function M.new(cfg)
   m.regs = {}       -- AddCCToScript registrations: {ch, num}
   m.logs = {}       -- captured print output
   m.tickccmax = 0   -- most CCs inside a single HandleTimer call
+  m.bindops = {}   -- AddInfiniteCCToQLink/Remove: {op=, ch=, cc=, idx=}
+  m.bindfail = {}  -- [ch] = true: the mapping call for this channel fails
+  m.bound = {}     -- the current bindings: [ch] = physical Q-Link index
 
   local env = H.loadenv()
   env.print = function(s) m.logs[#m.logs + 1] = tostring(s) end
@@ -197,6 +210,37 @@ function M.new(cfg)
       return true
     end,
   }
+  -- the Q-Link CC binding API (v1.1.1: the ONLY turn path). AddInfiniteCCToQLink
+  -- binds channel ch's CC 11 to the physical slot idx; the script binds on Q-page
+  -- entry and unbinds on exit/unload. bindfail[ch] makes the call for that
+  -- channel fail so the tests can prove the rollback. A failing call must
+  -- fail under BOTH callm signatures: callm first tries f(...), and on an
+  -- error it retries f(t, ...) with the API table as the first argument --
+  -- so the mock errors on that table-retry BEFORE recording, and the direct
+  -- call records first and may error after (a pcall failure is the only
+  -- failure callm respects; a returned false is a success to it).
+  if not cfg.noqlinks then
+    mapmock.controlSurface = {
+      qlinks = {
+        AddInfiniteCCToQLink = function(...)
+          local a1, a2, a3 = ...
+          if type(a1) == "table" then error("AddInfiniteCCToQLink failed (retry)") end
+          m.bindops[#m.bindops + 1] = { op = "add", ch = a1, cc = a2, idx = a3 }
+          if m.bindfail[a1] then error("AddInfiniteCCToQLink failed for channel " .. a1) end
+          m.bound[a1] = a3
+          return true
+        end,
+        RemoveInfiniteCCToQLink = function(...)
+          local a1, a2 = ...
+          if type(a1) == "table" then error("RemoveInfiniteCCToQLink failed (retry)") end
+          m.bindops[#m.bindops + 1] = { op = "remove", ch = a1, cc = a2 }
+          if m.bindfail[a1] then error("RemoveInfiniteCCToQLink failed for channel " .. a1) end
+          m.bound[a1] = nil
+          return true
+        end,
+      },
+    }
+  end
   local timermock = {
     Start = function(ms) m.timerms = ms return true end,
     Stop = function() return true end,
@@ -221,7 +265,7 @@ function M.new(cfg)
     H.loadscript(path, env)
     local S = env.OXIE16
     S.midiOut = outmock
-    S.mappings = { script = mapmock }
+    S.mappings = { script = mapmock, controlSurface = mapmock.controlSurface }
     S.timer = timermock
   end
 
@@ -236,6 +280,23 @@ function M.new(cfg)
   function m.connect() m.cc(15, 100, 1) end    -- the E16 heartbeat
   function m.page(p) m.cc(15, 99, p - 1) end   -- 1-based page
   function m.push(slot) m.cc(15, 127, slot) end
+  -- a hardware detent on (bound) channel ch: the engine applies the delta to
+  -- the bound slot natively, the CC still reaches HandleMIDICC (field-proven
+  -- 08.12.). d is the signed delta, chunked to at most 63 like the V118 qd
+  -- clamp; 1..63 cw, 65..127 ccw on the wire.
+  function m.turn(ch, d)
+    if d == 0 then return end
+    if m.bound[ch] ~= nil then qlinks[m.bound[ch]].nat(d) end
+    m.cc(ch, 11, d > 0 and d or 128 + d)
+  end
+  function m.bindcount(op)              -- how many add/remove calls were made
+    local n = 0
+    for _, b in ipairs(m.bindops) do
+      if b.op == op then n = n + 1 end
+    end
+    return n
+  end
+  function m.boundat(ch) return m.bound[ch] end
   function m.ticks(n)
     for _ = 1, n do
       local before = #m.out
