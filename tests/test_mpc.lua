@@ -26,8 +26,9 @@ local function fresh()
   return m
 end
 
--- A Q-page scenario: qlinkspecs keyed by LOGICAL slot (0..15); physical
--- placement follows the script's QROT. Unlisted slots are unassigned.
+-- A Q-page scenario: qlinkspecs keyed by CHANNEL (0..15); physical placement
+-- is the identity (v1.4.0: one coordinate space, bottom-left = 0). Unlisted
+-- slots are unassigned.
 local function qscenario(qlinkspecs, ntracks)
   local phys = {}
   for slot, spec in pairs(qlinkspecs) do
@@ -77,7 +78,7 @@ H.test("heartbeat connect pushes the boot-page (VOL) state exactly", function()
   H.eq(#m.out, 144, "16 tracks x (2 value + 4 name + 3 colour)")
   local exp = {
     { 0, 10, 64 }, { 0, 11, 0 },            -- 0.5 -> 8192
-    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 77 },   -- "TrkM": E1 shows track M.QROT[1]+1 = 13
+    { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 65 },    -- "TrkA": E1 (bottom-left) shows track 1
     { 0, 12, 32 }, { 0, 13, 112 }, { 0, 14, 64 },  -- 0x40E080 >> 1 per channel
   }
   for i, e in ipairs(exp) do
@@ -92,7 +93,7 @@ end)
 H.test("a Volume pair writes the property and clamps to the read-back", function()
   local m = fresh()
   m.connect()
-  m.pair(0, 12000)                    -- channel 0 = E1 -> track M.QROT[1] + 1 = 13
+  m.pair(0, 12000)                    -- channel 0 = E1 (bottom-left) -> track 1
   H.almost(m.tracks[M.QROT[1]].Volume.value, 12000 / 16383, "property value")
   H.eq(m.tracks[M.QROT[1]].nsetpan, nil, "no setter on the Volume page")
 end)
@@ -100,8 +101,8 @@ end)
 H.test("a Pan pair goes through SetPan() and the property (field finding L4)", function()
   local m = fresh()
   m.connect()
-  m.page(14)
-  m.pair(1, 16383)                    -- channel 1 = E2 -> track M.QROT[2] + 1 = 14
+  m.page(9)
+  m.pair(1, 16383)                    -- channel 1 = E2 -> track 2
   local t = m.tracks[M.QROT[2]]
   H.eq(t.nsetpan, 1, "SetPan called once")
   H.almost(t.lastpan, 1.0, "setter argument")
@@ -111,9 +112,9 @@ end)
 H.test("an open popup blocks writes (popup crash workaround)", function()
   local m = fresh()
   m.connect()
-  m.page(14)
+  m.page(9)
   m.env.mpc.engineMode.CurrentPopup.value = "Save As"
-  m.pair(2, 10000)                    -- channel 2 = E3 -> track M.QROT[3] + 1 = 15
+  m.pair(2, 10000)                    -- channel 2 = E3 -> track 3
   H.almost(m.tracks[M.QROT[3]].Pan.value, 0.5, "property untouched")
   H.eq(m.tracks[M.QROT[3]].nsetpan, nil, "setter not called")
   m.env.mpc.engineMode.CurrentPopup.value = nil
@@ -150,10 +151,10 @@ H.test("L17: duplicate labels log ONE warning, with the channels", function()
   for i = 1, 16 do
     tracks[i] = M.track("Trk" .. string.char(64 + i), 0.5, 0x40E080)
   end
-  -- E16 channels 1 and 2 read the API slots EROT[1] and EROT[2] = 13 and 14
-  -- (1-based mock cfg index), so the duplicates must sit THERE
-  tracks[13] = M.track("Dup", 0.5, 0x40E080)
-  tracks[14] = M.track("Dup", 0.5, 0x40E080)
+  -- v1.4.0: one coordinate space -- E16 channels 1 and 2 (bottom-left and its
+  -- right neighbour) read API tracks 1 and 2 (1-based mock cfg index)
+  tracks[1] = M.track("Dup", 0.5, 0x40E080)
+  tracks[2] = M.track("Dup", 0.5, 0x40E080)
   local m = M.new{ tracks = tracks }
   m.loadscript(LUA_MPC)
   m.onload()
@@ -173,7 +174,7 @@ H.test("L17: duplicate labels log ONE warning, with the channels", function()
     if l:find("corruption", 1, true) then n = n + 1 end
   end
   H.eq(n, 1, "still one: an unchanged signature stays silent")
-  tracks[13] = M.track("Solo", 0.5, 0x40E080)  -- the corruption heals (project reload)
+  tracks[1] = M.track("Solo", 0.5, 0x40E080)   -- the corruption heals (project reload)
   local n0 = #m.logs                           -- only NEW logs count now: the first
   m.ticks(25)                                  -- warning stays in the history forever
   local newWarn = 0
@@ -181,6 +182,267 @@ H.test("L17: duplicate labels log ONE warning, with the channels", function()
     if m.logs[i]:find("corruption", 1, true) then newWarn = newWarn + 1 end
   end
   H.eq(newWarn, 0, "healed state adds no new warning")
+end)
+
+-- ------------------------------------------------------------------ bank B
+-- v1.4.7: VOL B (page 14), PAN B (10) and SND B1-4 (1-4) are the submix/return/
+-- output bank. The script resolves the bank-B slots ONCE (lazily, at the
+-- first bank-B access) straight from masterTracks -- IDENTIFIED BY TYPE,
+-- never by index: the v1.4.1 fixed layout (0..7 submixes, 8..11 returns,
+-- 12..15 outputs) came from one probe and is PROJECT-DEPENDENT (the 09.12.
+-- field finding: with 27 normal tracks the last two normal tracks sat
+-- where the outputs were probed -- no fixed track count holds), so
+-- only the type strings hold: returns = "Send",
+-- outputs = "Output" (both field-probed), submixes = "Submix" (assumed,
+-- IsTrackMaster as the pcall-guarded fallback). Normal tracks that spill
+-- into the table match nothing and are skipped, whatever the track count.
+-- One coordinate space (bottom-left = 0; the rings and encoder ids run
+-- bottom-up on the stock launcher, the scene mirrors the display cells):
+-- submixes sit on channels 1-8 (the bottom two rows), returns on 9-12
+-- (third row), outputs on 13-16 (the top row).
+
+local function bscenario()
+  local tracks = {}
+  for i = 1, 14 do tracks[i] = M.track("Trk" .. i, 0.5, 0x40E080) end
+  local m = M.new{ tracks = tracks, ntracks = 14 }
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  return m
+end
+
+H.test("bank B: submixes 1-8, returns 9-12, outputs 13-16", function()
+  local m = bscenario()
+  m.page(14)                       -- VOLUME B: the first bank-B access triggers the resolve
+  local resolved = false
+  for _, l in ipairs(m.logs) do
+    if l:find("bank B: 8 submixes, 4 returns, 16 masters resolved", 1, true) then resolved = true end
+  end
+  H.eq(resolved, true, "the one-time resolve logged its result")
+  m.pair(0, 12000)                -- channel 1 (bottom-left) = submix 1
+  H.almost(m.masters[0].Volume.value, 12000 / 16383, "submix 1 volume")
+  m.pair(8, 12000)                -- channel 9 (third row) = return 1
+  H.almost(m.masters[8].Volume.value, 12000 / 16383, "return 1 volume")
+  m.pair(12, 12000)               -- channel 13 (top-left) = output 1 (Out 1/2)
+  H.almost(m.masters[12].Volume.value, 12000 / 16383, "output 1 volume")
+  m.pair(15, 12000)               -- channel 16 (top row, 4th) = output 4 (Out 7/8)
+  H.almost(m.masters[15].Volume.value, 12000 / 16383, "output 4 volume")
+  H.almost(m.masters[27].Volume.value, 0.5, "Out 31/32: resolved but past the top row")
+end)
+
+H.test("bank B: submixes, returns AND the 4 outputs pan (PAN B, v1.4.4)", function()
+  local m = bscenario()
+  m.page(10)                       -- PAN B
+  m.pair(12, 16000)               -- channel 13: output 1 -- it pans now (the v1.3.1 "masters have no pan" was an assumption, field request v1.4.4)
+  H.eq(m.masters[12].nsetpan, 1, "output 1 SetPan called")
+  H.almost(m.masters[12].lastpan, 16000 / 16383, "setter argument")
+  H.almost(m.masters[12].Pan.value, 16000 / 16383, "property also written")
+  m.pair(0, 16000)                -- channel 1: a submix -- it pans
+  H.eq(m.masters[0].nsetpan, 1, "submix 1 SetPan called")
+  m.pair(8, 12000)               -- channel 9: a return -- volume and pan, no sends
+  H.eq(m.masters[8].nsetpan, 1, "return 1 SetPan called (sends are the only thing it lacks)")
+end)
+
+H.test("bank B: the sends reach the submixes (page 1 = SEND B1, v1.4.7)", function()
+  local m = bscenario()
+  m.page(1)
+  m.pair(0, 12000)
+  H.almost(m.masters[0]["Send1"].value, 12000 / 16383, "submix 1 send 1")
+end)
+
+H.test("bank B: returns and outputs have no sends, SND B keeps them dark", function()
+  local m = bscenario()
+  m.page(1)
+  H.eq(m.masters[8]["Send1"], nil, "the mock models the return without sends")
+  H.eq(m.namestr(8), "    ", "the return's label goes dark on SND B")
+  local n = #m.out
+  m.pair(8, 12000)               -- channel 9: a return -- no sends, nothing happens
+  H.eq(#m.out, n, "a turn on a return's send channel sends nothing")
+  H.eq(m.masters[8].nsetpan, nil, "no setter was touched")
+  H.eq(m.namestr(12), "    ", "the output's label goes dark on SND B too")
+  m.pair(12, 12000)              -- channel 13: an output -- no sends either
+  H.eq(#m.out, n, "a turn on an output's send channel sends nothing")
+  H.eq(m.masters[12].nsetpan, nil, "no setter was touched there either")
+end)
+
+H.test("bank B: the type scan survives spilled-in tracks (09.12. field case)", function()
+  local tracks = {}
+  for i = 1, 27 do tracks[i] = M.track("Track " .. i, 0.5, 0x40E080) end
+  local masters = {}
+  for i = 17, 27 do masters[#masters + 1] = tracks[i] end
+  for i = 1, 8 do
+    masters[#masters + 1] = M.track("Submix " .. i, 0.5, 0x40E080, "Submix")
+  end
+  for i = 1, 4 do
+    masters[#masters + 1] = M.track("Return " .. i, 0.5, 0x40E080, "Send")
+  end
+  for i = 1, 16 do
+    masters[#masters + 1] = M.track("Out " .. (2 * i - 1) .. "/" .. 2 * i, 0.5, 0x40E080, "Output")
+  end
+  -- the 27-track project: tracks 17..27 spill into the table, submix 1 sits
+  -- at slot 11, Out 1/2 at 23 (Out 31/32 at 38) -- and NO GetCount, so the
+  -- scan has to find its own end (the first hole past the last slot)
+  local m = M.new{ tracks = tracks, ntracks = 27, masters = masters, nocount = true }
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.page(14)                       -- VOLUME B: the first bank-B access triggers the resolve
+  local resolved = false
+  for _, l in ipairs(m.logs) do
+    if l:find("bank B: 8 submixes, 4 returns, 16 masters resolved", 1, true) then resolved = true end
+  end
+  H.eq(resolved, true, "the type scan resolved 8/4/16 through the spill")
+  m.pair(0, 12000)                -- channel 1: submix 1 lives at slot 11 here
+  H.almost(m.masters[11].Volume.value, 12000 / 16383, "submix 1 volume")
+  m.pair(12, 12000)               -- channel 13: Out 1/2 lives at slot 23 here
+  H.almost(m.masters[23].Volume.value, 12000 / 16383, "output 1 volume")
+  H.almost(m.masters[0].Volume.value, 0.5, "the spilled track 17 stays untouched")
+end)
+
+H.test("bank B: unknown types fall back to IsTrackMaster", function()
+  local masters = {}
+  for i = 1, 8 do masters[i] = M.track("Submix " .. i, 0.5, 0x40E080, "Foo") end
+  for i = 1, 4 do masters[8 + i] = M.track("Return " .. i, 0.5, 0x40E080, "Send") end
+  for i = 1, 16 do
+    masters[12 + i] = M.track("Out " .. (2 * i - 1) .. "/" .. 2 * i, 0.5, 0x40E080, "Output")
+  end
+  local m = M.new{ masters = masters }
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.page(10)                       -- PAN B
+  local resolved = false
+  for _, l in ipairs(m.logs) do
+    if l:find("bank B: 8 submixes, 4 returns, 16 masters resolved", 1, true) then resolved = true end
+  end
+  H.eq(resolved, true, "IsTrackMaster rescued the unknown submix type")
+  m.pair(0, 16000)                -- channel 1 pans submix 1 even with type "Foo"
+  H.eq(m.masters[0].nsetpan, 1, "submix 1 SetPan called")
+end)
+
+-- ------------------------------------------------- v1.4.5: the value-page press
+-- Field request, 09.12.: a pan press snaps the pan to the center, a volume
+-- press toggles the mute. The scene
+-- sends CC 127 on the VOL and PAN pages now; the MPC decides by page: VOL A/B
+-- = toggle the channel's mute (the cell prints MUTE), PAN A/B = pan to the
+-- center. A muted cell replaces its 4-char name with "MUTE"; names[] keeps
+-- the real one, so the L17 duplicate detector stays untouched.
+
+H.test("a VOL-page press toggles the mute and the cell prints MUTE", function()
+  local m = fresh()
+  m.connect()
+  local t = m.tracks[0]
+  m.push(0)                       -- VOL A (the boot page), channel 1 (bottom-left)
+  H.eq(t.nsetmute, 1, "SetMute called once")
+  H.eq(t.Mute.value, true, "muted")
+  H.eq(m.namestr(0), "MUTE", "the cell prints MUTE instead of the name")
+  m.push(0)                       -- the second press unmutes: a one-way mute would leave no way back
+  H.eq(t.nsetmute, 2, "SetMute called again")
+  H.eq(t.Mute.value, false, "unmuted")
+  H.eq(m.namestr(0), "TrkA", "the real name is back")
+end)
+
+H.test("a muted channel keeps printing MUTE across a page round trip", function()
+  local m = fresh()
+  m.connect()
+  m.push(2)                       -- mute track 3
+  H.eq(m.tracks[2].Mute.value, true, "muted")
+  m.page(9)                      -- PAN A
+  m.page(13)                      -- back to VOL A: the refresh re-reads the mute state
+  H.eq(m.namestr(2), "MUTE", "the VOL label still knows the mute")
+  m.tracks[2].Mute.value = false  -- an external unmute (the MPC's own UI)
+  m.ticks(25)                     -- the twice-a-second name poll repaints
+  H.eq(m.namestr(2), "TrkC", "an external unmute repaints the label")
+end)
+
+H.test("a PAN-page press centers the pan and snaps the ring", function()
+  local m = fresh()
+  m.connect()
+  m.page(9)
+  m.pair(1, 16383)                -- pan hard right first
+  H.eq(m.tracks[1].nsetpan, 1, "the turn panned")
+  m.push(1)                       -- the press on the PAN page
+  H.eq(m.tracks[1].nsetpan, 2, "SetPan called again")
+  H.almost(m.tracks[1].lastpan, 0.5, "centered")
+  H.almost(m.tracks[1].Pan.value, 0.5, "property also written")
+  H.eq(m.last(10, 1), 64, "the ring push: 8192 >> 7")
+  H.eq(m.last(11, 1), 0, "8192 & 127")
+end)
+
+H.test("VOL B presses mute the submixes and the outputs", function()
+  local m = bscenario()
+  m.page(14)                       -- VOLUME B
+  m.push(0)                       -- channel 1 = submix 1
+  H.eq(m.masters[0].Mute.value, true, "submix 1 muted")
+  H.eq(m.namestr(0), "MUTE", "the submix's cell prints MUTE on VOL B")
+  m.push(12)                      -- channel 13 = output 1 (Out 1/2)
+  H.eq(m.masters[12].Mute.value, true, "output 1 muted")
+  H.eq(m.namestr(12), "MUTE", "the output's cell prints MUTE too (v1.4.4 pan, v1.4.5 mute)")
+end)
+
+H.test("presses on dark send channels, dark VOL channels and popups do nothing", function()
+  local m = bscenario()
+  m.page(1)                       -- SND B1 (page 1 since v1.4.7)
+  local n = #m.out
+  m.push(8)                       -- a return: sends dark, and no press action either
+  H.eq(m.masters[8].nsetmute, nil, "a return has no sends: the SND B press dies at the slot (v1.4.8)")
+  H.eq(#m.out, n, "nothing was sent")
+  m.page(13)                      -- VOL A with 14 tracks: channels 15/16 are dark
+  n = #m.out                       -- the page change pushed its state; count from here
+  m.push(14)                      -- no slot behind the channel
+  H.eq(#m.out, n, "a dark channel sends nothing")
+  m.env.mpc.engineMode.CurrentPopup.value = "Save As"
+  m.push(0)                       -- a popup blocks the press like it blocks a turn
+  H.eq(m.tracks[0].nsetmute, nil, "a popup blocks the mute press")
+  m.env.mpc.engineMode.CurrentPopup.value = nil
+end)
+
+-- ------------------------------------------------- v1.4.8: the SND-page press
+-- Field request, 09.12.: a send press toggles between 0% and 100%; any
+-- value above 0 goes to 0 first, and from 0 the press bounces to 100% and
+-- back. Every value above 0 goes to 0; from 0 the
+-- press goes to 100%; press again -> 0. NO memory of the old value: the pair
+-- 0 <-> 100% IS the state, exactly the requested toggle. Dark channels (the
+-- returns and outputs have no sends) stay inert.
+
+H.test("an SND A press toggles the send between 0 and 100%", function()
+  local m = fresh()
+  m.connect()
+  m.page(5)                       -- SND A1 (page 5 since v1.4.7)
+  local t = m.tracks[0]
+  m.pair(0, 8000)                 -- the turn first: track 1 send 1 to ~49%
+  H.eq(t.nsetsend1, 1, "SetSend1 called by the turn")
+  H.almost(t.lastsend1, 8000 / 16383, "the turn set the send")
+  m.push(0)                       -- the press: >0 -> 0
+  H.eq(t.nsetsend1, 2, "SetSend1 called by the press")
+  H.almost(t.Send1.value, 0, "pressed to 0%")
+  H.eq(m.last(10, 0), 0, "the ring snaps: 0 >> 7")
+  H.eq(m.last(11, 0), 0, "0 & 127")
+  m.push(0)                       -- from 0 -> 100%
+  H.eq(t.nsetsend1, 3, "SetSend1 called again")
+  H.almost(t.Send1.value, 1, "pressed to 100%")
+  H.eq(m.last(10, 0), 127, "16383 >> 7")
+  H.eq(m.last(11, 0), 127, "16383 & 127")
+  m.push(0)                       -- and back to 0
+  H.eq(t.nsetsend1, 4, "SetSend1 called a last time")
+  H.almost(t.Send1.value, 0, "back to 0%")
+end)
+
+H.test("an SND B press toggles the submix sends, the dark rows stay inert", function()
+  local m = bscenario()
+  m.page(1)                       -- SND B1 (page 1 since v1.4.7)
+  m.pair(0, 12000)                -- the turn first: submix 1's send 1 to ~73% (it boots at 0)
+  H.eq(m.masters[0].nsetsend1, 1, "SetSend1 called by the turn")
+  m.push(0)                       -- the press: >0 -> 0
+  H.eq(m.masters[0].nsetsend1, 2, "SetSend1 called by the press")
+  H.almost(m.masters[0].Send1.value, 0, ">0 -> 0%")
+  m.push(0)                       -- from 0 -> 100%
+  H.eq(m.masters[0].nsetsend1, 3, "SetSend1 called again")
+  H.almost(m.masters[0].Send1.value, 1, "pressed to 100%")
+  local n = #m.out
+  m.push(12)                      -- the top row (outputs): sends dark on SND B
+  H.eq(m.masters[12].nsetsend1, nil, "an output has no sends: the press dies at the slot")
+  H.eq(#m.out, n, "nothing was sent for the dark channel")
 end)
 
 -- --------------------------------------------------------------- Q page
@@ -439,7 +701,7 @@ end)
 H.test("the binding follows the page: 16 adds on Q entry, removes on exit and unload", function()
   local m = qscenario({ [0] = { name = "OSC 1 Shape", text = "50%" } })
   for ch = 0, 15 do
-    H.eq(m.boundat(ch), M.QROT[ch + 1], "channel " .. ch .. " is bound to its physical slot")
+    H.eq(m.boundat(ch), M.QROT[ch + 1], "channel " .. ch .. " is bound to its own slot")
   end
   H.eq(m.bindcount("add"), 16, "one AddInfiniteCCToQLink per channel on Q-page entry")
   H.eq(m.bindcount("remove"), 0, "nothing removed yet")
@@ -501,7 +763,7 @@ H.test("a turn on a channel that failed to bind is only metered, never applied i
   m.connect()
   m.page(16)
   m.ticks(1)
-  local q = m.qlinks[M.QROT[8]] -- the physical slot channel 7 would drive
+  local q = m.qlinks[M.QROT[8]] -- the slot channel 7 would drive
   q.ValueString.value = "Saw "   -- assigned, so a software turn would write it
   local n = #m.out
   m.cc(7, 11, 5)                -- the E16 still sends its delta

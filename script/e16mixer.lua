@@ -3,12 +3,31 @@
 -- protocol v2, channel messages both ways, since the launcher has neither
 -- midi.sendSysex nor controller.onSysex).
 --
--- Pages, bottom-up like the encoder ids (page N sits at Shift+push encoder N,
--- the launcher enumerates the rows from the BOTTOM: pages 13-16 are the bottom
--- row, 9-12 the row above): P.13 volume, P.14 pan, P.15 FREE (unused), P.16
--- the MPC's 16 Q-Links, P.9-P.12 sends 1-4. Pages 1-8 (the top two rows) are
--- placeholder pages ("-", kept dark) so VOL/PAN/QLNK sit at the physical
--- bottom-left where the hand expects them. One turn (360 degrees, 36 steps)
+-- The panel numbering, v1.4.6 (the model correction): the launcher's
+-- encoder ids run TOP-DOWN (e.id 1..4 = the top row, e.id 13 = the
+-- bottom-left knob, e.id 16 = the bottom-right one), the LED chains with
+-- them (chain position k sits at the knob with e.id k) and the display
+-- grid draws top-down as well (cell 1 = top-left, cell 13 = bottom-left;
+-- screen.c draws y = 16 + row * 12). The mixer counts its CHANNELS from
+-- the BOTTOM-left instead (field request, 09.12.: count from the bottom-left
+-- on every page): channel 1 = the bottom-left knob = e.id
+-- 13, so the scene flips every encoder id through FLIP (turn, press and
+-- the ring chain target) and every label through CELL -- both the same
+-- self-inverse vertical flip, and the ONE table behind them is the
+-- physical truth, not a workaround. Pages need NO flip: the launcher
+-- opens page N at the knob e.id N (Shift+push, a picker press) and the
+-- picker prints page N at cell N, which sits exactly at that knob, so
+-- the label printed above a knob is always the page that knob opens.
+-- v1.4.7 picker layout (the comfort order, field request 09.12.: VOL and
+-- Q-Links at the bottom, PAN above, the sends on the two TOP rows): the
+-- picker prints page N at the top-down cell N, so the BOTTOM row prints
+-- P.13-16 = VOL A, VOL B, dark, Q-LINK; the row above P.9-10 = PAN A,
+-- PAN B, P.11-12 dark; P.5-8 = SND A1-4 (the project's tracks 1-16);
+-- the TOP row P.1-4 = SND B1-4 (8 submixes, 4 returns and -- on VOLUME B
+-- and PAN B -- the first 4 master buses; the masters carry no sends, so
+-- only their SND B channels stay dark).
+-- Boot: P.13 (VOL A).
+-- One turn (360 degrees, 36 steps)
 -- = full range; push and hold + turn = fine (1/8).
 -- The ring is an arc of the value, the label shows the track name and the
 -- value for a second after a turn; overload flashes the ring red.
@@ -21,7 +40,7 @@
 -- scripts nor midi.sendSysex, and MPC scripts get no pitch bend at all):
 --   per channel k (0..15) = encoder k+1, on the current page:
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
---     applied when CC 11 arrives (lo is sent last); on the Q page (16) the value
+--     applied when CC 11 arrives (lo is sent last); on the Q page (16, v1.4.7) the value
 --     is the QDELTA turn in 1/8 steps, offset 8192
 --     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link
 --     target name), 0..127
@@ -32,7 +51,13 @@
 --     CC 99 = page (0..15), CC 100 = heartbeat
 --   E16 -> MPC sends CC 10/11 value pairs on every turn (one per changed
 --   encoder per tick), CC 99 on page change and CC 100 once a second.
---@scene title="OXIE16 Mixer" pages="-,-,-,-,-,-,-,-,SND1,SND2,SND3,SND4,VOL,PAN,FREE,QLNK" pad_pages=16
+--   A press-release sends CC 127 (encoder index 0..15) on every live page
+--   (v1.4.8): Q page = toggle a boolean, the PAN pages = pan to the center,
+--   the VOL pages = toggle the mute (v1.4.5), the SND pages = toggle the
+--   send 0 <-> 100% (v1.4.8) -- the MPC decides by page what it does. A
+--   push-and-hold turn is a FINE adjust and sends no press; the dark pages
+--   keep their press silent.
+--@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PANB,-,-,VOL,VOLB,-,QLNK" pad_pages=16
 --@assign id=1  abbr="1" name="Enc 1" l=0 h=127 manual=true g=1
 --@assign id=2  abbr="2" name="Enc 2" l=0 h=127 manual=true g=2
 --@assign id=3  abbr="3" name="Enc 3" l=0 h=127 manual=true g=3
@@ -67,8 +92,25 @@
 --@assign id=32 abbr="16" name="Push 16" p=true g=16
 
 local N, FULL, NP = 16, 16383, 16
-local P_SND, P_VOL, P_PAN, FREE, QPAGE = 9, 13, 14, 15, 16 -- bottom row: VOL/PAN/FREE/QLNK, above: SND1-4
-local function dead(p) return p < P_SND or p == FREE end   -- the 8 placeholder pages and FREE stay dark
+-- v1.4.7 page table, the pages numbered like the picker's top-down cells
+-- (the knob e.id N sits exactly at the cell that prints page N, so a
+-- knob opens the label printed above it, no redirect): the bottom row
+-- 13-16 = VOL A, VOL B, 15 dark, 16 the Q-Links; 9-10 = PAN A, PAN B;
+-- 11-12 dark; 5-8 = SND A1-4; 1-4 = SND B1-4 (the two top rows are the
+-- sends, v1.4.7). Boot page: 13 (VOL A).
+local P_VOL, P_PAN, PVOLB, PPANB, QPAGE = 13, 9, 14, 10, 16 -- A: VOL 13, PAN 9, SND 5-8; B: VOL 14, PAN 10, SND B 1-4; Q 16
+-- v1.4.6: the channel space, counted from the BOTTOM-left -- channel 1
+-- is the bottom-left knob, which the launcher numbers e.id 13 (its ids
+-- run top-down). The scene owns the whole mapping: the encoder events
+-- and the ring chain targets flip through FLIP (below), the display
+-- cells through CELL -- one self-inverse table behind both. The v1.4.2
+-- "ONE coordinate space" note was the regression: it equated channel
+-- with e.id, which silently renumbered every knob top-down, and the
+-- v1.4.4 page redirect was a patch on the wrong layer -- the page table
+-- was already right, the knobs were not. The pre-v1.4.0 FLIP (data
+-- mirrors) and the v1.4.4 S (page redirect) are both gone; what remains
+-- is the ONE id flip that makes e.id space and channel space agree.
+local function dead(p) return p == 11 or p == 12 or p == 15 end -- v1.4.7: the three spare cells (P.11, P.12 in PAN's row, P.15 next to VOL B) stay dark
 local GAIN = 455           -- value units per encoder step: 36 steps (one turn, 360 degrees) = full range
 local FINE = 8             -- push and hold + turn: GAIN / FINE
 local OWN = 15             -- ticks (20 ms) a turned encoder ignores the MPC
@@ -76,7 +118,7 @@ local SHOW = 50            -- ticks the dB text replaces the track name after a 
 local RED = 60
 local QCOL = { { 0, 255, 255 }, { 0, 255, 0 }, { 255, 255, 0 }, { 255, 0, 255 } }  -- Q-page FALLBACK by row until the MPC's thematic colour arrives
 local DEFCOL = { 0, 255, 51 }       -- RGB when the MPC has not sent one yet
-local PNAME = { "-","-","-","-","-","-","-","-","SEND 1","SEND 2","SEND 3","SEND 4","VOLUME","PAN","-","Q-LINK" }
+local PNAME = { "SEND B1","SEND B2","SEND B3","SEND B4","SEND 1","SEND 2","SEND 3","SEND 4","PAN","PAN B","-","-","VOLUME","VOLUME B","-","Q-LINK" }
 local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
@@ -87,21 +129,21 @@ for i = 1, N do
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
   qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
 end
-local pg, tk, alive, title, shown = 13, 0, 0, nil, nil
+local pg, tk, alive, title, shown = 1, 0, 0, nil, nil
 local namefull, nfi, nfx, lastq = {}, nil, "", nil   -- full Q-Link names (CC 101..113), the last turned encoder
 local valfull, vfi, vfx = {}, nil, ""                -- full Q-Link value texts (CC 81..93; NOT 114..126: the
                                                     -- chain-mode range CC 120..127 never reaches the script)
 local valfullExp = {}                               -- V118: tick when a held valfull turns stale (anti-flutter)
 
 local function text(p, x)                       -- label text for value x on page p, at most 4 characters
-  if p == P_VOL then                             -- MPC fader law: dB = 40 log10(gain) + 6
+  if p == P_VOL or p == PVOLB then              -- MPC fader law: dB = 40 log10(gain) + 6
     if x <= 0 then return "-inf" end
     local t = math.floor((40 * math.log(x / FULL, 10) + 6) * 10 + 0.5)
     local a = t < 0 and -t or t
     local s = t < 0 and "-" or "+"
     if a >= 100 then return s .. a // 10 end
     return s .. a // 10 .. "." .. a % 10
-  elseif p == P_PAN then
+  elseif p == P_PAN or p == PPANB then
     local d = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5)
     if d == 0 then return "C" end
     return d < 0 and "L" .. -d or "R" .. d
@@ -134,9 +176,19 @@ local ZDIM = 10
 local function dim(c) return c * DIM // 10 end        -- scale an RGB channel down before ring.set
 local function mdim(c) return c * DIM * ZDIM // 100 end -- the marker level (ZDIM 10 = the arc level: hue-identical)
 
+-- The ID FLIP (v1.4.6): the launcher's encoder ids run top-down, the
+-- mixer's channels bottom-up -- both directions of the same self-inverse
+-- vertical flip, so this ONE table maps either way: knob(channel c) =
+-- FLIP[c], channel(knob e.id k) = FLIP[k]. Turn and press events flip
+-- their id through it, paintRing flips the ring chain target (chain
+-- position k sits at the knob e.id k), and CELL below is the same table
+-- for the display cells.
+local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
+
 local function paintRing(i)                        -- per-LED RGB, the MPC's own track colour
+  local p = FLIP[i]                                -- the chain position of channel i's knob
   if pg == QPAGE and qn[i]:match("%S") == nil and qt[i] == "" then
-    for led = 1, 16 do ring.set(i, led, 0, 0, 0) end   -- an unassigned Q-Link stays completely dark
+    for led = 1, 16 do ring.set(p, led, 0, 0, 0) end   -- an unassigned Q-Link stays completely dark
     ring.show()
     return
   end
@@ -154,7 +206,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   local mk = false                                  -- the zero/centre marker: arc colour, distinguished by form (2 seam LEDs)
   if f then
     a, z = 1, 16                                  -- overload: the whole ring flashes
-  elseif pg == P_PAN then
+  elseif pg == P_PAN or pg == PPANB then
     -- PAN is bipolar: the zero point is the TOP seam (LEDs 8|9), like a pan knob.
     -- The CENTRE MARK follows the label's own rounding (d == 0 is "C"): the
     -- label rounds a whole +-81.9-unit band to C, so the ring must show the
@@ -177,21 +229,28 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   end
   for led = 1, 16 do
     if led >= a and led <= z or led >= a + 16 and led <= z + 16 then
-      if mk then ring.set(i, led, mdim(r), mdim(g), mdim(b))
-      else ring.set(i, led, dim(r), dim(g), dim(b)) end
+      if mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
+      else ring.set(p, led, dim(r), dim(g), dim(b)) end
     else
-      ring.set(i, led, 0, 0, 0)
+      ring.set(p, led, 0, 0, 0)
     end
   end
   ring.show()
 end
+
+-- The DISPLAY cells: the launcher grid draws top-down (cell 1 = top-left,
+-- cell 13 = bottom-left), the channels count bottom-up, so channel i's
+-- text goes to cell CELL[i] = FLIP[i] and the display then reads from the
+-- bottom-left like the panel (v1.4.6: not a mirror trick but the honest
+-- physical mapping -- each cell sits exactly at its channel's knob).
+local CELL = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
 local function draw(i)
   if HAS_RING then paintRing(i) else
     local f = flash[i] > 0
     local c = pg == QPAGE and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
     -- fallback: only a colour index here, quantised to the launcher's provisional palette
-    leds.updateByIndex(i, f and FULL or v[pg][i], f and RED or ((c[1] >> 5) << 4 | (c[2] >> 5) << 2 | (c[3] >> 6)))
+    leds.updateByIndex(FLIP[i], f and FULL or v[pg][i], f and RED or ((c[1] >> 5) << 4 | (c[2] >> 5) << 2 | (c[3] >> 6)))
   end
   local l
   if show[i] > 0 then
@@ -199,7 +258,7 @@ local function draw(i)
   else
     l = pg == QPAGE and qn[i] or nm[i]
   end
-  slots.update(i, l)
+  slots.update(CELL[i], l)
 end
 local function drawAll()
   for i = 1, N do draw(i) end
@@ -305,8 +364,8 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       -- (possibly lagging) truth, never an echo of the E16's own sends, so
       -- there is no reason for the OWN echo window -- it only froze the ring
       -- during a turn. Its pushes keep the ring at the parameter's own scale,
-      -- which a local ramp cannot know. Pages 1-2 keep the window: there the
-      -- MPC echoes the mixer read-back.
+      -- which a local ramp cannot know. The value pages keep the window: there
+      -- the MPC echoes the mixer read-back.
       local isb = pg == QPAGE
       if own[i] == 0 or isb then
         v[pg][i] = (hi[i] or 0) << 7 | d2
@@ -388,15 +447,16 @@ end
 function controller.onEncoderTurn(e)
   local i, d = e.id, e.increment
   if d == 0 or i < 1 or i > N then return end
+  i = FLIP[i]      -- v1.4.6: e.id counts top-down; the CHANNEL counts from the bottom-left
   -- e.page validation: if the launcher ever reports anything unexpected here
   -- (nil, out of range), keep the page we know from onPageChange instead of
   -- crashing.
   local ep = e.page
   if type(ep) == "number" and ep >= 1 and ep <= NP then pg = ep end
-  if dead(pg) then return end                     -- a placeholder page or FREE: do nothing
+  if dead(pg) then return end                     -- a spare page: do nothing
+  if held[i] then qpt[i] = true end               -- v1.4.5: a turn while held marks the press a FINE adjust on every page, not just the Q page -- a released fine turn must not mute or center
   if pg == QPAGE then                                -- Q-Links (Q page): one rotation = the whole 128-unit range
     lastq = i
-    if held[i] then qpt[i] = true end                 -- this push was a fine turn, not a toggle
     if held[i] then
       qd[i] = qd[i] + d                              -- fine turn: 1 unit per detent, the finest resolution
     else
@@ -425,15 +485,26 @@ end
 
 function controller.onEncoderPress(e)
   if e.id > 16 and e.id <= 32 then
-    held[e.id - 16] = true
-    if pg == QPAGE then qpt[e.id - 16] = false end  -- a push on the Q page: toggle, unless a turn follows
+    local i = FLIP[e.id - 16]   -- v1.4.6: the press id is the knob's e.id, counted top-down
+    held[i] = true
+    qpt[i] = false  -- v1.4.5: armed on EVERY page now (a held turn below marks it a fine adjust instead)
   end
 end
+
 function controller.onEncoderRelease(e)
   if e.id > 16 and e.id <= 32 then
-    local i = e.id - 16
+    local i = FLIP[e.id - 16]   -- v1.4.6: the press id is the knob's e.id, counted top-down
     held[i] = false
-    if pg == QPAGE and not qpt[i] then sendCC(15, 127, i - 1) end   -- CC 127: push = toggle a boolean
+    -- v1.4.5: the press acts on the value pages too (field request, 09.12.: a
+    -- pan press snaps the pan to the center, a volume press toggles the
+    -- mute); v1.4.8 adds the sends (a send press toggles between 0% and
+    -- 100%): every
+    -- LIVE page sends the press now, only the dark pages stay silent. The
+    -- MPC decides by page what it does. A held turn was a FINE adjust,
+    -- not a press: qpt suppresses it here too.
+    if not dead(pg) and not qpt[i] then
+      sendCC(15, 127, i - 1)   -- CC 127: the press (the MPC decides by page what it does)
+    end
   end
 end
 
@@ -545,12 +616,27 @@ function system.update()
   end
 end
 
-function page.onPageChange(prev, curr)
-  pg = curr > NP and NP or curr
+-- Pages, v1.4.6: NO redirect. The launcher opens page N at the knob e.id N
+-- (Shift+push encoder N, and a press with the picker open runs the same
+-- show_page path) and its picker prints page N at the top-down cell N,
+-- which sits exactly at that knob -- so the label printed above a knob is
+-- already the page that knob opens, and a landing just stays where the
+-- launcher put it. The v1.4.4 S/exp hop (and its ping-pong guard) is
+-- gone: it patched the page layer while the real regression was the
+-- encoder numbering, fixed by FLIP above. onPageChange fires on every
+-- landing (rt_show_page calls it even on a same-page press), so each one
+-- repaints and tells the MPC the page it sees.
+local function enterPage(p)                         -- the stay path: paint the page, tell the MPC
+  pg = p
   for i = 1, N do flash[i], show[i] = 0, 0 end
   drawAll()
   sendCC(15, 99, pg - 1)
   shown = nil
+end
+
+function page.onPageChange(prev, curr)
+  curr = curr > NP and NP or curr
+  enterPage(curr)
 end
 
 function page.onInit()
@@ -560,12 +646,14 @@ function page.onInit()
   if page.setTitleAlign then pcall(page.setTitleAlign, "left") end
   for id = 1, N do controller.set(id, { manual = true, v = 8192 }) end
   system.setUpdateRate(20)
-  pg = controller.getPage()
-  if pg > NP or pg < P_SND then pg = P_VOL end   -- boot lands on page 1, a placeholder: start on VOL
-  -- Start on the VOL page: the launcher boots every scene at page 1, one of
-  -- the placeholders; setPage (V119 firmware) also moves the launcher's
-  -- own page state so the picker agrees. Without it the script view alone
-  -- moves and the picker highlight stays wrong (cosmetic).
+  -- v1.4.7: the launcher always boots/reset_state to g_page = 1 (no
+  -- callback), and page 1 is a LIVE page now (SND B1), so the scene boots
+  -- VOLUME A itself instead of inheriting the launcher's boot page.
+  pg = P_VOL
+  -- setPage (V119 firmware) also moves the launcher's own page state so
+  -- the picker agrees. setPage fires onPageChange synchronously, which
+  -- paints and tells the MPC; on a pre-V119 launcher the pcall is a no-op
+  -- and the boot stays painted here.
   if controller.setPage then pcall(controller.setPage, pg) end
   drawAll()
   -- launcher MIDI-in: CC (values, names, colour, flash, page, value text).
@@ -581,7 +669,7 @@ function page.onInit()
     slots.update(2, launcher.has("midiin") and "min1" or "min0")
     slots.update(3, launcher.has("ring") and "rng1" or "rng0")
   end
-  print("E16 mixer script (CCVF 81, hyphen decode, 20-char title, 16 pages, needs the V119 firmware: RT_MAX_PAGES 16 + setPage)")
+  print("E16 mixer script (CCVF 81, hyphen decode, 20-char title, 16 pages, needs the v119+ launcher: RT_MAX_PAGES 16 + setPage; the channel numbering is scene-side, bottom-left = channel 1)")
   local ok, err = pcall(midi.listen, { cc = true })
   if not ok then showErr("listen " .. tostring(err)) end
   sendCC(15, 99, pg - 1)

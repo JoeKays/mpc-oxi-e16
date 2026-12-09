@@ -15,7 +15,10 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ## Highlights
 
 - **Mixer pages** — 16 tracks × volume, pan, sends 1–4. MPC fader law on the
-  labels (`-inf`, `-6.0`, `+3.5`), pan as `L50 … C … R50`.
+  labels (`-inf`, `-6.0`, `+3.5`), pan as `L50 … C … R50`. Since v1.4.5 a
+  push pans to the center (PAN pages) or toggles the mute, the cell printing
+  `MUTE` (VOL pages); since v1.4.8 it toggles a send between 0 and 100%
+  (SND pages).
 - **Q-Link page** — all 16 MPC Q-Links, one full turn = full parameter range,
   press+turn = fine, push toggles booleans and cycles multi-value enums
   (Off/Follow/Page). Turns are applied by the MPC engine itself via native
@@ -103,9 +106,14 @@ over SSH. The full deploy reference, including the signing scheme, lives in
 
 ### First steps after install
 
-Turn pages on the E16 (Shift + push an encoder; the pages sit bottom-up: page
-N = encoder N). Page map: pages 1–8 `-` (dark), 9–12 `SND1..SND4`, bottom row
-13–16 `VOL, PAN, FREE, QLNK`; the scene boots on `VOL`. Daily
+Turn pages on the E16 (Shift + push an encoder, or press one with the picker
+overview open; the label printed above a knob is exactly the page that knob
+opens, v1.4.6 -- the bottom-left knob opens `VOL`, the bottom-right one
+`QLNK`). Page map since v1.4.7, read from the bottom-left: bottom row
+13–16 `VOL, VOLB, -, QLNK`, second row 9–12 `PAN, PANB, -, -`, third row
+5–8 `SND1..SND4`, top row 1–4 `SNDB1..B4`; the scene boots on `VOL`.
+Channels count from the bottom-left
+too: the bottom-left knob is Track 1 on every page (v1.4.6). Daily
 use: turn an encoder, press+turn for fine, push a Q-Link encoder to toggle
 its boolean (see [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)).
 

@@ -11,35 +11,68 @@
 ## The pages
 
 The E16 has 16 pages, selected with the launcher's page control (Shift + push
-the encoder, CC 99 on the wire). The pages are numbered **bottom-up**, like
-the encoders: page N sits at Shift+push encoder N, so the bottom row holds
-pages 13–16 and the top row pages 1–4:
+the encoder, a press with the picker overview open, CC 99 on the wire).
+Shift+push encoder N opens the page **printed above that knob**: the launcher
+numbers its knobs top-down (encoder 1 = top-left, encoder 13 = bottom-left)
+and prints the picker the same way, so page N's cell sits exactly at encoder
+N and no redirect is needed (v1.4.6). The mixer itself counts channels from
+the bottom-left (channel 1 = the bottom-left knob), like the rest of the
+surface: the picker overview, the mixer display and the knob layout all read
+from the bottom-left. The page order is the comfort order since v1.4.7: VOL
+and the Q-Links at the bottom, PAN above, the sends on the two top rows.
+Read from the bottom-left, the grid is:
 
 | Page | Name | What the 16 encoders do |
 | --- | --- | --- |
-| 1–8 | `-` | Placeholder, stays dark (the top two rows) |
-| 9–12 | `SND1..SND4` | Track sends 1–4 |
 | 13 | `VOL` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
-| 14 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
-| 15 | `FREE` | Unused, stays dark |
-| 16 | `QLNK` | The MPC's 16 Q-Links of the current bank |
+| 14 | `VOL B` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume) |
+| 15 | `-` | Spare, stays dark |
+| 16 | `QLNK` | The 16 Q-Links of the current MPC bank |
+| 9 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
+| 10 | `PAN B` | Submix/return pans, plus the first 4 of the 16 outputs (v1.4.4) |
+| 11–12 | `-` | Spare, stays dark |
+| 5–8 | `SND1..SND4` | Track sends 1–4 |
+| 1–4 | `SNDB1..B4` | Submix sends 1–4; returns and outputs have no sends, their channels stay dark |
+The scene boots on the VOL page (`controller.setPage`, v119 firmware; the launcher itself boots on page 1, a LIVE page since v1.4.7, so the scene always forces VOL A). Bank B
+is resolved once per session straight from the MPC's master-bus list
+(`masterTracks`) by track TYPE, never by position: submixes 1–8, returns
+1–4, outputs land on their channels whatever the project's
+track count is (a 27-track project proved the old fixed indices wrong).
+The MPC builds 16 outputs (Out 1/2–31/32); VOL B shows the first four, the
+resolve log names the full counts.
+Renamed buses keep working (the type does not change); a bus the project
+does not have simply leaves its channel dark. Returns and outputs carry
+no sends on the device, so their SND B channels stay dark too; their
+volume (VOL B) and pan (PAN B) keep working.
 
-The scene boots on the VOL page (`controller.setPage`, v119 firmware); the
-launcher alone would land on page 1, a placeholder.
+Every drawn channel is driven by the knob directly under its label: the
+channel space counts from the bottom-left (v1.4.6: channel 1 = the
+bottom-left knob, its cell and its ring; the launcher's top-down encoder
+ids are flipped scene-side), so turns and pushes always match the labels.
 
-The E16 raster is rotated against the MPC screen on the Q page (three encoder
-rows read as MPC columns); the mapping is fixed and documented in
-`PROTOCOL.md`, so what you see on the MPC's Q-Link screen is what you get,
-just arranged to the E16's grid.
+The Q page is the identity too: E16 channel `k` is MPC Q-Link `k`, so what
+you see on the MPC's Q-Link screen is what you get, in the same order.
 
 ## Turning things
 
 - **Turn** — one full revolution (36 detents) sweeps the whole range.
 - **Press and hold + turn** — fine mode, 1 of the 128 range units per click
   (about 1/3.5 of a normal detent's step).
-- **Push (page 16)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
+- **Push (page 4)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
   a multi-value enum (e.g. Off → Follow → Page, push always re-selects Follow).
   Pushing a parameter that is neither is ignored.
+- **Push (PAN A / PAN B, v1.4.5)** — pans that channel to the center; the ring
+  snaps to the top seam at once.
+- **Push (VOL A / VOL B, v1.4.5)** — toggles that channel's mute. A muted
+  channel's cell prints `MUTE` instead of its name (the name comes back on
+  unmute, and an unmute on the MPC itself repaints within half a second).
+  Pressing a dark channel does nothing.
+- **Push (SND A / SND B, v1.4.8)** — toggles that channel's send between
+  0% and 100%: any value above 0 goes to 0, from 0 it goes to 100%, and
+  the next press is back at 0 (no memory of the old value). The ring snaps
+  at once. Pressing a dark channel (the returns and outputs carry no
+  sends) does nothing.
+- The dark pages keep their press silent.
 
 While you turn, the slot shows the parameter's value text for a second; the
 title line shows **name + value** of the last turned Q-Link permanently after
@@ -49,8 +82,8 @@ that.
 
 On the Q page the MPC script does not translate turns itself. Instead it tells the
 MPC engine to treat each encoder's value-lo CC as that Q-Link's "infinite knob"
-input (`AddInfiniteCCToQLink`, one binding per encoder, following the same
-rotated slot mapping as the display). What you feel is the engine's own
+input (`AddInfiniteCCToQLink`, one binding per encoder, channel `k` to Q-Link
+`k` — the identity, like the display). What you feel is the engine's own
 handling:
 
 - ranges clamp themselves (no more end-of-range specials),
@@ -82,13 +115,13 @@ dual-mode script, use the `legacy` branch or the v1.1.0 tag.
   from the arcs by its form alone (two LEDs symmetric around the seam
   instead of an arc shape), so its tone never shifts against the arc
   (an orange track stays orange at zero, it does not fade to red).
-- **Pan (page 14)** — bipolar like a pan knob: the zero point is the **top**
+- **Pan (page 15)** — bipolar like a pan knob: the zero point is the **top**
   seam. Centre = one LED each side of the top; hard left lights the
   whole left half, hard right the whole right half. The centre mark covers
   exactly the values the label still rounds to "C", so ring and label never
   disagree about where the middle is.
 - **Red, whole ring** — overload flash (track clipping), highest priority.
-- **Completely dark (page 16)** — this Q-Link is not assigned in the current
+- **Completely dark (page 4)** — this Q-Link is not assigned in the current
   bank. Turning and pushing it does nothing, on purpose.
 - **Slow response while fast-turning** — the ring follows 1–2 detents behind
   and snaps when you stop. Normal, see LIMITATIONS.
@@ -141,6 +174,18 @@ Use after every deployment of either script:
 6. Pan: centre shows the dim top pair; left/right arcs grow to the half rings.
 7. Title fresh after page/bank switches; `failed=0` and no error lines in
    `journalctl -u az01-launch-MPC`.
+8. Page layout (v1.4.7): boot shows VOL A with the Track-1 label bottom-left;
+   turning the bottom-left knob moves Track 1 and lights the ring around
+   THAT knob; Shift+push the bottom-left knob opens VOL A directly (no
+   redirect); the bottom-right knob opens the Q-Links; the second row from
+   the bottom prints PAN, PAN B; the two top rows print the sends; the
+   picker prints VOL bottom-left and QLNK bottom-right, and every label
+   sits above the knob that opens it.
+9. Press (v1.4.5/v1.4.8): on PAN A, a press snaps the ring to the center top pair;
+   on VOL A, a press swaps the cell to `MUTE` and a second press brings the
+   name back; on SND A, a press toggles the send between 0% and 100% and a
+   second press flips it back; press+hold+turn stays a fine adjust and never
+   presses.
 
 ## Debugging
 

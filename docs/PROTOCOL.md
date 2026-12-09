@@ -39,10 +39,10 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 
 | CC / Chan | Meaning |
 | --- | --- |
-| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 4 — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — since v1.1.1 the native binding is the only consumer on page 4, the script itself only meters the byte. Absolute track values on the mixer pages (read-back echo) |
+| CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 16 (v1.4.7) — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — since v1.1.1 the native binding is the only consumer on the Q page, the script itself only meters the byte. Absolute track values on the mixer pages (read-back echo) |
 | CC 99 on channel 15 | page change |
 | CC 100 on channel 15 | heartbeat, once per second |
-| CC 127 on channel 15 | a **push** on the Q page (value = encoder index 0–15): toggle a boolean / step an enum |
+| CC 127 on channel 15 | a **push** (value = channel index 0–15, the bottom-left channel = 0). Q page: toggle a boolean / step an enum. PAN A/B (v1.4.5): pan that channel to the center. VOL A/B (v1.4.5): toggle that channel's mute (the cell then prints `MUTE`). SND A/B (v1.4.8): toggle that channel's send 0 ↔ 100% (any value > 0 goes to 0, from 0 to 100%, no old-value memory). Since v1.4.8 the scene sends the press on every live page -- the MPC decides by page; only the dark pages keep it silent, and a press+hold+turn (fine mode) never sends one |
 
 ## Timing and pacing
 
@@ -67,45 +67,62 @@ echo window (`qresend`/`resendQState` on the MPC).
 
 ## Q-Link identity and order
 
-MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). The E16's raster
-is rotated relative to the API index order, triple-verified (hardware probes
-with two different plugins + cross-check against the LCXL3 reference):
+MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). Since v1.4.6
+the CHANNEL space is counted from the bottom-left:
+E16 channel `k` = API index `k-1` = Q-Link `k-1` = `qlinks[k-1]` =
+`tracks[k-1]`. The launcher is STOCK and its encoder ids run TOP-down
+(e.id 1 = top-left, e.id 13 = the bottom-left knob; chain position k sits
+at the knob e.id k — field-probed pairings), and its display grid draws
+top-down as well (cell 1 = top-left, cell 13 = bottom-left). The scene
+owns the whole mapping (`FLIP`, one self-inverse vertical flip used for
+both directions): turn and press events flip their id through it, the
+ring chain target flips through it, and the display cells flip through it
+(`CELL` = the same table). The v1.4.0–v1.4.5 "ONE coordinate space" note
+(channel = e.id, no flips) was the regression: it silently renumbered the
+channels top-down, and the v1.4.2 `CELL` mirror and the v1.4.4 `S` page
+redirect were patches on the wrong layers. The older `EROT` table
+(v1.3.x) and the v1.3.2 `FLIP` were the same calibration through the
+other direction; the v1.3.x history reads, with today's model:
 
 ```text
-E1–E4  → Q-Link 12, 8, 4, 0
-E5–E8  → Q-Link 13, 9, 5, 1
-E9–E12 → Q-Link 14, 10, 6, 2
-E13–E16→ Q-Link 15, 11, 7, 3
+the v1.3.x EROT (gone): E1–E4 → 12, 8, 4, 0 — E13–E16 → 0, 1, 2, 3
+("encoder 13 ist eigentlich 1": the bottom-left knob worked channel 1 —
+the first correct observation of the top-down ids)
 ```
 
-In the MPC script this is one table, `EROT = { 12, 13, 14, 15, 8, 9, 10, 11,
-4, 5, 6, 7, 0, 1, 2, 3 }`, applied EVERYWHERE the MPC enumerates 0..15: every
-channel→Q-Link access goes through `ql()`, every channel→track access through
-`prop()`/`track()` — E13-E16 are Q-Link 0-3 and tracks 1-4, each E16 row above
-the next four, reading left to right. Field-probed in two steps (post-v1.1.1):
-the identity probe put beat 1 on E13 and beat 16 on E4, so the API enumerates
-its pages bottom-up, and the same physical order now holds for the Q page and
-the mixer pages alike. The rotated table above stays as the column-wise
-reference; plugin UIs and the arrangement (column-wise) remain the open item
-for a per-page order, see LIMITATIONS.
+## E16 page layout (v1.4.7, the picker grid read from the BOTTOM-left)
 
-## E16 page layout (v1.2.0, bottom-up like the encoder ids)
-
-The scene pages sit at Shift+push encoder N and are numbered **bottom-up**, the
-same physical order as the Q-Links above (the launcher enumerates its pages
-bottom-up too, `RT_MAX_PAGES` is 16 since the v119 firmware build):
+The launcher selects a page at the knob (Shift+push encoder N opens page N,
+and a press with the picker overview open runs the same path); its encoder
+ids count top-down and the picker prints page N at the top-down cell N,
+which sits exactly at knob e.id N — so the label printed above a knob is
+already the page that knob opens and NO redirect is needed (the v1.4.4
+`S` hop and its expected-flag ping-pong guard are gone). The channel
+cells flip through `CELL` (the picker, the mixer grid and the knob layout
+all read from the bottom-left), and the turn and push paths flip their
+ids through `FLIP`. The page order is the comfort order since v1.4.7:
+VOL and the Q-Links on the bottom row, PAN above, the sends on the two
+top rows. RT_MAX_PAGES is 16 since the v119 firmware
+build:
 
 ```text
-pages 1–8   = "-" placeholder, kept dark (the top two rows)
-pages 9–12  = SND1–SND4
-pages 13–16 = VOL, PAN, FREE, QLNK   (the bottom row, left to right)
+pages 1–4   = SND B1–B4   (bank B: the 8 submixes only — returns and
+              outputs carry no sends, their channels stay dark)
+pages 5–8   = SND A1–A4   (the project's tracks 1–16)
+pages 9–10  = PAN A, PAN B; pages 11–12 dark spares
+pages 13–16 = the bottom row, left to right: 13 VOL A, 14 VOL B, 15 dark,
+              16 QLNK (the MPC's 16 Q-Links)
 ```
 
-The MPC mirrors this list (`PAGES` in OXIE16.lua); CC 99 carries `page - 1`
-(0–15), pages with an empty name are placeholders and stay dark on both sides.
-The scene boots on the VOL page: `controller.setPage(13)` in `page.onInit`
-(v119 firmware API) also moves the launcher's own page state so the picker
-agrees; without it only the script's view moves.
+The MPC mirrors this list (`PAGES` in OXIE16.lua, page descriptors with a
+`prop` and a `bank` since v1.3.0); CC 99 carries `page - 1`
+(0–15), announced from `enterPage` on every landing, and pages without a
+descriptor are spare/free and stay dark on both sides. The scene boots on
+the VOL page: `controller.setPage(13)` in `page.onInit` (v119 firmware API)
+also moves the launcher's own page state so the picker agrees; without it
+only the script's view moves. Since v1.4.7 the scene forces the boot page
+itself: the launcher always boots on g_page 1, which is a LIVE page now
+(SND B1), so `page.onInit` sets VOL A unconditionally.
 
 ## Display model
 
@@ -134,6 +151,6 @@ palette strictly in first-appearance order from slot 2 (group 1 light blue,
 group 2 yellow, group 3 red, group 4 light green, then 6..12, wrap to 1 past
 12); QPAL[1] is the fallback for unassigned slots. The same family may show a
 different colour on a different page (accepted tradeoff). Colours ride the
-drip as CC 12–14 (each channel `>> 1`). Pages 1–2 carry
+drip as CC 12–14 (each channel `>> 1`). The mixer pages carry
 the **track colours** instead; the Q page stores its thematic colours in a
 separate per-encoder table on the E16 so the two never mix.

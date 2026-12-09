@@ -6,7 +6,7 @@
 -- and MPC scripts get no pitch bend, so v1's SysEx is gone entirely):
 --   per channel k (0..15) = encoder k+1, on the current page:
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
---     applied when CC 11 arrives (lo is sent last); on the Q page (16) the value is
+--     applied when CC 11 arrives (lo is sent last); on the Q page (4) the value is
 --     a Q-Link turn in 1/8 steps, offset 8192 (the old QDELTA)
 --     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link target name)
 --     CC 12..14 = track colour RGB (each channel >> 1), CC 5..8 = Q page value text chars
@@ -15,8 +15,11 @@
 --     CC 100 = heartbeat (the old HELLO)
 --   Every CC this script must hear is registered with AddCCToScript at load
 --   (only registered CCs reach HandleMIDICC).
--- Pages: 1 Volume, 2 Pan, 3 FREE (unused), 4 Q-Links, 5-8 Send1-4. Tracks: mpc.tracks.normalTracks[0..15] (bank 0),
--- reached through EROT: E16 channel i drives track EROT[i+1]+1 (E13-E16 = tracks 1-4, field-probed bottom-up order).
+-- Tracks: mpc.tracks.normalTracks[0..15] (bank 0): E16 channel i drives track
+-- i+1 -- ONE coordinate space since v1.4.0 (channel 0 = the bottom-left
+-- knob, its display cell and its ring; the stock launcher drives encoders
+-- and rings bottom-up, the scene mirrors the display cells), so the old
+-- EROT mirror table is gone.
 
 local NAME = "OXIE16"
 _G[NAME] = _G[NAME] or {}
@@ -36,12 +39,36 @@ local CFG = {
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
 }
--- the E16 pages are numbered bottom-up (page N sits at Shift+push encoder N,
--- the bottom row is 13-16), mirroring the scene: 13 volume, 14 pan, 15 free,
--- 16 the MPC's 16 Q-Links, 9-12 sends 1-4, 1-8 placeholders, dark on the E16
-local PAGES = { "","","","","","","","","Send1","Send2","Send3","Send4","Volume","Pan","","Q" }
-local QPAGE = 16                         -- page 16: the MPC 16 Q-Links
-local function emptyPage(p) local n = PAGES[p] return not n or n == "" end  -- placeholders + free: dark
+-- the E16 page numbers follow the PICKER (v1.4.7): the stock launcher
+-- prints page N at the top-down picker cell N, which sits exactly at the
+-- knob e.id N (top-down ids, v1.4.6), so the knob UNDER a printed label
+-- opens exactly that label -- no redirect anywhere. The MPC only ever
+-- sees FINAL page numbers: the CC 99 it receives and its own PAGES table
+-- are both the picker's order.
+-- v1.4.7 picker layout (the comfort order, read from the BOTTOM-left):
+-- 13-16 = the bottom row (13 VOL A, 14 VOL B, 15 dark, 16 the Q-Links),
+-- 9-12 = PAN A, PAN B, dark, dark, 5-8 = SND A1-4 (tracks 1-16), 1-4 =
+-- SND B1-4 (the 8 submixes only: returns and outputs have no sends,
+-- those channels stay dark). VOL B additionally shows the first 4 of the
+-- 16 outputs on its top row (the MPC builds Out 1/2..31/32).
+-- Bank B is RESOLVED from masterTracks BY TYPE -- the submixes, returns
+-- ("Send") and outputs ("Output") land on their channels wherever the
+-- project's track count puts them (resolveB()).
+-- Boot: page 13 (VOL A).
+local PAGES = {
+  { prop = "Send1", bank = 2 }, { prop = "Send2", bank = 2 },   -- 1-4: SND B (the picker's top row)
+  { prop = "Send3", bank = 2 }, { prop = "Send4", bank = 2 },
+  { prop = "Send1", bank = 1 }, { prop = "Send2", bank = 1 },   -- 5-8: SND A
+  { prop = "Send3", bank = 1 }, { prop = "Send4", bank = 1 },
+  { prop = "Pan", bank = 1 }, { prop = "Pan", bank = 2 },       -- 9-10: PAN A, PAN B
+  {}, {},                                                       -- 11-12 spare: dark
+  { prop = "Volume", bank = 1 }, { prop = "Volume", bank = 2, master = true },  -- 13-14: VOL A, VOL B
+  {},                                                           -- 15 spare: dark
+  { prop = "Q", q = true },                                    -- 16: the MPC's 16 Q-Links (the picker's bottom-right cell)
+}
+local QPAGE = 16                         -- page 16: the MPC 16 Q-Links (the picker's bottom-right cell, v1.4.7)
+local function pgd(p) return PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
+local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
 local FULL = 16383
 local DEFCOL = 0x00FF33   -- 0xRRGGBB when a track colour is unknown
 
@@ -58,15 +85,18 @@ local CCVF = 81                  -- CC 81..93 on channel 15: the full value text
                                  -- swallows them before the script sees them -- the terminator CC 126 never
                                  -- arrives, so valfull would never be set and the title would fall back to
                                  -- the 4-char cut
-local CCPRESS = 127              -- E16 -> MPC: an encoder push on the Q page (value = encoder index 0..15): toggle a boolean
+local CCPRESS = 127              -- E16 -> MPC: an encoder push (value = encoder index 0..15): Q page = toggle a boolean,
+                                 -- PAN pages = pan to the center, VOL pages = toggle the mute (v1.4.5),
+                                 -- SND pages = toggle the send 0 <-> 100% (v1.4.8)
 
-local tick, seen, cur, connected, loaded = 0, 0, 13, false, false   -- boots showing the VOL page
+local tick, seen, cur, connected, loaded = 0, 0, 13, false, false  -- boots showing VOLUME A (page 13, the picker's bottom-left cell)
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local last, names, cols, vhi = {}, {}, {}, {}
-local dupSig = nil                                   -- the L17 corruption warning: the duplicate-label\r
-                                                    -- signature already logged (nil = none yet); the labels are 4\r
-                                                    -- chars, so two tracks sharing a prefix look the same -- the\r
-                                                    -- log says "suspected", never "is"\r
+local mutd = {}                                       -- v1.4.5: the VOL pages' per-channel mute flags; a muted channel's cell prints "MUTE" instead of its name
+local dupSig = nil                                   -- the L17 corruption warning: the duplicate-label
+                                                    -- signature already logged (nil = none yet); the labels are 4
+                                                    -- chars, so two tracks sharing a prefix look the same -- the
+                                                    -- log says "suspected", never "is"
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
 
@@ -93,20 +123,120 @@ local function setv(p, v)
   return (pcall(function() p.value = v end))
 end
 
-local EROT = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }
--- E16 channel -> API index: the ONE physical order for EVERYTHING the MPC
--- enumerates 0..15 -- Q-Links (ql()) and tracks (prop/track/trackColour)
--- alike. FIELD-PROBED in two steps (post-v1.1.1): the identity probe put
--- beat 1 on E13 and beat 16 on E4, so the API enumerates its pages BOTTOM-UP:
--- index 0..3 belong on the E16's bottom row (E13-E16), each row above is the
--- next four, reading left to right. Row-wise pages (step sequencer, main)
--- read horizontally in natural order; the track pages follow the same order
--- (E13-E16 = tracks 1-4, E1-E4 = tracks 13-16), so the E16 grid has ONE
--- uniform meaning everywhere and any future page inherits it for free.
--- The old 90-degree rotation ({ 12, 8, 4, 0, ... }, verified against the
--- LCXL3 QLINK_ORDER) is the column-wise reference, kept in PROTOCOL.md.
+-- v1.4.0: ONE coordinate space, counted from the BOTTOM-left -- E16 channel
+-- k IS API index k (channel 0 = the bottom-left knob = its display cell and
+-- its ring; the stock launcher drives encoders and rings bottom-up like its
+-- encoder ids, the scene mirrors the cells). The old EROT mirror table (the v1.3.x display
+-- calibration) is gone. The API still enumerates its pages BOTTOM-UP
+-- (field-probed post-v1.1.1: index 0..3 = the bottom row, the next four
+-- above, reading left to right), which now matches the channel order
+-- exactly, so ql(), prop(), track() and trackColour() all use the channel
+-- index directly.
+-- bank B (v1.4.3): the resolved submix / return / master slots. ONE resolve
+-- per session (lazy, at the first bank-B access), straight from masterTracks
+-- -- but the slots are IDENTIFIED BY TYPE, never by index: the v1.4.1 fixed
+-- layout (0..7 submixes, 8..11 returns, 12..15 outputs) came from ONE probe
+-- and turned out PROJECT-DEPENDENT: with 27 normal tracks the outputs were
+-- not where the probe said (a field finding: the last two normal tracks sat
+-- in their place -- no fixed track count can hold).
+-- The types hold instead: returns = "Send", outputs = "Output" (both
+-- field-probed), submixes = "Submix" (assumed; IsTrackMaster() as the
+-- pcall-guarded fallback for unknown types). Normal tracks that spill into
+-- the table match nothing and are skipped, so ANY track count resolves.
+-- The counts are fixed on the device (09.12. field info: 8 submixes,
+-- 4 returns, 16 master/output tracks, Out 1/2..31/32): the scan keeps up
+-- to 16 outputs, the top row on VOL B shows the first four. Returns and
+-- outputs carry no sends (09.12. field info): slot() keeps their SND B
+-- channels dark, like the outputs' pan/sends everywhere.
+-- One compact layout dump rides along in the log -- if the counts ever come
+-- out wrong again it holds the exact indices, types and names.
+-- masterTracks is 0..127 (open-mpc api-reference); count it via
+-- GetCount()/SizeMasterTracks()/Count when the API offers them, else scan
+-- to the first empty slot (the table is an array)
+local SUBS, RETS, MASTS, bDone = {}, {}, {}, false
+local function resolveB(force)
+  if bDone and not force then return end
+  bDone = true
+  SUBS, RETS, MASTS = {}, {}, {}
+  local n = nil
+  pcall(function() n = mpc.tracks.masterTracks.GetCount() end)
+  if type(n) ~= "number" or n <= 0 then
+    pcall(function() n = mpc.tracks.SizeMasterTracks() end)
+  end
+  if type(n) ~= "number" or n <= 0 then
+    pcall(function() n = mpc.tracks.masterTracks.Count end)
+  end
+  if type(n) ~= "number" or n <= 0 then n = 128 end
+  if n > 128 then n = 128 end
+  local dump, seen = {}, false
+  for i = 0, n - 1 do
+    local ok, mt = pcall(function()
+      return mpc.tracks.masterTracks and mpc.tracks.masterTracks[i]
+    end)
+    if not ok or mt == nil then
+      if seen then break end          -- the array ended: nothing lives past the first hole
+    else
+      seen = true
+      local ty = nil
+      pcall(function() ty = mt.GetType and mt.GetType() or mt.Type end)
+      if type(ty) == "table" then ty = getv(ty) end
+      ty = tostring(ty or "?")
+      local nm = nil
+      pcall(function() nm = mt.Name end)
+      nm = tostring((type(nm) == "table" and getv(nm)) or nm or "?")
+      if #dump < 40 then
+        dump[#dump + 1] = i .. "=" .. ty .. "[" .. nm:gsub("%s", ""):sub(1, 4) .. "]"
+      end
+      if ty == "Send" and #RETS < 4 then RETS[#RETS + 1] = mt
+      elseif ty == "Output" and #MASTS < 16 then MASTS[#MASTS + 1] = mt
+      elseif ty == "Submix" and #SUBS < 8 then SUBS[#SUBS + 1] = mt
+      elseif ty ~= "Send" and ty ~= "Output" and #SUBS < 8 then
+        local isM = false              -- unknown type: ask the API before giving up
+        pcall(function()
+          isM = mpc.tracks.IsTrackMaster and mpc.tracks.IsTrackMaster(nm)
+        end)
+        if isM == true then SUBS[#SUBS + 1] = mt end
+      end
+    end
+  end
+  log("bank B masterTracks (" .. n .. " slots): " .. table.concat(dump, " "))
+  log(string.format("bank B: %d submixes, %d returns, %d masters resolved",
+    #SUBS, #RETS, #MASTS))
+  if #MASTS > 4 then
+    log(string.format("bank B: %d outputs resolved -- the top row shows the first 4", #MASTS))
+  end
+  if #SUBS == 0 then
+    log("bank B: no submix resolved -- send the layout line above")
+  end
+end
+-- the track object behind E16 channel k (0-based) on the CURRENT page
+local function slot(k)
+  local d = pgd(cur)
+  local j = k                             -- one space: channel k = API index k (bottom-up)
+  if d.bank ~= 2 then
+    local ok, t = pcall(function() return mpc.tracks.normalTracks[j] end)
+    return ok and t or nil
+  end
+  resolveB()
+  if j < 8 then return SUBS[j + 1]         -- the bottom two rows: the submixes
+  elseif j < 12 then
+    -- returns have volume and pan but NO sends (09.12. field info): the
+    -- SND B pages leave the third row dark, like the outputs
+    if d.prop and d.prop:sub(1, 4) == "Send" then return nil end
+    return RETS[j - 7]                       -- the third row: the returns
+  end
+  -- the top row: the first 4 outputs, on VOLUME B (volume) and PAN B (pan;
+  -- v1.4.4 field request: the master outs were missing on PAN B while VOL B
+  -- had them -- the v1.3.1 "masters have no pan" was an
+  -- assumption, never probed; the pcall-guarded write stays safe either
+  -- way). SEND B keeps them dark: outputs carry no sends (field-probed).
+  if d.master or d.prop == "Pan" then return MASTS[j - 11] end
+  return nil                                 -- SEND B: the output channels stay dark
+end
 local function prop(i, name)
-  local ok, p = pcall(function() return mpc.tracks.normalTracks[EROT[i + 1]][name] end)
+  local t = slot(i)
+  if t == nil then return nil end
+  local ok, p = pcall(function() return t[name] end)
   if ok then return p end
   return nil
 end
@@ -145,6 +275,7 @@ end
 -- property stays as a fallback. Called with the track name, not an index.
 local function trackColour(i)
   local c
+  if slot(i) == nil then return 0 end      -- no object behind this channel (a bank-B slot that did not resolve): dark
   local n = getv(prop(i, "Name"))
   if type(n) == "string" and n ~= "" then
     local ok, tc = callm(mpc.tracks, "GetTrackColour", n)
@@ -217,8 +348,7 @@ local lastTurn = nil        -- the last turned Q-Link: the E16 title shows its v
 local qdbg2At = -100        -- log throttle: the full-value diagnostic of the title slot
 
 local function ql(i)
-  local ai = (type(i) == "number" and i >= 0 and i <= 15) and EROT[i + 1] or i
-  local ok, q = pcall(function() return mpc.controlSurface.qlinks[ai] end)
+  local ok, q = pcall(function() return mpc.controlSurface.qlinks[i] end)  -- one space: channel = API index
   if ok then return q end
   return nil
 end
@@ -237,7 +367,7 @@ local qsN, qsNext = 0, 0    -- pending re-pushes of the Q-page state (after a pa
 -- CamelCase themselves (Ch I, ChDr, Vol); CHORUS (like LOOP)
 -- stays spelled out in the title. By-name matching and the
 -- journal keep the RAW TargetName.
-local SUBS = {
+local SUBST = {
   { "time correct", "Tc" }, { "time division", "Td" },
   { "vertical", "V" }, { "horizontal", "H" }, { "loop", "8" }, { "time", "T" },
   { "start", "St" }, { "end", "E" }, { "plugin", "P" }, { "macro", "M" },
@@ -258,7 +388,7 @@ local SUBS = {
   { "global", "Glb" },
 }
 local TITLES = {}                                    -- same words, but LOOP, CHORUS, TRACK and OSC stay spelled out
-for _, kv in ipairs(SUBS) do
+for _, kv in ipairs(SUBST) do
   if kv[1] ~= "loop" and kv[1] ~= "chorus" and kv[1] ~= "track" and kv[1] ~= "osc" then TITLES[#TITLES + 1] = kv end
 end
 local function shortname(s, sub)
@@ -285,7 +415,7 @@ local function shortname(s, sub)
   end
   return table.concat(out)
 end
-local function subname(s) return shortname(s, SUBS) end    -- compact slot labels
+local function subname(s) return shortname(s, SUBST) end   -- compact slot labels
 local function titlename(s) return shortname(s, TITLES) end -- title: spaces kept, LOOP stays
 
 -- Track-scoped parameters report their TargetName as "Track Name (Param)"
@@ -625,8 +755,8 @@ local function sendFullValue(k, fresh)                  -- the full value text (
   -- stream storm mid-turn), but it is exactly what made the TITLE lag
   -- the encoder text: the 4-char cut rides every detent, the stream
   -- came 200 ms later at best, and the E16's anti-flutter hold bridged
-  -- the gap with the OLD value (the user: "den titel text nicht dem
-  -- encoder text hinterherhinken"). A fresh send bypasses the rate
+  -- the gap with the OLD value (a field report: the title must never
+  -- lag behind the encoder text). A fresh send bypasses the rate
   -- limit -- the wire rules stay: the stream rides a LONE drip-free
   -- tick, the pend flush picks it up within a tick or two
   if wireCC > 0 or (not fresh and tick - (Q.qvalAt[k] or -1000) < 10) then -- ONLY on an empty wire, at most once every 200 ms (a fresh text goes out as soon as the wire is free)
@@ -1094,7 +1224,7 @@ end
 local function applyToggle(k)                           -- an E16 encoder push on the Q page: toggle a boolean
   if popupOpen() then return end
   if type(k) ~= "number" or k < 0 or k > 15 then return end
-  if Q.qasg[k] == false then return end               -- an unassigned Q-Link: a push is quatsch too
+  if Q.qasg[k] == false then return end               -- an unassigned Q-Link: a push is meaningless too
   local q = ql(k)
   if not q then return end
   local vs = qval(q, k):gsub("^%s+", ""):gsub("%s+$", ""):lower()
@@ -1141,8 +1271,9 @@ end
 local function readValues()                          -- true if any of the 16 values changed
   if cur == QPAGE then return false end
   local changed = false
-  local name = PAGES[cur]
-  if not name or name == "" then return false end
+  local d = pgd(cur)
+  if not d.prop then return false end
+  local name = d.prop
   for i = 0, 15 do
     local x = q(getv(prop(i, name)))
     if x ~= last[i] then last[i] = x; changed = true end
@@ -1152,9 +1283,20 @@ end
 
 local function readNames()
   local changed = false
+  local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: the VOL pages carry the mute state in their labels
   for i = 0, 15 do
     local l = label(getv(prop(i, "Name")))
     local c = trackColour(i)
+    if isVol then
+      -- the Mute property is boolean (api dump); an externally changed mute
+      -- must repaint the label, so it participates in the change detection
+      local mv = getv(prop(i, "Mute"))
+      local mm = mv == true or mv == 1
+      if mm ~= (mutd[i] == true) then
+        mutd[i] = mm or nil
+        changed = true
+      end
+    end
     if l ~= names[i] or c ~= cols[i] then
       if c ~= cols[i] then
         log(string.format("track %d colour #%06X", i + 1, c))
@@ -1197,9 +1339,10 @@ end
 local function sendState()                           -- the current page, as CC value/name/colour/text
   if cur == QPAGE then sendQState() return end
   if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
+  local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: a muted channel prints "MUTE", not its name
   for i = 0, 15 do
     sendVal(i, last[i] or 0)
-    sendName(i, names[i] or "    ")
+    sendName(i, isVol and mutd[i] and "MUTE" or names[i] or "    ")
     local c = cols[i] or DEFCOL
     cc(i, CCR0,     ((c >> 16) & 255) >> 1)
     cc(i, CCR0 + 1, ((c >> 8)  & 255) >> 1)
@@ -1208,8 +1351,8 @@ local function sendState()                           -- the current page, as CC 
 end
 
 -- NATIVE Q-LINK CC BINDING (v1.1.1): the ONLY turn path. AddInfiniteCCToQLink
--- binds encoder k's value-lo CC (channel k, CC 11) to the Q-Link slot the E16 ring
--- displays (EROT), and the MPC decodes the byte as a signed delta (1..63 cw,
+-- binds encoder k's value-lo CC (channel k, CC 11) to Q-Link slot k (one
+-- coordinate space since v1.4.0: the channel IS the API index), and the MPC decodes the byte as a signed delta (1..63 cw,
 -- 65..127 ccw, 64 neutral, 1:1 on the slot scale). Field-proven 08.12.: (a)
 -- defaults only, NO SetQLinkFineAdjust / SetInfiniteCCMagnitude calls anywhere
 -- (they broke ccw), (b) a bound CC still reaches HandleMIDICC, so it must not be
@@ -1235,7 +1378,7 @@ local function bindNative(on)
   local okAll = true
   for ch = 0, 15 do
     local ok
-    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, EROT[ch + 1])
+    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, ch)  -- one space: channel ch = Q-Link ch
     else ok = callm(q, "RemoveInfiniteCCToQLink", ch, CCLO) end
     if not ok then okAll = false end
   end
@@ -1276,9 +1419,7 @@ local SETTER = { Pan = "SetPan", Send1 = "SetSend1", Send2 = "SetSend2", Send3 =
 local dbg, dbgMsg = 0, 0
 
 local function track(k)
-  local ok, t = pcall(function() return mpc.tracks.normalTracks[EROT[k + 1]] end)
-  if ok then return t end
-  return nil
+  return slot(k)                    -- bank-aware since v1.3.0: bank A slots come from normalTracks, bank B from the resolved submix/return/master slots
 end
 
 -- Volume works through the property. For pan and the sends the property write did not reach the engine on the MPC:
@@ -1306,10 +1447,101 @@ local function applySet(k, x)
     if CFG.debug and dbgMsg < 40 then dbgMsg = dbgMsg + 1; log("SET ignored: a popup is open") end
     return
   end
-  local name = PAGES[cur]
-  if not name or name == "" or cur == QPAGE then return end  -- empty entries: placeholder/free pages
-  local pr = write(k, name, x / FULL)
+  local d = pgd(cur)
+  if not d.prop or d.q then return end     -- empty entries: placeholder/free pages
+  if d.bank == 2 and not d.master and d.prop ~= "Pan" and k >= 12 then return end  -- the outputs sit on the TOP row (channels 13-16): volume on VOL B, pan on PAN B (v1.4.4), SEND B stays dark
+  local pr = write(k, d.prop, x / FULL)
   if pr then last[k] = q(getv(pr)) end   -- the read-back is what the MPC really holds: no echo
+end
+
+-- v1.4.5, the encoder PRESS on the value pages (field request, 09.12.: a
+-- pan press snaps that channel's pan to the center, a volume press
+-- toggles its mute):
+--   * PAN A / PAN B: the pressed channel's pan snaps to the center. The ring
+--     follows at once (the value push lands while the E16's own echo window
+--     is idle: a press sends no turn). An unassigned channel simply does
+--     nothing -- write() is fully pcall-guarded either way.
+--   * VOL A / VOL B: the pressed channel's mute TOGGLES (press again
+--     unmutes; the first press is the activating one, a one-way mute would
+--     leave no way back from the E16). A muted channel's cell prints "MUTE"
+--     instead of its 4-char name, so the state is visible on the grid; the
+--     real name stays in names[] (the L17 duplicate detector reads that).
+--     Mute is boolean on the API (dump: Mute type=boolean, SetMute/GetMute
+--     exist on every normal AND master track); the setter takes the boolean
+--     like SetPan takes its number, and the property write rides along as
+--     the fallback -- the same two-path write the pan/sends already use.
+local function applyCenter(k)                     -- a PAN-page press: pan to the center
+  if popupOpen() then return end
+  if type(k) ~= "number" or k < 0 or k > 15 then return end
+  local d = pgd(cur)
+  if not d.prop or d.q or d.prop ~= "Pan" then return end
+  local pr = write(k, "Pan", 0.5)
+  if pr then
+    last[k] = q(getv(pr))
+    sendVal(k, last[k])               -- snap the E16's ring to the center
+  end
+  if CFG.debug and dbg < 300 then
+    dbg = dbg + 1
+    log(string.format("press centers pan, channel %d (page %d)", k + 1, cur))
+  end
+end
+
+local function applyMute(k)                       -- a VOL-page press: toggle the channel's mute
+  if popupOpen() then return end
+  if type(k) ~= "number" or k < 0 or k > 15 then return end
+  local d = pgd(cur)
+  if not d.prop or d.q or d.prop ~= "Volume" then return end
+  local t = track(k)
+  if t == nil then return end          -- a dark channel (unresolved slot): nothing to mute
+  local mv = getv(prop(k, "Mute"))     -- the property first, like every other read here
+  if mv ~= true and mv ~= 1 then
+    local okg, g = callm(t, "GetMute")
+    if okg then mv = g end
+  end
+  local nm2 = not (mv == true or mv == 1)   -- unreadable state: the press still mutes (it must do something)
+  callm(t, "SetMute", nm2)
+  setv(prop(k, "Mute"), nm2)
+  mutd[k] = nm2 or nil
+  sendName(k, nm2 and "MUTE" or (names[k] or "    "))   -- the cell shows the state at once
+  if CFG.debug and dbg < 300 then
+    dbg = dbg + 1
+    log(string.format("press toggles mute, channel %d -> %s (page %d)", k + 1, nm2 and "on" or "off", cur))
+  end
+end
+
+-- v1.4.8, field request, 09.12.: a send press toggles between 0% and 100%;
+-- any value above 0 goes to 0 first, and from 0 the press bounces to 100%
+-- and back:
+--   * SND A / SND B: the pressed channel's send TOGGLES between 0% and 100%.
+--     Any value above 0 goes to 0; from 0 the press goes to 100%; press
+--     again and it is back at 0 -- there is NO memory of the old value, the
+--     pair 0 <-> 100% is the whole state, exactly the requested toggle. The
+--     ring snaps at once, like the pan press (a press sends no turn, so the
+--     E16's echo window is idle). Dark channels (the returns on SND B's
+--     third row, the outputs on its top row) have no slot behind them:
+--     track(k) is nil and the press dies right here without a send.
+local function applySendToggle(k)                -- an SND-page press: toggle the send 0 <-> 100%
+  if popupOpen() then return end
+  if type(k) ~= "number" or k < 0 or k > 15 then return end
+  local d = pgd(cur)
+  if not d.prop or d.q or d.prop:sub(1, 4) ~= "Send" then return end
+  if track(k) == nil then return end           -- a dark channel (a return/output has no sends)
+  local v = getv(prop(k, d.prop))              -- the property first, like every other read here
+  if type(v) ~= "number" then                  -- unreadable: the getter is the fallback, like applyMute's mute read
+    local okg, g = callm(track(k), "Get" .. d.prop)
+    if okg then v = g end
+  end
+  local nv = q(v) > 0 and 0 or FULL            -- >0 -> 0%, 0 -> 100%
+  local pr = write(k, d.prop, nv / FULL)
+  if pr then
+    last[k] = q(getv(pr))                      -- the read-back is what the MPC really holds: no echo
+    sendVal(k, last[k])                        -- snap the E16's ring to the new value
+  end
+  if CFG.debug and dbg < 300 then
+    dbg = dbg + 1
+    log(string.format("press toggles send, channel %d -> %d%% (page %d)",
+        k + 1, math.floor((last[k] or nv) / FULL * 100 + 0.5), cur))
+  end
 end
 
 -- ---------------------------------------------------------------- receive
@@ -1349,6 +1581,10 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         return
       elseif ccnum == CCPRESS then
         if cur == QPAGE then applyToggle(value) end
+        local d = pgd(cur)              -- v1.4.5/8: the press acts on the value pages too
+        if d.prop == "Pan" then applyCenter(value)
+        elseif d.prop == "Volume" then applyMute(value)
+        elseif d.prop and d.prop:sub(1, 4) == "Send" then applySendToggle(value) end
         return
       end
     end
@@ -1396,13 +1632,14 @@ function S.HandleTimer()
       connected = false
       log("E16 gone")
     end
-    if CFG.debug and tick % 500 == 0 then              -- LOG-DIÄT: heartbeat only every 10 s
+    if CFG.debug and tick % 500 == 0 then              -- log diet: heartbeat only every 10 s
       log(string.format("link: connected=%s page=%d sent=%d failed=%d", tostring(connected), cur, sent, sentFail))
     end
     if not connected then return end
-    if tick % 50 == 0 then cc(15, CCBEAT, 1) end    -- keepalive: resets the E16's "NO MPC" idle alarm (on the
-    -- Q page nothing else is sent while idle); a dead output port now shows as
-    -- a permanent NO MPC instead of a healthy-looking link
+    if tick % 50 == 0 then cc(15, CCBEAT, 1) end    -- keepalive: resets the E16's "NO MPC" idle alarm; a dead
+    -- output port now shows as a permanent NO MPC instead of a healthy-looking
+    -- link. On the Q page the only other idle traffic is the 2.5 s heal sweep
+    -- (pollQ), which re-pushes identical slots -- nothing value-driven moves
     if cur == QPAGE then
       pollQ()
       return
@@ -1456,8 +1693,8 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.2.1 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
-      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire)"
+  log("mixer v1.4.8 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker)"
       .. " loaded; waiting for the E16 (heartbeat)")
 end
 

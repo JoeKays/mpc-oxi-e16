@@ -25,6 +25,7 @@ function M.new(cfg)
     for led = 1, 16 do m.ring[i][led] = { 0, 0, 0 } end
   end
   m.nshow = 0
+  m.pg = cfg.page or 1        -- the launcher's page state (g_page): the launcher boots on page 1
 
   local env = H.loadenv()
   env.print = function(s) m.logs[#m.logs + 1] = tostring(s) end
@@ -49,7 +50,14 @@ function M.new(cfg)
       m.ctlsets[#m.ctlsets + 1] = { id = id, t = t }
       return true
     end,
-    getPage = function() return cfg.page or 1 end,
+    -- l_controller_setPage: validates 1..g_pages (the scene has 16), then
+    -- rt_show_page: moves the state and fires page.onPageChange
+    -- synchronously, always -- even to the same page
+    setPage = function(p)
+      if p >= 1 and p <= 16 then m.showpage(p) end
+      return true
+    end,
+    getPage = function() return m.pg end,
   }
   env.page = {
     setTitle = function(s)
@@ -96,11 +104,20 @@ function M.new(cfg)
 
   -- ------------------------------------------------------------- driving
   function m.oninit() env.page.onInit() end
+  -- the launcher's own page switch (Shift+push encoder N = page N, a
+  -- picker press): rt_show_page moves the state first, then fires
+  -- page.onPageChange(prev, page) synchronously (unvalidated, like the
+  -- firmware -- the launcher's show_page path passes the raw enc+1)
+  function m.showpage(p)
+    local prev = m.pg
+    m.pg = p
+    env.page.onPageChange(prev, p)
+  end
   function m.ticks(n)
     for _ = 1, n do env.system.update() end
   end
   function m.oncc(ch, cc, val) env.midi.onCC(0, ch, cc, val) end
-  function m.page(p) m.oncc(15, 99, p - 1) end
+  function m.page(p) m.oncc(15, 99, p - 1) end  -- the MPC commands a page: CC 99 moves the script view only (no launcher state)
   function m.setvalue(ch, x)
     m.oncc(ch, 10, x >> 7)
     m.oncc(ch, 11, x & 127)

@@ -1,5 +1,507 @@
 # Changelog
 
+## v1.2.2
+
+*(Released 09.12.2026. Bundles the internal v1.3.0..v1.4.8 line.)*
+
+> Deploy BOTH sides: `script/e16mixer.lua` on the E16 (disk mode + launcher reload)
+> AND the signed MPC pair `OXIE16.lua` + `OXIE16.ini` (build_sign flow,
+> then restart the MPC script service). The MPC boot banner reads
+> `mixer v1.4.8 V119`. The launcher firmware stays stock (v119,
+> RT_MAX_PAGES 16) -- no firmware update is needed. A half deploy mixes
+> the page layouts (the E16 prints pages the MPC no longer answers).
+
+### Added
+- **Bank B (v1.3.0..v1.4.3):** a second bank of pages drives the
+  project's submixes, returns and outputs, resolved by track TYPE at
+  first use (any track count; the resolve logs its numbers). VOL B:
+  submix volumes (returns third row, outputs top row). PAN B: their pans
+  (outputs included, v1.4.4). SND B1-4: the submix sends -- returns and
+  outputs carry no sends and stay dark there.
+- **Encoder press actions (v1.4.5/v1.4.8):** a press pans that channel to
+  the center (PAN A/B, the ring snaps to the seam at once), toggles the
+  channel's mute (VOL A/B, the cell prints `MUTE`), or toggles a send
+  between 0% and 100% (SND A/B: any value above 0 goes to 0, from 0 it
+  goes to 100%, no old-value memory). Presses on dark channels and with a
+  popup open do nothing; press-and-hold + turn stays the fine adjust and
+  never presses.
+- **The comfort page layout (v1.4.7):** read from the bottom-left: VOL A,
+  VOL B, (spare), QLNK; above that PAN A, PAN B, (two spares); the sends
+  on the two top rows (SND A1-4 below SND B1-4). The page map lives in
+  BOTH files (`@scene pages` + PNAME in the scene, `PAGES` in the MPC
+  script) and the picker prints exactly this map: every label sits above
+  the knob that opens it.
+
+### Changed
+- **The channel model (v1.4.6):** channel 1 is the BOTTOM-LEFT knob on
+  every page. The launcher's encoder ids count top-down; the scene flips
+  them through one self-inverse table (FLIP), so turning the bottom-left
+  knob moves Track 1 and the ring lights around THAT knob. Shift+push
+  opens the page printed above the knob, directly -- the v1.4.4 page
+  redirect is gone (it patched the wrong layer).
+- Boot lands on VOL A (page 13); the scene enforces it, so a launcher
+  restart cannot park the mixer on a live page.
+
+### Fixed
+- Bank-B slots resolve by track type, not fixed indices (v1.4.1/v1.4.3:
+  project-dependent master-track layouts), the display/ring mirror
+  corrections of v1.3.2/v1.4.2, the picker printing the real page map
+  (v1.3.0's `@scene pages` bug), and the outputs' pan and volume on
+  their PAN B/VOL B channels (v1.4.4).
+
+### Known issues
+- MPC platform bug (LIMITATIONS L17): moving a track ACROSS a mixer page
+  boundary corrupts the engine's runtime slot table; reload the project
+  (or restart the MPC script service) after such a move. The script logs a
+  warning when it sees the duplicate-label signature.
+- Returns and outputs have no sends on the device (LIMITATIONS L18):
+  their SND B cells stay dark by design.
+
+## v1.4.8 (09.12.2026)
+
+> **BOTH SCRIPTS:** the press gate moved. The scene now sends CC 127 on
+> every LIVE page (only the dark pages stay silent), and the MPC gains the
+> send action -- deploy the new `script/e16mixer.lua` (disk mode + launcher
+> reload) AND a fresh `build/OXIE16.lua` (build_sign flow, then restart the
+> MPC service). The boot banner reads `mixer v1.4.8 V119`. A half deploy
+> leaves the feature dark (an old MPC ignores the send press; a new MPC
+> without the new scene gets no press on the SND pages at all) -- no wrong
+> data anywhere, but do both.
+
+### Added
+- **The SND pages' press toggles the send between 0% and 100% (field
+  request, 09.12.: a send press toggles between 0% and 100%, any value
+  above 0 goes to 0 first, and from 0 the press bounces to 100% and
+  back).** Any value above 0 goes to 0,
+  from 0 the press goes to 100%, the next press is back at 0 -- no memory
+  of the old value, the pair 0 <-> 100% is the whole state. The ring snaps
+  at once (the same immediate push as the pan press; a press sends no
+  turn, so the E16's echo window is idle). Dark channels stay inert: the
+  returns (SND B's third row) and the outputs (its top row) carry no
+  sends, the press dies at the slot guard.
+  - `src/OXIE16.lua`: `applySendToggle` (the property first, the
+    `GetSendN()` fallback, the two-path `write()` every other value write
+    uses), press dispatch on `Send1..4`, banner v1.4.8. The heartbeat
+    comment now admits the 2.5 s heal sweep as the other idle traffic on
+    the Q page (it claimed "nothing else is sent while idle").
+  - `script/e16mixer.lua`: `onEncoderRelease` sends the press on every
+    live page (`not dead(pg)`); the dark pages alone keep it silent -- the
+    MPC decides by page what it does.
+
+### Tests
+- test_mpc: the SND A toggle cycle (a turn to 49%, then press -> 0 ->
+  100% -> 0%, `SetSend1` counted, ring pushes 0 and 16383), the SND B
+  submix toggle, and the dark rows' inertness; the old "presses on the
+  sends do nothing" test now covers only the dark probes (a return, a
+  dark VOL channel, a popup). mock_mpc counts the `SetSendN` calls.
+- test_e16: the SND A1 probe now expects CC 127 (count 5); the dead page
+  stays silent.
+
+## v1.4.7 (09.12.2026)
+
+> **BOTH SCRIPTS:** the page table moved, and it lives in BOTH files -- the
+> scene's `@scene`/PNAME picker print and the MPC's `PAGES` descriptors must
+> stay in sync (the MERKSATZ: two places). Deploy the new
+> `script/e16mixer.lua` (disk mode + launcher reload) AND a fresh
+> `build/OXIE16.lua` (build_sign flow, then restart the MPC service). The
+> boot banner reads `mixer v1.4.7 V119`. A HALF deploy mixes the layouts:
+> the E16 would print the new pages while the MPC still answers CC 99 with
+> the old ones -- every page but VOL/VOL B would show the wrong data.
+
+### Changed
+- **The comfort page order (field request, 09.12.: keep the bottom row
+  VOL A, VOL B, dark and Q-Links, put PAN A / PAN B on the second row,
+  and move the sends up onto the two TOP rows).** Read from the bottom-left:
+  13 VOL A, 14 VOL B, 15 dark, 16 QLNK; above that 9 PAN A, 10 PAN B,
+  11-12 dark; the sends moved UP to the two top rows: 5-8 SND A1-4,
+  1-4 SND B1-4. The CHANNELS did not move one bit: channel 1 stays the
+  bottom-left knob on every page (the v1.4.6 FLIP/CELL mapping is
+  untouched) -- only the page numbers changed their content.
+  - `script/e16mixer.lua`: `@scene pages` + `PNAME` (both, in sync),
+    P_SND/P_PAN/PPANB/PSNDB/QPAGE = 5/9/10/{1..4}/16, `dead(p)` now the
+    three spare cells 11, 12, 15. Boot: the scene now forces VOL A itself
+    (the launcher boots g_page 1, and page 1 is a LIVE page now, SND B1).
+  - `src/OXIE16.lua`: the `PAGES` descriptors in the new order, QPAGE 16,
+    the boot page stays 13, banner `mixer v1.4.7 V119`.
+- The press routing, mute/pan-center actions, flash bits, Q-Link binding
+  and all wire constants are page-agnostic or constant-keyed: no behavior
+  change beyond which page number carries which content.
+
+### Tests
+- test_mpc and test_e16 renumbered to the new pages (Q 16, PAN A 9,
+  PAN B 10, SND A1 5, SND B1 1, dark 11). The landing test now checks the
+  bottom-right knob (e.id 16) for QLNK and a PAN-row spare (e.id 11) for
+  the dark landing; the boot stays 13.
+
+## v1.4.6 (09.12.2026)
+
+> **SCENE ONLY:** the model correction lives entirely in
+> `script/e16mixer.lua` (FLIP at turn/press/ring, the S redirect removed);
+> `src/OXIE16.lua` is untouched, so deploy the scene alone (disk mode +
+> launcher reload) -- but if v1.4.4/v1.4.5 have not gone out yet, this
+> deploy carries all three sections at once (both scripts, MPC service
+> restart after the E16 reload). The boot banner still reads whatever
+> MPC build is deployed; the scene prints its own v1.4.6 note.
+
+### Changed -- the model correction
+- **The launcher's encoder ids run TOP-DOWN; the mixer counts channels
+  from the BOTTOM-left (field request, 09.12.: the mixer was counting
+  top-down again; count from the bottom-left on every page, as asked
+  many times before).** Channel 1 = the bottom-left knob = e.id 13; the ring chain
+  position k sits at knob e.id k; the display grid draws top-down (cell
+  1 = top-left). The scene now owns the whole mapping through FLIP, one
+  self-inverse vertical flip used in both directions:
+  - `onEncoderTurn` flips `e.id` through FLIP before anything else --
+    turning the bottom-left knob moves Track 1, on EVERY page (volume,
+    pan, sends, Q-Links).
+  - `onEncoderPress/Release` flip the press id the same way -- a press
+    on the bottom-left knob is channel 1's mute/pan-center/Q-toggle.
+  - `paintRing` draws channel c's ring at chain position `FLIP[c]` --
+    the ring lights around the knob you turned, not the one above it.
+    Flash bits (CC 96-98) stay channel-keyed and follow automatically.
+  - The ring-less fallback (`leds.updateByIndex`) flips too; the display
+    cells keep `CELL` (= the same table) and the labels already read
+    from the bottom-left.
+- **The v1.4.4 page redirect (S/exp) is GONE.** It patched the wrong
+  layer: with top-down ids, the picker's top-down print already sits at
+  its top-down knob, so the label printed above a knob IS the page that
+  knob opens -- bottom-left opens VOL A directly, top-right opens QLNK.
+  `onPageChange` now just paints the landing and announces it on CC 99;
+  no hop, no expected flag, no ping-pong to guard.
+- The evidence, six field findings that all said the same thing: the
+  EROT-era "encoder 13 is actually 1" (confirmed "final" then), the
+  v1.3.2 report that the encoders counted bottom-left while the LEDs
+  counted top-left (the FLIP worked, the identity did not), the v1.4.1
+  report that the counting starts top-left, the v1.4.2 "the order is
+  broken" (the CELL mirror patched the display), the v1.4.4 picker
+  print, and today's report that the mixer counted top-down again. The
+  v1.4.0 "ONE coordinate space" (channel = e.id) was the regression;
+  v1.4.2's CELL and v1.4.4's S were compensations on the wrong layers.
+
+### Tests
+- test_e16 drives the bottom-left knob by its true id everywhere (turn
+  e.id 13, press id 29); a press on the top-right knob (id 20) now
+  asserts channel index 15. The ring helpers assert channel c's ring at
+  chain FLIP[c], the fallback test expects chain 13. The two redirect
+  tests became landing tests: pages stay where the launcher puts them
+  (boot 13, e.id 13 = VOL A, e.id 4 = QLNK, e.id 1 dark and inert, a
+  picker press opens exactly the printed page, one announce per landing).
+
+## v1.4.5 (09.12.2026)
+
+> **BOTH SCRIPTS:** the press now acts on the value pages too, so deploy the
+> new `script/e16mixer.lua` (disk mode + launcher reload) AND a fresh
+> `build/OXIE16.lua` (build_sign flow, then restart the MPC service). The
+> boot banner reads `mixer v1.4.5 V119`. If v1.4.4 has not gone out yet,
+> this deploy carries both sections at once.
+
+### Added
+- **The encoder press acts on the mixer pages (field request, 09.12.: a
+  pan press snaps that channel's pan to the center, a volume press
+  toggles its mute).**
+  - **PAN A / PAN B:** a press pans that channel to the center; the value
+    push snaps the ring to the top seam at once. Dark channels do nothing.
+  - **VOL A / VOL B:** a press TOGGLES that channel's mute (press again to
+    unmute -- a one-way mute would leave no way back from the E16). A muted
+    channel's cell prints `MUTE` instead of its 4-char name: the label
+    returns on unmute, an unmute on the MPC itself repaints within half a
+    second (the name poll), and the L17 duplicate detector keeps reading
+    the real names. The mute rides the same two-path write as the pan
+    (SetMute + the boolean Mute property, both pcall-guarded); VOL B
+    reaches the submixes, the returns and the 4 outputs.
+  - **Fine mode stays a fine mode:** a press+hold+turn never sends a press
+    (the qpt guard now arms on every page, not just the Q page), and the
+    sends and dark pages keep their press silent.
+
+### Tests
+- mock_mpc models the boolean Mute property with SetMute/GetMute on every
+  track (normal, submix, return and output alike).
+- New MPC tests: the VOL press toggles (SetMute, the MUTE label, the name
+  back on unmute); a muted channel keeps printing MUTE across a page round
+  trip and an external unmute repaints; the PAN press centers (SetPan 0.5,
+  the ring push 8192); VOL B presses mute submixes and outputs; send pages,
+  dark channels and popups ignore the press.
+- New E16 tests: a press on VOL A / PAN A / VOL B / PAN B sends CC 127 with
+  the channel index; a held fine turn does not; send and dead pages stay
+  silent. The Shift+push redirect test now expects the PAN B press.
+
+## v1.4.4 (09.12.2026)
+
+> **BOTH SCRIPTS:** deploy the new `script/e16mixer.lua` (disk mode +
+> launcher reload) AND a fresh `build/OXIE16.lua` (build_sign flow, then
+> restart the MPC service -- the E16 reboots first, the service restart
+> follows, as ever). The boot banner reads `mixer v1.4.4 V119`. The
+> launcher firmware stays STOCK (RT_MAX_PAGES 16 the only exception, as
+> since v119). This release also carries the never-deployed MPC-side work:
+> v1.4.3 (bank B resolved BY TYPE) and the v1.4.3a send fix (the Q-page
+> full streams only leave on an empty wire).
+
+### Changed
+- **The pages follow the picker (field finding, 09.12.: Shift at the
+  bottom-left must reach what sits at the bottom-left).** The stock
+  launcher prints page N at the top-down picker cell N while its knobs
+  count bottom-up, so the page table now reads like the printed picker:
+  1-3 dark, 4 QLNK (top-right cell), 5-8 SND B1-4, 9-12 SND A1-4,
+  13-16 VOL A / VOL B / PAN A / PAN B (the bottom row), boot on 13 (VOL A).
+  The picker overview, the mixer grid and the knob layout all read from
+  the bottom-left now -- internally invisible: the titles show names,
+  never numbers, and the MPC only ever sees final page numbers.
+- **The Shift+push redirect: the knob under a printed picker label opens
+  exactly that label.** A launcher page switch lands on page N at knob N
+  (bottom-up ids); the scene hops every unannounced landing through `S`,
+  the self-inverse vertical flip (`S[1] = 13`: the bottom-left knob opens
+  VOL A, the label printed above it; the top-right knob opens the Q-Links).
+  The hop announces itself in an expected flag before `controller.setPage`
+  (which fires `onPageChange` synchronously), so the landing is consumed
+  and nothing ping-pongs -- `S` being an involution, an unannounced second
+  hop would oscillate forever. A press with the picker open runs the same
+  launcher path and gets the same treatment. CC 99 carries the FINAL page:
+  the redirect runs synchronously inside `onPageChange`, before the
+  announce. The old behaviour survives on a pre-V119 launcher (no
+  `setPage`): the landing stays as the launcher set it.
+
+### Fixed
+- **PAN B shows and pans the first 4 master outs (field finding, 09.12.:
+  the master outs were still missing on PAN B while VOL B had them).** The
+  v1.3.1 note "masters have no pan or sends" was half an assumption: the
+  no-sends half is field-probed (the SND B pages keep the return and
+  output channels dark, unchanged), the no-pan half was never probed and
+  the field asks for the outs on PAN B. slot() now routes the top row to
+  the first 4 outputs on VOLUME B AND PAN B, and the applySet guard opens
+  for PAN B; SND B stays dark. The write stays pcall-guarded either way
+  (a bus without a Pan property simply does not move).
+
+### Tests
+- mock_e16 models the launcher's page controller: `controller.setPage`
+  (validated, fires `onPageChange` synchronously, always -- even to the
+  same page) and `m.showpage(p)` (the launcher's own `show_page` path:
+  Shift+push and picker press). `getPage` reports the live state; the
+  launcher boots on page 1.
+- New E16 tests: the boot hops to page 13; Shift+push knob 1 -> VOL A,
+  knob 16 -> QLNK, knob 13 -> the dark page 1 (and a turn there sends
+  nothing); a same-page landing stays put; no ping-pong after a hop; CC 99
+  carries the final page; a picker press opens the label printed above
+  the knob. MPC tests renumbered to the new table (Q entry 4, PAN A 15,
+  VOL B 14, PAN B 16, SND B1 5); the PAN B test now asserts output 1's
+  SetPan, the SND B test locks the outputs' send channels dark as well.
+
+## v1.4.3 (09.12.2026)
+
+> **MPC SCRIPT ONLY:** the E16 scene (`e16mixer.lua`) and the launcher
+> firmware are unchanged -- deploy just `build/OXIE16.lua` (build_sign
+> flow) and restart the MPC service. The boot banner now reads
+> `mixer v1.4.3 V119` (the "V120" name is finally gone with it).
+
+### Fixed
+- **bank B identifies its slots BY TYPE, never by index (field finding,
+  09.12.: PAN B had everything but in the wrong order, and the last two
+  normal tracks sat where the master outs belonged -- a fixed track
+  count can never hold, the count is project-dependent).**
+  The v1.4.1 fix read masterTracks on fixed indices (0..7 submixes,
+  8..11 returns, 12..15 outputs) -- a layout probed in ONE project state
+  that turned out to be project-dependent: in a 27-track project normal
+  tracks sit in the table where the outputs were expected, so the top row
+  panned tracks 26/27 instead of the output buses. resolveB now scans the
+  whole table (0..127, counted via GetCount/SizeMasterTracks/Count when the
+  API offers them, else to the first hole) and classifies every slot by
+  its Type: "Send" -> returns, "Output" -> outputs, "Submix" -> submixes
+  (assumed string; IsTrackMaster() as the pcall-guarded fallback for
+  unknown types). Normal tracks that spill into the table match nothing
+  and are skipped, so ANY track count resolves. One compact layout dump
+  (index=Type[Name]) rides along in the log once per resolve -- if the
+  counts ever come out wrong again, that line holds the device's exact
+  layout.
+- The scan keeps all 16 outputs (field info, 09.12.: the counts are fixed
+  on the device -- 8 submixes, 4 return tracks, 16 master/output tracks -- the
+  MPC builds Out 1/2..31/32); VOL B still shows the first four, and the
+  resolve log reports the true count: expect "8 submixes, 4 returns, 16
+  masters resolved" plus a "the top row shows the first 4" hint.
+- Returns and outputs carry no sends on the device (field info, 09.12.:
+  neither returns nor master outs have sends), so the SND B
+  pages (9-12) show the 8 submixes only: the third row (returns) and the
+  outputs stay dark there, like the outputs already do on PAN B. Volume
+  (VOL B) and pan (PAN B) keep working for returns; mock and tests now
+  model the missing sends (mock track of type "Send"/"Output" has none,
+  new test keeps the return's SND B channel dark, the PAN B test asserts
+  the return's SetPan).
+- docs/TESTS.md no longer mirrors the test sources byte-exact (mock_mpc,
+  mock_e16, test_mpc, test_e16, harness, static_check, run_tests.sh,
+  .luacheckrc): every fence cost an md5-gated re-splice on each change while
+  adding nothing over the repo files themselves. The sections keep their
+  descriptions and point at the sources; the doc shrank from 2547 to 257
+  lines and needs no more fence maintenance.
+- The three stale "V120 firmware" comments in the script header are gone
+  (the stock launcher draws its grid top-down, the scene mirrors the
+  cells; there is no V120).
+
+## v1.4.2 (08.12.2026)
+
+> **E16 SCENE ONLY:** the launcher firmware stays STOCK (the never-released
+> "V120" flip build was reverted from the tree -- the launcher draws its grid
+> top-down, as it always did) and the MPC script is unchanged (the deployed
+> v1.4.1 build stays). Deploy just the new `script/e16mixer.lua` (disk mode +
+> launcher reload, then restart the MPC service). The MPC banner still reads
+> `mixer v1.4.1 V120` -- the "V120" there is a stale name, no such firmware
+> exists; the next MPC-side release drops it.
+
+### Fixed
+- **The display reads from the bottom-left on the STOCK launcher (field
+  finding, 08.12.: the order was wrong on everything again, the counting
+  starts top-left instead of bottom-left; probes: the track 1 label sat top-left,
+  the ring lit around the turned knob, and the "V120" flip build had never
+  been flashed).** Two truths from those probes: the LED chains already run
+  bottom-up (chain position 0 = the bottom-left ring), so the v1.4.0
+  `ring_phys()` chain remap rested on a wrong assumption and would have put
+  every ring on the wrong knob -- and the launcher is to stay generic, so
+  the planned grid flip was reverted before release. The scene mirrors the
+  one thing it can change itself: the cell index at `slots.update` (`CELL`:
+  channel i's label and value text land on the vertically mirrored cell).
+  Rings, data, turn and push paths keep the identity -- ring i is around
+  knob i, channel 1 is the bottom-left knob, its ring and its cell.
+- The picker overview (Shift+tap) keeps the launcher's stock top-down
+  drawing: page 1 VOL shows at the top-left cell while its Shift+push knob
+  is the bottom-left one. The push binding itself is correct (knob N selects
+  page N); only the overview grid is mirrored, and that is not fixable from
+  a scene.
+
+### Changed
+- The launcher tree (`e16-sdk-examples`) is back to the stock drawing order:
+  the `screen.c` grid flip and the `port_e16.c` `ring_phys()` remap are
+  gone; the only non-stock behaviour remains RT_MAX_PAGES 16 (v119).
+
+## v1.4.1 (08.12.2026)
+
+> **MPC SCRIPT ONLY:** the E16 scene (`e16mixer.lua`) and the E16 firmware
+> are unchanged -- deploy just `build/OXIE16.lua` (build_sign flow) and
+> restart the MPC service. The boot banner now reads `mixer v1.4.1 V120`.
+
+### Fixed
+- **bank B resolves from masterTracks, not a normalTracks name scan (field
+  finding, 08.12.: submixes 4-8, returns 1-4 and outputs 1-4 were all
+  missing).** The v1.3.0 resolve scanned normalTracks 0..31 for
+  submix/return Type or Name matches and took masterTracks 0..3 as the
+  first four master buses -- both wrong. The field-probed masterTracks
+  layout is the bank-B home itself: 0..7 = Submix 1..8, 8..11 = Return
+  1..4, 12..15 = Out 1/2..Out 7/8, so masterTracks 0..3 are the first four
+  SUBMIXES and the output buses were unreachable; and the one big pcall
+  around the scan let a single throwing normalTracks access abort the
+  whole resolve, the master loop included, leaving most of bank B dark.
+  `resolveB()` now takes the 16 masterTracks slots on the probed indices
+  with a per-slot pcall: no property reads at all, renamed submixes and
+  returns keep working, and one unreadable slot only darkens its own
+  channel. The resolve log line is unchanged -- the field check must now
+  read "bank B: 8 submixes, 4 returns, 4 masters resolved".
+
+## v1.4.0 (08.12.2026)
+
+> **BOTH SCRIPTS:** deploy the new `e16mixer.lua` AND `build/OXIE16.lua`
+> together -- both sides use the identity everywhere and CC 99 means the
+> new page numbers. No firmware flash: the launcher keeps its stock drawing
+> order (see v1.4.2 for how the display reads bottom-up).
+
+### Fixed
+- **ONE coordinate space, counted from the bottom-left (field finding,
+  08.12.: PAN A and bank-B volume/pan misbehaved -- the encoders count
+  bottom-left while the LEDs count top-left, so count from the
+  bottom-left).** The launcher numbers its
+  encoder events BOTTOM-UP (e.id 1 = bottom-left) and chains its LED rings
+  bottom-up too (chain position 0 = the bottom-left ring, field-probed),
+  but draws its display grid TOP-DOWN; the v1.3.2 fix mirrored every event
+  by hand in the scene (FLIP) and the MPC script (EROT) instead of fixing
+  the root cause -- and that era's "the leds count from the top-left"
+  observation was itself the FLIP remap of the turns, not the chain
+  wiring. v1.4.0 made both scripts the identity: channel 0 = the
+  bottom-left knob and its ring. The display cell mirror followed in
+  v1.4.2 (scene-side, the launcher stays stock). FLIP and EROT are gone
+  from both scripts; every access is the identity.
+
+### Changed
+- **New page numbers, read from the bottom-left (3rd field iteration):**
+  1-4 = the bottom row VOL A, VOL B, PAN A, PAN B; 5-8 = SND A1-4;
+  9-12 = SND B1-4; 13-15 dark; 16 = QLNK (the top row). The boot page is
+  1 (VOL A), the Q page moved 4 -> 16, so CC 99 page values shift
+  accordingly (both scripts together, as above).
+- The Shift+push page binding: page N is selected by knob N (the knobs
+  count bottom-up, page 1 = the bottom-left knob). The picker overview
+  grid itself keeps the launcher's stock top-down drawing (see v1.4.2).
+- Bank B keeps its row order (submixes on the bottom two rows, returns
+  on the third, masters on the top row) but the channels are now the
+  identity: submix 1 = channel 1 (bottom-left), master 1 = channel 13
+  (top-left).
+- `M.QROT` in the test mock is the identity; tests and mocks updated
+  (Q page 16, PAN A page 3, boot page 1, encoder ids 1/17 for slot 0).
+
+## v1.3.2 (08.12.2026)
+
+> **BOTH SCRIPTS:** flash the new `e16mixer.lua` AND redeploy
+> `build/OXIE16.lua` together -- CC 99 means the new page numbers
+> again, and the FLIP fix only works when both sides agree.
+> No firmware update needed (v119 stays).
+
+### Fixed
+- **The knob under a label now drives that label (field finding, 08.12.:
+  "encoder 1 (top-left) did what encoder 1 (bottom-left) should --
+  vola1; the label sat correctly bottom-left, but the logic had moved
+  to the wrong encoder; the sends were completely misassigned too").
+  The launcher numbers its encoders BOTTOM-UP (e.id 1 = bottom-left)
+  but draws the channels TOP-DOWN -- panel and display are vertically
+  MIRRORED, and only the feedback path (EROT) had been calibrated for
+  it. The scene now mirrors the turn/push paths too (the FLIP table),
+  and the bank-B slot lookup goes through EROT like bank A always
+  did, so every submix/return/master sits under its own label: bank B
+  reads submixes 1-8 on the bottom two rows, returns on the third and
+  the masters on the top row (VOLUME B only).
+
+### Changed
+- **Grid layout, read from the bottom-left (2nd field iteration):**
+  13-16 = the bottom row VOL A, VOL B, PAN A, PAN B; 9-12 = SND A1-4;
+  5-8 = SND B1-4; 1-3 dark; 4 = QLNK (the top row). The boot page stays
+  13 (VOL A). The Q page moved 16 -> 4, so CC 99 page values shift
+  accordingly (both scripts together, as above).
+- The Shift+push page picker keeps the firmware-mirrored knob position
+  (page 13 = the physically top-left knob): the launcher binds it by
+  encoder id and a scene cannot remap the picker.
+
+## v1.3.1 (08.12.2026)
+
+> **BOTH SCRIPTS + page renumbering:** deploy the new `e16mixer.lua` AND the
+> new `build/OXIE16.lua` together -- CC 99 now means the NEW page numbers.
+> No firmware update needed (v119 stays).
+
+### Added
+- **Bank B mixer pages:** VOL B (page 5), PAN B (page 6) and SND
+  B1-4 (pages 1-4) control the rest of the mixer -- 8 submixes, 4
+  returns and (on VOLUME B only, since masters have no pan or
+  sends) the first 4 master buses. Until now only normalTracks 0-15
+  were reachable, which on the field device meant the 14 tracks
+  plus 2 submixes; the other submixes, the returns and the masters
+  had no controller at all. The bank-B slots are resolved ONCE per
+  session (lazily, at the first bank-B access -- a scan costs ~3 ms
+  per native read) by scanning normalTracks slots 0-31 for
+  submix/return tracks by Type or Name (the MPC defaults
+  "Submix n"/"Return n" match) plus masterTracks 0-3. Unresolvable
+  channels stay dark (colour 0), and the resolve logs "bank B: N
+  submixes, N returns, N masters resolved".
+
+### Changed
+- **The page map mirrors the E16's 4x4 grid, read from the bottom-left:**
+  page 13 = VOL A, 14 = PAN A, 15 dark, 16 QLNK (the bottom row),
+  9-12 = SND A1-4, 5 = VOL B, 6 = PAN B, 7/8 dark, 1-4 = SND B1-4
+  (the top row). The boot page is 13 (VOL A). VOL and PAN keep their
+  old numbers (13/14) from the pre-bank layout, so the muscle memory
+  for the two main pages survives; only the sends moved (9-12 for
+  bank A, 1-4 for bank B).
+- **Page picker names fixed:** the Shift-tap overview reads the
+  `--@scene pages=` declaration header, which still carried the old
+  layout -- the picker showed the old page names even though the
+  pages themselves were already renumbered. The header now matches
+  `PNAME`; both must stay in sync on every layout change.
+- The MPC script now models a page as a DESCRIPTOR (property + bank) --
+  `PAGES` entries are `{ prop = ..., bank = ... }` -- and every read,
+  write, colour and label goes through the bank-aware `slot(k)` accessor.
+  Missing slots (unresolved bank-B channels) read value 0, empty labels
+  and colour 0 = dark rings, instead of the old default-colour zero mark.
+
 ## v1.2.1 (08.12.2026)
 
 > Scene fix + MPC script hardening: flash the updated `e16mixer.lua` AND
@@ -324,9 +826,9 @@ The MPC boot log identifies this build as
   failure now. The recalibration, walk and playhead suites were
   green on their first real run.
 - CURRENT TRACK "n name" titles and compact encoder tokens (V115):
-  the user: "die echten tracks dürfen gerne nicht nur track 1 heißen
-  sondern '1 name', etc. und am encoder darf gerne statt Trk gerne
-  T1 usw und Sub1 usw und Ret1 usw und Out1 usw stehen". A track
+  the user: real tracks should be titled "1 name" instead of just
+  "track 1", and the encoder tokens should read T1, Sub1, Ret1 and
+  Out1 instead of Trk. A track
   cell's title now reads "n name" (its 1-based channel number and
   its REAL name read from the mixer's track list, "1 Drums"), the
   class labels stay ("Submix 1", "Return 1", "Master 1/2",
@@ -349,8 +851,8 @@ The MPC boot log identifies this build as
   e16mixer.lua).
 - CURRENT TRACK title and slot texts (V114): the 12:11 field log
   showed "Cur Track 1" in the E16 title while the channel was
-  Submix 1 (the user: "im titel soll nicht track1 sondern submix1,
-  return1 bzw. master 1/2 stehen"). The MPC's own Q-Link text was
+  Submix 1 (the user: the title must name the class -- Submix 1,
+  Return 1, Master 1/2 -- not "track 1"). The MPC's own Q-Link text was
   correct all along; the two display bugs were ours: (1) valtext
   squeezes a value text to its trailing number ("Submix 1" -> "1",
   "Master 1/2" -> "2"), and the E16 title drops the full value as
@@ -599,8 +1101,8 @@ The MPC boot log identifies this build as
   "Trk n", "Submix n", "Return n", "USB Out p/q" (master m = USB pair
   2m-1/2m) — instead of counting everything as tracks (the user's
   explicit request), so "Trk -1"/"Trk 0" can no longer appear. The
-  V111 two-detents-per-track carry is gone again ("war auch nicht
-  so"): one detent = one channel, the ends clamp and the wall eats
+  V111 two-detents-per-track carry is gone again (that one was wrong
+  too): one detent = one channel, the ends clamp and the wall eats
   nothing. The bottom stays cell 0 = mixer channel 1 = track 1
   through SetPosition 0, the top (master 16, "USB Out 31/32") is
   reachable for the first time — V111's fixed clamp at 32 cut the

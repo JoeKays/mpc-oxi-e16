@@ -3,17 +3,18 @@
 -- script with a sandbox env (harness.loadenv), so a missing mock is an error,
 -- never a silent pass.
 --
--- E16 channel -> API index: ql(i) reads mpc.controlSurface.qlinks[QROT[i+1]],
--- the PHYSICAL index, and the mixer pages drive track QROT[i+1] through the
--- same table. The exported QROT mirrors the script's EROT (the field-probed
--- bottom-up row order: E1-E4 -> index 12-15 .. E13-E16 -> index 0-3); the
--- tests key qlinks and tracks by physical index.
+-- v1.4.0: ONE coordinate space, counted BOTTOM-UP from the bottom-left knob.
+-- E16 channel i == API index i == Q-Link i == qlinks[i] == tracks[i]; the
+-- encoder ids and LED chains run bottom-up on the stock launcher and the
+-- scene mirrors the top-down display cells itself, so the old EROT rotation
+-- is gone and QROT is the identity {0..15}. The tests key qlinks and tracks
+-- by that same bottom-left-is-zero index.
 
 -- Load with:  local M = (assert(loadfile "mock_mpc.lua"))(H)
 local H = assert(..., "pass the harness table")
 
 local M = {}
-M.QROT = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }
+M.QROT = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }  -- v1.4.0 identity: bottom-left = 0, the grid mirror is scene-side
 
 -- a Q-Link mock: property OBJECTS ({value = ...}) like the device exposes
 -- them (the script reads q.TargetName.value via its getv helper), plus the
@@ -139,13 +140,20 @@ function M.qlink(o)
   return q
 end
 
-function M.track(name, vol, colour)
+function M.track(name, vol, colour, typ)
+  typ = typ or "Drum"
   local t = {}
   t.Name = { value = name }
+  t.Type = { value = typ }
   t.Volume = { value = vol }
   t.Pan = { value = 0.5 }
+  t.Mute = { value = false }        -- boolean on the real API (dump: type=boolean)
   t.Colour = { value = colour }
-  for s = 1, 4 do t["Send" .. s] = { value = 0.0 } end
+  -- returns ("Send") and outputs ("Output") have no sends on the device
+  -- (09.12. field info); every other type keeps them
+  if typ ~= "Send" and typ ~= "Output" then
+    for s = 1, 4 do t["Send" .. s] = { value = 0.0 } end
+  end
   t.SetPan = function(x)
     t.nsetpan = (t.nsetpan or 0) + 1
     t.lastpan = x
@@ -153,12 +161,23 @@ function M.track(name, vol, colour)
     return true
   end
   t.GetPan = function() return t.Pan.value end
-  for s = 1, 4 do
-    t["SetSend" .. s] = function(x)
-      t["Send" .. s].value = x
-      return true
+  t.SetMute = function(x)          -- v1.4.5: the VOL-page press toggles the mute
+    t.nsetmute = (t.nsetmute or 0) + 1
+    t.lastmute = x
+    t.Mute.value = x == true or x == 1
+    return true
+  end
+  t.GetMute = function() return t.Mute.value end
+  if typ ~= "Send" and typ ~= "Output" then
+    for s = 1, 4 do
+      t["SetSend" .. s] = function(x)
+        t["nsetsend" .. s] = (t["nsetsend" .. s] or 0) + 1   -- v1.4.8: the SND-page press toggles 0 <-> 100%
+        t["lastsend" .. s] = x
+        t["Send" .. s].value = x
+        return true
+      end
+      t["GetSend" .. s] = function() return t["Send" .. s].value end
     end
-    t["GetSend" .. s] = function() return t["Send" .. s].value end
   end
   t.GetVolume = function() return t.Volume.value end
   return t
@@ -189,16 +208,45 @@ function M.new(cfg)
   -- cfg.ntracks: how many normalTracks slots EXIST (the rest stay nil,
   -- like the real mixer's unused slots -- V112: the CURRENT TRACK
   -- channel count walks exactly the existing ones, e.g. the user's 14
-  -- tracks + 8 submixes + 4 returns + 16 masters = 42 channels)
+  -- tracks + 8 submixes + 4 returns + 16 masters = 42 channels).
+  -- v1.4.3: masterTracks is a TYPED, PROJECT-DEPENDENT list (open-mpc
+  -- api-reference: 0..127 with GetCount; the 09.12. field finding: with 27
+  -- normal tracks the fixed v1.4.1 indices put the LAST TRACKS where the
+  -- outputs were expected), so bank B resolves BY TYPE. The fixed counts on
+  -- the device (09.12. field info): 8 submixes, 4 returns, 16 master/output
+  -- tracks. The default layout mirrors them (0..7 submixes, 8..11 returns,
+  -- 12..27 the 16 outputs Out 1/2..31/32); cfg.masters overrides slot i with masters[i + 1] and
+  -- may hand in ANY layout, spilled-in normal tracks included. GetCount
+  -- reports the contiguous slot count like the device; cfg.nocount omits
+  -- it so a test can exercise the scan-to-the-first-hole fallback.
   local tracks = {}
   local nt = cfg.ntracks or 16
-  for i = 0, 15 do
+  for i = 0, 31 do
     if i < nt then
       tracks[i] = cfg.tracks and cfg.tracks[i + 1]
-        or M.track("Trk" .. string.char(65 + i), 0.5, 0x40E080)
+        or M.track("Trk" .. string.char(65 + (i % 26)) .. (i > 25 and tostring(i - 25) or ""), 0.5, 0x40E080)
     end
   end
   m.tracks = tracks
+  local masters = {}
+  local nmast = cfg.masters and #cfg.masters or 0
+  if nmast < 28 then nmast = 28 end
+  for i = 0, nmast - 1 do
+    local name, typ
+    if i < 8 then name, typ = "Submix " .. (i + 1), "Submix"
+    elseif i < 12 then name, typ = "Return " .. (i - 7), "Send"
+    else
+      local p = i - 11
+      name, typ = "Out " .. (2 * p - 1) .. "/" .. 2 * p, "Output"
+    end
+    masters[i] = cfg.masters and cfg.masters[i + 1] or M.track(name, 0.5, 0x40E080, typ)
+  end
+  m.masters = masters
+  local mcount = 0
+  while masters[mcount] do mcount = mcount + 1 end
+  if not cfg.nocount then
+    masters.GetCount = function() return mcount end
+  end
 
   local outmock = {
     SendMIDICC = function(ch, num, val, port)
@@ -252,6 +300,18 @@ function M.new(cfg)
     controlSurface = { qlinks = qlinks },
     tracks = {
       normalTracks = tracks,
+      masterTracks = masters,
+      IsTrackMaster = function(name)
+        for i = 0, 31 do
+          local t = tracks[i]
+          if t and t.Name and t.Name.value == name then return false end
+        end
+        for i = 0, 127 do
+          local t = masters[i]
+          if type(t) == "table" and t.Name and t.Name.value == name then return true end
+        end
+        return false
+      end,
       GetTrackColour = function(n) return cfg.colour or 0x40E080 end,
     },
     engineMode = { CurrentPopup = { value = nil } },
