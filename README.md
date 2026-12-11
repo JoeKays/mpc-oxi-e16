@@ -42,6 +42,12 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   the MPC's own Q-Links always control what the E16 page shows. Uses the
   vendored Sidekick panel add-in on the device; optional, and the mixer
   degrades to a manual mode without it.
+- **VU metering** — since v1.4.0 the four VOL B output cells (Out 1/2…7/8)
+  double as peak meters: per-cell dBFS ring segments in the familiar
+  green/yellow/red bands, a solid red clip flash at 0 dBFS, and instant
+  attack with a smooth decay. Needs the optional `metering/` add-in from the
+  release zip (Step 5 below); without it the mixer works exactly as before
+  and the cells keep their value arcs.
 - **Evidence-driven core** — every parameter-class decision (Twist vs.
   SetPosition vs. SetValue) is based on device field logs, never on generalised
   assumptions. Findings carry evidence tags and are not re-fixed without new
@@ -51,7 +57,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 
 | Piece | Requirement |
 | --- | --- |
-| MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`az01-launch-MPC` service) |
+| MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`acvs` service; `az01-launch-MPC` is only the process name) |
 | E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer). Since v1.2.0 the launcher must be the v119 build (16 scene pages + `controller.setPage`); the scene does not load on v118. See the CHANGELOG's v1.2.0 firmware notice |
 | Link | A working MIDI connection between the two devices (USB or DIN) |
 | Host | Nothing for installation — the release ships ready-to-install files. Only to re-sign the MPC script yourself (different firmware): a machine that can run `build.sh` (see `CONTRIBUTING.md`) |
@@ -63,7 +69,9 @@ No building, no signing: every GitHub **release** is a single archive,
 files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
 the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
 unpacked), an optional `mode-sync/` folder with the prebuilt device
-pieces for the Q-Link mode sync (Step 4 below), and the readable source
+pieces for the Q-Link mode sync (Step 4 below), an optional `metering/`
+folder with the prebuilt VU metering add-in (Step 5 below), and the
+readable source
 and all documentation in a `docs/`
 subfolder. You need a
 computer only to copy files, and on the MPC a way to run two shell commands
@@ -84,8 +92,8 @@ over SSH. The full deploy reference, including the signing scheme, lives in
 4. Restart the loader and watch it load:
 
    ```sh
-   systemctl restart az01-launch-MPC
-   journalctl -u az01-launch-MPC | grep OXIE16
+   systemctl restart acvs
+   journalctl -u acvs | grep OXIE16
    ```
 
 > **Different MPC firmware?** The shipped `.ini` is signed for the firmware
@@ -105,7 +113,7 @@ over SSH. The full deploy reference, including the signing scheme, lives in
 
 1. Connect the E16 to the MPC (USB is the tested path; DIN works too).
 2. Boot or reboot the **E16 first**, then restart the MPC loader:
-   `systemctl restart az01-launch-MPC`. The MPC binds its MIDI output port at
+   `systemctl restart acvs`. The MPC binds its MIDI output port at
    service start — after every E16 reboot, flash or USB-storage visit the
    link is silently dead until the service restarts again (LIMITATIONS L6).
 3. Verify: the E16 title line shows the page name (not `NO MPC`), and the
@@ -124,6 +132,30 @@ the walkthrough is in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
 it the mixer works exactly as before; only the mode stays manual.
 
+### Step 5 — optional: VU metering (v1.4.0)
+
+The VOL B output cells can show live peak levels of the MPC's output pairs
+(Out 1/2 = MAIN, 3/4, 5/6, 7/8). The MPC's Lua API cannot see the audio
+stream, so this ships as a small prebuilt add-in (`meter.so`, an
+LD_PRELOAD tap on the MPC's ALSA playback device) in the release zip's
+`metering/` folder. Install it once over SSH (MPC Developer Mode):
+
+1. Copy the whole `metering/` folder to the MPC, e.g.
+   `scp -r metering root@<mpc>:/data/tmp/oxie16-meter/`.
+2. On the MPC, run `sh /data/tmp/oxie16-meter/install.sh -y` (as root).
+   It installs to `/data/mpc-addins/oxie16-meter/`, extends the MPC's
+   LD_PRELOAD (never replaces other add-ins), and restarts the MPC.
+3. Verify with `journalctl -u acvs | grep -i meter` — you want the
+   `meter: getPairs loaded` line — then play something and switch the E16
+   to VOL B.
+
+Everything is in [`metering/README.md`](tools/metering/QUICKSTART.md) inside
+the zip. Without the add-in the mixer works exactly as before; the VOL B
+cells keep their value arcs and one `loadlib FAILED` line appears in the
+journal. Note: the tap is post-mute, so muted outputs show silence, and
+the metronome bypasses output mutes (it lands on its assigned pair
+regardless) — both are MPC engine behaviour, not metering quirks.
+
 ### First steps after install
 
 Turn pages on the E16 (Shift + push an encoder, or press one with the picker
@@ -141,10 +173,10 @@ its boolean (see [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)).
 
 ```mermaid
 flowchart TD
-  mpc["Akai MPC Live III<br/>OXIE16.lua device script<br/>(az01-launch-MPC service)"]
+  mpc["Akai MPC Live III<br/>OXIE16.lua device script<br/>(acvs service)"]
   link["MIDI link<br/>CC-only, Protocol v3<br/>16+1 channels"]
   e16["OXI E16<br/>e16-launcher firmware<br/>OXIE16 mixer script"]
-  mpc -- "values, names, colours, ring positions" --> link
+  mpc -- "values, names, colours, ring positions, VU levels" --> link
   link -- "CC 10/11 turns, CC 99 page, CC 100 heartbeat, CC 127 push" --> mpc
   link -- "ring.* per-LED RGB, OLED slots + title" --> e16
   e16 -- "turns / pushes (QDELTA, 1/8 steps, offset 8192)" --> link

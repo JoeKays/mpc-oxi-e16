@@ -43,6 +43,8 @@
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
 --     applied when CC 11 arrives (lo is sent last); on the Q page (16, v1.4.7) the value
 --     is the QDELTA turn in 1/8 steps, offset 8192
+--     CC 9 = VU meter 0..127 of channel k+1 (v1.6.0, sent on VOL B only;
+--     the ring draws the meter bar while VU > 0 and the knob is not turned)
 --     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link
 --     target name), 0..127
 --     CC 12..14 = track colour RGB (each channel >> 1)
@@ -194,6 +196,10 @@ local function mdim(c) return c * DIM * ZDIM // 100 end -- the marker level (ZDI
 -- for the display cells.
 local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
+local vu = {}                             -- MASTER METER: VU 0..127 per channel, from CC 9 on the wire;
+                                           -- declared BEFORE paintRing (which draws the meter bar from it):
+                                           -- a local under the function would resolve to a nil GLOBAL there
+
 local function paintRing(i)                        -- per-LED RGB, the MPC's own track colour
   local p = FLIP[i]                                -- the chain position of channel i's knob
   if isq(pg) and qn[i]:match("%S") == nil and qt[i] == "" then
@@ -235,9 +241,27 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   elseif z < 1 then
     z = 1                                         -- dead zone above 0: at least the first LED
   end
+  -- MASTER METER (VOL B only, no flash, not while the user turns this knob):
+  -- while signal flows the METER BAR replaces the value arc -- green to LED
+  -- 10, yellow 11-13, red 14-16, at the arcs' own dim() level (the same
+  -- luminance scale, so the hue stays put). At silence (VU 0) and inside
+  -- the OWN window the value arc returns: the fader is what the user is
+  -- reading then, and a turned knob must not hide its echo.
+  local mtr = nil
+  if pg == PVOLB and not f and own[i] == 0 and (vu[i] or 0) > 0 then
+    mtr = math.min(16, ((vu[i] or 0) * 16 + 126) // 127)
+    if mtr < 1 then mtr = 1 end
+    a, z, mk = 1, mtr, false
+  end
   for led = 1, 16 do
     if led >= a and led <= z or led >= a + 16 and led <= z + 16 then
-      if mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
+      if mtr then
+        local mr, mg, mb
+        if led >= 14 then mr, mg, mb = 255, 0, 0
+        elseif led >= 11 then mr, mg, mb = 255, 255, 0
+        else mr, mg, mb = 0, 255, 0 end
+        ring.set(p, led, dim(mr), dim(mg), dim(mb))
+      elseif mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
       else ring.set(p, led, dim(r), dim(g), dim(b)) end
     else
       ring.set(p, led, 0, 0, 0)
@@ -366,6 +390,12 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
   if ch < N then                                          -- track ch+1: value, name, colour, Q page value text
     if d1 == 10 then
       hi[ch + 1] = d2 or 0
+    elseif d1 == 9 then
+      -- MASTER METER: CC 9 on channel k = the VU level (0..127) of mixer
+      -- channel k+1, sent by the MPC while it knows the E16 shows VOL B.
+      -- Stored page-independent; paintRing draws the meter bar on VOL B.
+      vu[ch + 1] = d2 or 0
+      if pg == PVOLB then paintRing(ch + 1) end
     elseif d1 == 11 then
       local i = ch + 1
       -- on the Q page the MPC is the master: its ring values are always the

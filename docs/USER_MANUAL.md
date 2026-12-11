@@ -25,7 +25,7 @@ Read from the bottom-left, the grid is:
 | Page | Name | What the 16 encoders do |
 | --- | --- | --- |
 | 13 | `VOL` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
-| 14 | `VOL B` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume) |
+| 14 | `VOL B` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume). The output cells double as VU meters (see "VU metering on VOL B", below) |
 | 15 | `TRACK` | Q-Links of the MPC's Track mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
 | 16 | `QLNK` | The 16 Q-Links of the current MPC bank |
 | 9 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
@@ -137,7 +137,8 @@ quickstart for both paths. In short:
    docker arm64 command is in the file header) to
    `/data/mpc-addins/oxie16/oxie16bridge.so`.
 3. Deploy the v1.5.0 MPC script (build_sign flow, restart the script
-   service); the banner reads `mixer v1.5.0 V119`.
+   service); the banner reads `mixer v1.6.1 V119` (the release version is
+   v1.4.0; the banner tracks the internal scene/script version).
 
 No computer at hand? All of the above is just file copies plus
 `install.sh`, so Way B runs it entirely on the MPC: the on-screen
@@ -164,7 +165,7 @@ instead:
     sh /data/mpc-addins/sidekick/install.sh -y
 
 Right after a reboot no project is open, so the MPC restart it does is
-harmless and the sync works immediately. Until then the mode sync
+harmless and the sync works immediately.
 
 Without the add-in or the .so nothing breaks: the script logs one hint
 (`mode sync: bridge not found` or `panel-cmd append failed`) and the
@@ -173,9 +174,9 @@ MPC mode together by hand again. For a dry run in the emulator there is
 `tools/oxie16-mode-daemon.sh` (QEMU only), which speaks the same command
 file.
 
+## Ring semantics
 
-
-- **Arc** — the value, lit clockwise from the bottom seam, in the parameter's
+Every ring is drawn from these elements:
   colour.
 - **Zero mark** — a value of 0 lights one LED on each side of the bottom
   seam, in the track's colour: you always see *which* encoder it is, even
@@ -188,6 +189,14 @@ file.
   whole left half, hard right the whole right half. The centre mark covers
   exactly the values the label still rounds to "C", so ring and label never
   disagree about where the middle is.
+- **VU meter (VOL B output cells, v1.4.0)** — while the MPC plays, the four
+  output cells (top row: Out 1/2 = MAIN, 3/4, 5/6, 7/8) replace their value
+  arcs with a peak meter: lit count = level in dBFS (−60 dB floor to
+  0 dBFS, ~3.75 dB per LED), green below −22.5 dB, yellow to −10.8 dB, red
+  above. Attack is instant, the bar decays smoothly. The value arc comes
+  back when the cell falls silent or while you turn that encoder. Submix
+  and return cells never meter (the MPC engine gives them no audio
+  stream); they keep their value arcs.
 - **Red, whole ring** — overload flash (track clipping), highest priority.
 - **Completely dark (page 4)** — this Q-Link is not assigned in the current
   bank. Turning and pushing it does nothing, on purpose.
@@ -214,17 +223,45 @@ one colour). Within one page two different groups never share a colour; the
 same family can show a different colour on a different page (colours follow
 first-appearance order on each page).
 
+## VU metering on VOL B (v1.4.0)
+
+The VOL B output cells double as live peak meters for the MPC's output
+pairs — Out 1/2 (the main path), 3/4, 5/6 and 7/8. Each cell's ring shows
+the pair's peak level in dBFS: LED 1 sits at the −60 dB floor, LED 16 at
+0 dBFS, about 3.75 dB per LED, green/yellow/red bands like a channel
+strip. A peak at full scale flashes the whole ring solid red for half a
+second (clip flash). Levels attack instantly and decay smoothly; turning
+an encoder suspends its cell's meter for the turn window so the value arc
+stays readable.
+
+Two things follow from where the meter taps the MPC engine (after the
+output-strip mutes):
+
+- Muted outputs show silence — mute is audible on the meter too.
+- The metronome bypasses output mutes and lands directly on its assigned
+  pair, so a muted "silent" project can still tick on pair 0.
+
+The MPC's Lua API cannot see the audio stream, so the levels come from a
+small optional add-in (`meter.so`, an LD_PRELOAD tap on the MPC's ALSA
+playback device) shipped in the release zip's `metering/` folder — see
+the README Step 5 and the zip's `metering/README.md` for the two-command
+install. Without the add-in the mixer works exactly as before: the VOL B
+cells keep their value arcs and the journal logs one `loadlib FAILED`
+hint.
+
 ## Troubleshooting
 
 | Symptom | Meaning | Fix |
 | --- | --- | --- |
-| Title shows `NO MPC` permanently | The MPC's output port is dead (typically after an E16 reboot/USB round trip) | Restart the MPC service (`systemctl restart az01-launch-MPC`); do not trust `failed=0` counters |
+| Title shows `NO MPC` permanently | The MPC's output port is dead (typically after an E16 reboot/USB round trip) | Restart the MPC service (`systemctl restart acvs`); do not trust `failed=0` counters |
 | Slots stay empty / ring dead right after reconnect | Output port bound at service start (LIMITATIONS L6) | Same: restart the MPC service with the E16 connected |
 | A Q-Link ring is dark and dead | The slot is unassigned in this bank | Nothing to fix; assign the Q-Link on the MPC if you want it |
 | A parameter's title shows no name, only a value | The MPC API returns an empty name for that parameter (known platform issue) | Send the debug log to the project; the script logs one diagnostic line per parameter |
 | Ring red, whole circle, briefly | Overload flash | Lower the track level |
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
+| VOL B cells show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
+| VOL B meters frozen while music plays | E16 not on VOL B, or the meter add-in died | Meters only render on VOL B; check the journal line above |
 
 ## Field-test checklist
 
@@ -241,7 +278,7 @@ Use after every deployment of either script:
    fully dark and inert.
 6. Pan: centre shows the dim top pair; left/right arcs grow to the half rings.
 7. Title fresh after page/bank switches; `failed=0` and no error lines in
-   `journalctl -u az01-launch-MPC`.
+   `journalctl -u acvs`.
 8. Page layout (v1.4.7): boot shows VOL A with the Track-1 label bottom-left;
    turning the bottom-left knob moves Track 1 and lights the ring around
    THAT knob; Shift+push the bottom-left knob opens VOL A directly (no
@@ -254,10 +291,16 @@ Use after every deployment of either script:
    name back; on SND A, a press toggles the send between 0% and 100% and a
    second press flips it back; press+hold+turn stays a fine adjust and never
    presses.
+10. VU meter (v1.4.0, only with the metering add-in installed): play a
+   sequence on the MPC, switch the E16 to VOL B — the four top-row cells
+   show moving green/yellow/red bars, a loud main pair triggers the
+   red clip flash, submix/return cells keep their value arcs; the
+   journal shows `meter: getPairs loaded` and a `VU main=…` status line
+   every 2.5 s.
 
 ## Debugging
 
-The MPC script logs through `journalctl -u az01-launch-MPC` (prefix
+The MPC script logs through `journalctl -u acvs` (prefix
 `[OXIE16]`). `CFG.debug` enables per-detent traces, `CFG.trace` the loop
 parameter traces; the debug line budget is 300 per service start. The E16
 shows receive errors on the slot labels themselves.

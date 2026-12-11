@@ -1,0 +1,4 @@
+ADDIN_ID=oxie16-meter
+ADDIN_NAME="OXIE16 Meter"
+ADDIN_VERSION=0.1.0
+ADDIN_SO=meter.so

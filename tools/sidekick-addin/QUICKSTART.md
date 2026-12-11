@@ -38,15 +38,15 @@ with the MPC online:
 
 ```sh
 mkdir /tmp/ms && cd /tmp/ms
-wget -O oxie16-v1.3.0.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v1.3.0/oxie16-v1.3.0.zip
-unzip oxie16-v1.3.0.zip
+wget -O oxie16-v1.4.0.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v1.4.0/oxie16-v1.4.0.zip
+unzip oxie16-v1.4.0.zip
 sha256sum -c SHA256SUMS.txt
 sh mode-sync/sidekick/install.sh -y
 mkdir -p /data/mpc-addins/oxie16
 cp mode-sync/oxie16bridge.so /data/mpc-addins/oxie16/
 ```
 
-(For a later version replace both `1.3.0`s with the number of the
+(For a later version replace both `1.4.0`s with the number of the
 release you want; the asset name carries the same number. These
 commands run unchanged in the on-screen terminal and over SSH — the
 Live III has no curl, its wget and unzip do everything. Note: the

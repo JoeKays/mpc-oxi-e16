@@ -13,6 +13,7 @@ scripts get no pitch bend at all. Channel messages only.
 
 | CC | Meaning |
 | --- | --- |
+| 9 | **VU meter (v1.6.0, dBFS since v1.6.1)**: 0–127, the current level of mixer channel `k+1` on a **dBFS scale** — −60 dB floor = 0, 0 dBFS = 127, 3.75 dB per ring LED (green below −22.5 dB peaks, yellow −22.5…−10.8, red above). Sent only while the E16 shows VOL B (page 14) and `CFG.meterVU` is set. Source: `oxie16_getPairs` from `meter.so` (the LD_PRELOAD interposer's per-pair peaks, **max of the pair's two device channels** = max L/R, smoothed ×0.94 decay). Sent on change only, at most 16 per tick, biggest delta first, never on the `%25` resync-burst ticks (the E16 midi-in drops burst tails). On the E16 the VOL B ring draws the meter bar (green ≤10, yellow 11–13, red 14–16) INSTEAD of the value arc while VU > 0 and the encoder is not being turned (OWN window); silence returns the value arc. **Submix/return buses have no device pairs** (field-verified: a track routed to Submix 1 only lights MAIN) — their VOL B cells never receive CC 9 and keep their value arcs |
 | 10 | value hi (`value >> 7`) |
 | 11 | value lo (`value & 127`), applied when it arrives |
 | 0–3 | name chars 1–4 (track pages: track name; Q page: Q-Link target label, sanitized to 32–126) |
@@ -27,7 +28,7 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 
 | CC | Meaning |
 | --- | --- |
-| 96–98 | flash bit bytes `m0 m1 m2`; bit `j` of `mk` lights ring `m*7+j+1` red (overload flash) |
+| 96–98 | flash bit bytes `m0 m1 m2`; bit `j` of `mk` lights ring `m*7+j+1` red (overload flash). **Sent since v1.6.1 (before: reserved but never sent): the clip flash.** While VOL B is shown, a pair peak at 0 dBFS (`CFG.clipAt`, max L/R) arms its VOL B cell's bit for 500 ms; the bitmap (bit `k` = cell `k+1`) goes out as three CCs on channel 15, change-triggered plus a 10-tick heal re-send while nonzero (a lost CC 98 would otherwise eat the whole flash). The scene's flash wins over the meter bar and the value arc: the ring goes solid red for ~600 ms |
 | 99 | current page (0–15) |
 | 100 | heartbeat (about once per second) |
 | 101–113 | full name of the last-turned Q-Link, 12 chars (rate-limited to once per 100 ticks per Q-Link; the sweep-end NAME pend re-pushes it as a LONE drip-free stream until the send really goes out — the E16 drops namefull on every label change (bank flip); it SELF-pends whenever the wire is not empty) |

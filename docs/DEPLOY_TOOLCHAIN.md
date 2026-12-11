@@ -33,8 +33,9 @@ GitHub Release (oxie16-vX.Y.Z.zip: root = 3 install files + SHA256SUMS; docs/ = 
    the `input=`/`output=` lines for the E16 MIDI ports. A wrong version makes
    the loader fail *silently*; missing port lines make the script load but
    send into the void.
-4. Restart the service: `systemctl restart az01-launch-MPC`.
-5. Watch the log: `journalctl -u az01-launch-MPC -f | grep OXIE16`.
+4. Restart the service: `systemctl restart acvs` (`az01-launch-MPC` is the
+   process name the journal shows, not the unit).
+5. Watch the log: `journalctl -u acvs -f | grep OXIE16`.
 
 **Always restart the MPC service after the E16 reboots or visits
 USB-storage mode.** The output port is bound at service start
@@ -63,7 +64,7 @@ The E16 side runs on the community
 Pitfalls we hit in the field:
 
 - **Restart the MPC service after every E16 reboot, flash or script reload**
-  (`systemctl restart az01-launch-MPC`). The MPC binds its MIDI output port
+  (`systemctl restart acvs`). The MPC binds its MIDI output port
   at service start (LIMITATIONS L6) and `failed=0` is not evidence of a
   working link.
 - The E16's MIDI input races the boot: the state burst of the first page

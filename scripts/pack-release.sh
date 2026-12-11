@@ -14,6 +14,9 @@
 #   mode-sync/                the optional prebuilt device pieces for the
 #                             Q-Link mode sync (v1.5.0): panel add-in
 #                             package + our bridge .so + a README quickstart
+#   metering/                 the optional prebuilt VU metering add-in
+#                             (v1.4.0): meter.so + installer pair + a README
+#                             quickstart
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
 #                             RELEASE_NOTES.md, and the readable source as
@@ -63,6 +66,19 @@ if [ -f tools/sidekick-addin/panel.so ] && [ -f tools/oxie16bridge.so ]; then
   cp tools/sidekick-addin/QUICKSTART.md "$rel/mode-sync/README.md"
 else
   echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2
+fi
+# optional VU metering add-in (v1.4.0): prebuilt meter.so (local build
+# artifact, gitignored like build/), so a user needs no docker. Same guard
+# pattern as the mode-sync folder: a tree without the .so packs the zip
+# without this folder, the maintainer's clobber upload completes it
+if [ -f tools/metering/build-aarch64/meter.so ]; then
+  mkdir -p "$rel/metering"
+  cp tools/metering/build-aarch64/meter.so tools/metering/addin.manifest \
+     tools/metering/mpc-plugin.json tools/metering/install.sh \
+     tools/metering/uninstall.sh tools/metering/addin-lib.sh "$rel/metering/"
+  cp tools/metering/QUICKSTART.md "$rel/metering/README.md"
+else
+  echo "pack-release: no meter.so in tools/metering/build-aarch64 — packing without the metering folder (optional)" >&2
 fi
 # the working tree can carry CRLF line endings (Windows checkout); strip
 # a trailing CR before matching so the tag compare and the section guard

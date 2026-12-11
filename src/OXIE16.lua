@@ -29,6 +29,8 @@ local CFG = {
   timeout = 150,          -- ticks without a message from the E16 before it counts as gone (about 3 s)
   port = 0,               -- index of the E16's output= line in the .ini
   timerMs = 20,
+  meterVU = true,          -- M2: send per-cell VU as CC 9 on the cell's channel while the E16 shows VOL B (the scene draws the meter bar)
+  clipAt = 0.999,          -- M2: a pair peak at/above this reads 0 dBFS -> arm the cell's red clip flash (CC 96..98, 500 ms)
   -- "Insert Effect Parameter Edit" is not a transient modal but the plugin's
   -- own parameter view: it STAYS open while the user edits, and with it
   -- blocked every E16 turn on a plugin page was dead (12:09 field log:
@@ -96,6 +98,23 @@ local CCPRESS = 127              -- E16 -> MPC: an encoder push (value = encoder
 
 local tick, seen, cur, connected, loaded = 0, 0, 13, false, false  -- boots showing VOLUME A (page 13, the picker's bottom-left cell)
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
+local pv = {}                                            -- MASTER METER: smoothed peak per device pair 0..14 (attack instant, release ~120 ms)
+local pc = {}                                            -- MASTER METER: last-sent 7-bit VU per VOL B cell 0..15 (hysteresis)
+local lastBlocks = -1                                    -- MASTER METER: stream-liveness (stale blocks = decay only, no attack)
+local clipAt = {}                                        -- MASTER METER: tick of the last 0 dBFS clip per device pair (flash arm window)
+local lastFb, fbAt = -1, -1000                           -- MASTER METER: last-sent clip bitmap + its tick (change-triggered, 10-tick heal while clipping)
+local function dbfs(x)                                   -- MASTER METER: linear peak 0..1(+) -> dBFS, floored at -60 (0 dBFS = the full ring)
+  return math.max(-60.0, 20 * math.log((x or 0) + 1e-9, 10))
+end
+-- MASTER METER: VOL B cell k (0..15, bottom-up = wire channel) -> device pair.
+-- Cells 12-15 = the first four outputs (Out 1/2 = MAIN, 3/4, 5/6, 7/8) =
+-- device pairs 0-3 (the VERIFIED 2n-2/2n-1 matrix). The submix/return buses
+-- have NO device pairs (field-verified 12.12.2026: a track routed to Submix 1
+-- ONLY lights MAIN, channels 2-29 stay silent) -- they exist inside the
+-- engine and sum into their output, so cells 0-11 stay nil forever: the E16
+-- keeps drawing their value arcs, the meter never overrides them.
+local METERPAIR = { nil, nil, nil, nil, nil, nil, nil, nil,
+                    nil, nil, nil, nil, 0, 1, 2, 3 }
 local last, names, cols, vhi = {}, {}, {}, {}
 local mutd = {}                                       -- v1.4.5: the VOL pages' per-channel mute flags; a muted channel's cell prints "MUTE" instead of its name
 local dupSig = nil                                   -- the L17 corruption warning: the duplicate-label
@@ -1681,6 +1700,91 @@ function S.HandleTimer()
     if CFG.debug and tick % 500 == 0 then              -- log diet: heartbeat only every 10 s
       log(string.format("link: connected=%s page=%d sent=%d failed=%d", tostring(connected), cur, sent, sentFail))
     end
+    -- MASTER METER (oxie16-meter M2): per-pair peaks from the interposer.
+    -- getPairs returns all 15 device channel pairs (each = max of the pair's
+    -- two channels, scaled 1e6) plus the raw block counter, all integers via
+    -- the in-place bridge contract. VOL B's cells are submixes 1-8, returns
+    -- 1-4 and the first four outputs (Out 1/2 = MAIN = pair 0); VU goes out
+    -- as CC 9 on the cell's channel (the same channel space as the CC 10/11
+    -- value pairs) ONLY while the E16 shows VOL B and CFG.meterVU is set --
+    -- the E16 scene draws the meter bar over the value arc. Cell->pair map:
+    -- the four outputs are the VERIFIED device pairs 0-3 (2n-2/2n-1 matrix);
+    -- the submix/return buses have NO device pairs (verified: Submix 1 only
+    -- lights MAIN), their cells keep the value arc.
+    if not meterLoaded then
+      meterLoaded = true
+      local ok, f = pcall(package.loadlib, "/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getPairs")
+      if ok and type(f) == "function" then
+        meterPairs = f
+        log("meter: getPairs loaded")
+      elseif ok then
+        log("meter: getPairs export missing: " .. tostring(f))
+      else
+        log("meter: loadlib FAILED: " .. tostring(f))
+      end
+    end
+    if meterPairs then
+      local mok, err = pcall(function()
+        -- In-place bridge contract (device-proven 12.2026): the 16 integer
+        -- args ARE the output slots; the interpreter reads the results from
+        -- the unmoved arg slots, typed by our integer literals. A validation
+        -- fail comes back as the args themselves: all-zero peaks with
+        -- blocks == 0, the guard below skips it.
+        local p = { meterPairs(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+        local blocks = p[16]
+        if type(blocks) == "number" and blocks > 0 then
+          local fresh = blocks ~= lastBlocks         -- frozen blocks = stopped stream: decay, no attack
+          lastBlocks = blocks
+          for i = 0, 14 do
+            local x = (type(p[i + 1]) == "number" and p[i + 1] or 0) / 1e6
+            pv[i] = math.max(fresh and x or 0, (pv[i] or 0) * 0.94)
+            if fresh and x >= CFG.clipAt then clipAt[i] = tick end  -- 0 dBFS on the pair: arm the clip flash
+          end
+          -- VU sends skip the 25-tick resync bursts (32 value CCs + names):
+          -- the E16's midi-in drops burst tails, VU can wait one tick
+          if CFG.meterVU and connected and cur == 14 and tick % 25 ~= 0 then
+            local cand, fb = {}, 0
+            for k = 0, 15 do
+              local pr = METERPAIR[k + 1]
+              if pr then
+                -- dBFS scale (v1.6.1): -60 dB floor, 0 dBFS = the full ring,
+                -- 3.75 dB per LED -- the scene's colour bands become dB bands
+                -- (green below -22.5 dB peaks, yellow -22.5..-10.8, red above)
+                local x = math.max(0, math.min(127, math.floor((dbfs(pv[pr]) + 60) / 60 * 127 + 0.5)))
+                if x ~= pc[k] then
+                  cand[#cand + 1] = { k, x, math.abs(x - (pc[k] or 0)) }
+                end
+                if tick - (clipAt[pr] or -1000) < 25 then fb = fb | (1 << k) end  -- armed pair: bit k of the clip bitmap
+              end
+            end
+            if #cand > 1 then                        -- biggest change first: the eye follows the loudest bus
+              table.sort(cand, function(a, b) return a[3] > b[3] end)
+            end
+            for n = 1, math.min(#cand, 16) do
+              cc(cand[n][1], 9, cand[n][2])           -- CC 9 on channel k = VU of VOL B cell k+1
+              pc[cand[n][1]] = cand[n][2]
+            end
+            -- CLIP FLASH (v1.6.1): CC 96..98 were reserved for the overload
+            -- flash since protocol v3 but the MPC never sent them; now a 0
+            -- dBFS pair peak arms its VOL B cell red for 500 ms (the scene's
+            -- flash wins over flash/OWN/meter, the ring goes solid red).
+            -- Change-triggered, plus a 10-tick heal re-send while the bitmap
+            -- stays nonzero (a lost CC 98 would otherwise eat the whole flash)
+            if fb ~= lastFb or (fb > 0 and tick - fbAt >= 10) then
+              lastFb, fbAt = fb, tick
+              cc(15, CCFLASH0,     fb         & 127)  -- bit j of byte m = ring m*7+j+1 = cell m*7+j+1
+              cc(15, CCFLASH0 + 1, (fb >> 7)  & 127)
+              cc(15, CCFLASH0 + 2, (fb >> 14) & 127)
+            end
+          end
+          if tick % 125 == 0 then                    -- 2.5 s pipeline status line (dBFS)
+            log(string.format("VU main=%.1f out34=%.1f out56=%.1f out78=%.1f blocks=%d",
+              dbfs(pv[0]), dbfs(pv[1]), dbfs(pv[2]), dbfs(pv[3]), blocks))
+          end
+        end
+      end)
+      if not mok and tick % 125 == 0 then log("meter error: " .. tostring(err)) end
+    end
     if not connected then return end
     if tick % 50 == 0 then cc(15, CCBEAT, 1) end    -- keepalive: resets the E16's "NO MPC" idle alarm; a dead
     -- output port now shows as a permanent NO MPC instead of a healthy-looking
@@ -1739,9 +1843,11 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.5.0 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+  log("mixer v1.6.1 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
       .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker;"
-      .. " v1.5.0 Q-page mode sync via the Sidekick add-in)"
+      .. " v1.5.0 Q-page mode sync via the Sidekick add-in;"
+      .. " v1.6.0 VOL B VU rings via CC 9 + meter.so;"
+      .. " v1.6.1 dBFS scale + clip flash)"
       .. " loaded; waiting for the E16 (heartbeat)")
 end
 

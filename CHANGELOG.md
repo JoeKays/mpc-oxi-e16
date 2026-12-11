@@ -1,5 +1,63 @@
 # Changelog
 
+## v1.4.0
+
+*(Released 12.12.2026. Bundles the internal v1.6.0..v1.6.1 line.)*
+
+> Deploy BOTH sides: the new scene `script/e16mixer.lua` (VU rings on
+> VOL B, disk mode + launcher reload) AND the signed MPC pair
+> `OXIE16.lua` + `OXIE16.ini` (build_sign flow, then restart the MPC
+> script service; the boot banner reads `mixer v1.6.1 V119`). The MPC
+> banner tracks the internal script version (v1.6.1), not the release
+> number, exactly like v1.3.0 shipped the v1.5.0 banner.
+>
+> The VU metering is OPTIONAL and needs BOTH a redeployed MPC pair and
+> its own add-in: the release zip's new `metering/` folder holds the
+> prebuilt `meter.so` plus a quickstart README (SSH or the on-screen
+> terminal, `sh install.sh -y`). Install it AFTER the script pair.
+> Without it the mixer works exactly as before; the VOL B output cells
+> keep their value arcs and the journal logs one `loadlib FAILED` hint.
+
+### Added
+- **VU metering on VOL B (v1.6.0..v1.6.1, the headline): the four VOL B
+  output cells double as live peak meters** for the MPC's output pairs
+  Out 1/2 (MAIN), 3/4, 5/6 and 7/8. Each ring is a dBFS scale — LED 1
+  at the −60 dB floor, LED 16 at 0 dBFS, ~3.75 dB per LED — in the
+  familiar green (< −22.5 dB) / yellow (to −10.8 dB) / red bands, with
+  instant attack, a smooth decay and a solid red whole-ring clip flash
+  (500 ms) at full scale. Turning an encoder suspends its cell's meter
+  for the turn window; silence returns the value arc. On the wire the
+  levels ride the previously free CC 9 per channel (VU 0–127 of mixer
+  channel k+1) and the clip bitmap rides CC 96/97/98 on channel 15;
+  the E16 render priority is flash > turn window > VU > value arc
+  (PROTOCOL.md documents both).
+- **The metering add-in `tools/metering/` (LD_PRELOAD tap): `meter.so`
+  wraps the ALSA `ioctl` path inside the MPC app** (the MPC's Lua API
+  cannot see the audio stream), reads the negotiated stream parameters
+  and exports per-pair peaks to the script via `oxie16_getPairs`
+  through the proven bridge-slot pattern. It coexists with the sidekick
+  panel add-in (disjoint symbol wraps, LD_PRELOAD extended, never
+  replaced) and ships prebuilt in the zip's `metering/` folder:
+  nothing to compile, `scp` + `sh install.sh -y`, or the whole flow on
+  the device through the on-screen terminal (the folder's README.md
+  covers both ways, verification and uninstall).
+- **Field-proven output channel matrix, documented:** device pair n =
+  output (2n+1)/(2n+2); the tap sits after the output-strip mutes
+  (muted outputs meter silence) and the metronome bypasses output
+  mutes entirely (it lands on its assigned pair even with everything
+  muted — its menu is 1-indexed, "29,30" = pair 14). Submix and return
+  buses have NO device audio pairs (single-output routing, verified on
+  the device): their VOL B cells never meter and keep their value arcs,
+  by design.
+
+### Fixed
+- **Docs: the MPC script service is `acvs`, not `az01-launch-MPC`**
+  (that is only the process name): corrected the restart/journal
+  commands in README.md, USER_MANUAL.md and DEPLOY_TOOLCHAIN.md — the
+  old commands failed on the device with "unit not found".
+- Repaired a broken spot in USER_MANUAL.md (a dangling mode-sync
+  sentence and the heading-less ring semantics list).
+
 ## v1.3.0
 
 *(Released 11.12.2026. Bundles the internal v1.4.9..v1.5.0 line.)*
@@ -107,6 +165,91 @@
   warning when it sees the duplicate-label signature.
 - Returns and outputs have no sends on the device (LIMITATIONS L18):
   their SND B cells stay dark by design.
+
+## v1.6.1 (12.12.2026)
+
+> **MPC SIDE ONLY, Lua only:** no `meter.so` rebuild, no E16 scene change —
+> build_sign + scp the pair + restart the MPC script service. The boot
+> banner reads `mixer v1.6.1 V119`.
+
+### Added
+- **Peak/clip flash — CC 96..98 finally carry data.** The wire reserved
+  the flash bits for the overload flash since protocol v3, but the MPC
+  never sent them (the E16 scene waited in vain). Now a pair peak at
+  0 dBFS (`CFG.clipAt = 0.999`, max L/R) arms its VOL B cell's bit for
+  500 ms; the bitmap (bit `k` = cell `k+1`) goes out as CC 96/97/98 on
+  channel 15 while VOL B is shown — change-triggered, plus a 10-tick
+  heal re-send while nonzero (a lost CC 98 would otherwise eat the
+  whole flash). The scene's flash wins over the meter bar and the value
+  arc: the ring goes solid red ~600 ms.
+
+### Changed
+- **dBFS scale for the VU rings (was linear).** `-60 dB floor = 0`,
+  `0 dBFS = 127`, 3.75 dB per ring LED; the scene's colour bands become
+  dB bands: green below −22.5 dB peaks, yellow −22.5…−10.8, red above.
+  A linear scale wasted the ring (−20 dBFS lit barely 2 of 16 LEDs);
+  the log scale reads like a real meter. The status line prints dBFS
+  now (`VU main=-6.2 ... blocks=...`). L/R handling: the C side takes
+  `max(L, R)` per pair — one ring per stereo bus, and conservative for
+  the clip warning.
+
+### Known limits
+- **Submix/return buses are not meterable** (field-verified 12.12.2026):
+  a track routed to Submix 1 ONLY lights MAIN (device pair 0), channels
+  2–29 stay silent — the buses exist inside the engine and sum into
+  their output, they have no device pairs. Their VOL B cells keep the
+  value arc; only the four output cells (Out 1/2, 3/4, 5/6, 7/8) meter.
+
+## v1.6.0 (12.12.2026)
+
+> **Deploy ALL THREE pieces:** the rebuilt `meter.so` (`tools/metering`,
+> `make aarch64`, scp to `/data/mpc-addins/oxie16-meter/`), the signed MPC
+> pair (build_sign flow, restart the MPC script service; the boot banner
+> reads `mixer v1.6.0 V119`) AND the new E16 scene `script/e16mixer.lua`
+> (disk mode + launcher reload). The feature verifies itself on boot: the
+> journal logs `meter: getPairs loaded`, and while the E16 shows VOL B a
+> `VU main=... blocks=...` status line every 2.5 s. Field-verified on the
+> device 12.12.2026 (deployed pre-banner-bump with the v1.5.0 label).
+
+### Added
+- **VU meter rings on VOL B (the headline): while audio plays, the 16
+  rings turn into per-bus peak meters.** The interposer
+  (`tools/metering/meter.c`) exports `oxie16_getPairs` — all 15 device
+  channel pairs (each the max of the pair's two channels, scaled 1e6)
+  plus the raw WRITEI block counter, through the device-proven in-place
+  bridge contract (16 integer arg slots, value-union-only writes).
+  `src/OXIE16.lua` smooths with attack/decay ballistics (fresh blocks
+  attack, frozen blocks decay ×0.94 per 20 ms tick) and sends each cell's
+  level as **CC 9 on the cell's channel** while the E16 shows VOL B:
+  on change only, biggest delta first, at most 16 per tick, never on the
+  `%25` resync-burst ticks (the E16 midi-in drops burst tails). The scene
+  (`script/e16mixer.lua`) stores VU page-independently and paints the
+  meter bar over the value arc: green to LED 10, yellow 11–13, red 14–16,
+  at the arcs' own `dim()` level. Priority: a red overload flash wins,
+  the OWN turn window wins (a turned knob keeps its value arc), VU > 0
+  beats the value arc, silence returns the arc. The four top-row cells
+  are the VERIFIED output pairs 0–3 (Out 1/2 = MAIN, 3/4, 5/6, 7/8);
+  the submix/return cells stay DARK until the peaks dump says which
+  device pairs carry them (route a loud track to Submix 1 only, read the
+  peaks line, fill `METERPAIR` cells 0–11 in `src/OXIE16.lua`).
+- 2.5 s pipeline status line (`VU main=.. out34=.. out56=.. out78=..
+  blocks=..`) while any page is shown: blocks ticking proves the
+  interposer chain end to end.
+- `CFG.meterVU` (default `true`) gates the VU sends; the metering read
+  itself always runs (the status line doubles as the chain's heartbeat).
+
+### Fixed
+- `script/e16mixer.lua`: the VU table's `local` declaration sat BELOW
+  `paintRing`, so the meter read would have resolved to a nil GLOBAL and
+  crashed `paintRing` on every VOL B repaint. Moved above `paintRing`
+  (caught in review, never on a device).
+- `src/OXIE16.lua`: the `package.loadlib` success path now checks
+  `type(f) == "function"` — a missing export logs `getPairs export
+  missing` instead of silently logging `loaded` and doing nothing.
+
+### Changed
+- `src/OXIE16.lua`: banner v1.6.0; protocol doc `docs/PROTOCOL.md` gains
+  the CC 9 row; the scene header documents CC 9.
 
 ## v1.5.0 (12.12.2026)
 
