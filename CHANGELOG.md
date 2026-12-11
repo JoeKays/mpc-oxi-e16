@@ -1,5 +1,56 @@
 # Changelog
 
+## v1.3.0
+
+*(Released 11.12.2026. Bundles the internal v1.4.9..v1.5.0 line.)*
+
+> Deploy BOTH sides: the new scene `script/e16mixer.lua` (v1.4.9a: all
+> 16 cells are live now, disk mode + launcher reload) AND the signed MPC
+> pair `OXIE16.lua` + `OXIE16.ini` (build_sign flow, then restart the
+> MPC script service; the boot banner reads `mixer v1.5.0 V119`). A
+> half deploy leaves the three new pages dark on one side, no wrong
+> data anywhere.
+>
+> The Q-Link mode sync is OPTIONAL: its prebuilt device pieces ship in
+> the zip's `mode-sync/` folder (Sidekick panel add-in + our bridge
+> .so + a quickstart README). Install once with MPC Developer Mode over
+> SSH (`sh install.sh -y`), add the community `addin-restore` patch for
+> reboot persistence, done. Without them every mixer feature works
+> exactly as before; only the MPC's mode stays manual.
+
+### Added
+- **Q-Link mode sync (v1.5.0, the headline): switching an E16 Q page
+  now switches the MPC's Q-Link mode with it.** Page 11 (PROJECT 1)
+  sets Project 1, page 12 (PROJECT 2) Project 2, page 15 (TRACK) Track,
+  page 16 (QLNK) Screen. The MPC's Lua API can neither read nor set the
+  mode, so the sync travels through the vendored Sidekick panel add-in
+  (github.com/jhirn/mpc-sidekick, MIT; manifest trimmed: no relay, no
+  web server): our script appends one line to the add-in's shared
+  panel-cmd file through `oxie16bridge.so` (a fork of their bridge.c),
+  and the add-in injects the panel MIDI inside the MPC app. The
+  "Project" panel note cycles Project 1 -> Project 2, so Project
+  targets anchor on the Track note first (QEMU finding). On the wire
+  nothing changes: CC traffic stays exactly protocol v3. Without the
+  add-in or the bridge the script logs one hint and degrades to the
+  manual mode, v1.4.9 behavior, nothing breaks. `tools/oxie16-mode-daemon.sh`
+  validates the whole chain inside QEMU before any device install.
+- **Three new Q pages (v1.4.9): PROJECT 1 (cell 11), PROJECT 2 (cell
+  12) and TRACK (cell 15).** The learnable Q-Link modes become E16
+  pages: every Q page shows and turns the 16 Q-Link slots of the mode
+  the MPC is in, with labels, value texts, thematic colours and rings
+  exactly like page 16. The three spare cells are gone: all 16 cells
+  are live, and the picker overview labels them (`PROJ1`, `PROJ2`,
+  `TRACK` replace the `-` spares). Learning runs per pull-down
+  (page 2 > Current Control > Learn) as before.
+- The release zip now carries a `mode-sync/` folder with the prebuilt
+  device pieces (nothing to compile, no docker) and documents BOTH
+  install paths: `scp` + `install.sh` over root SSH, or entirely on
+  the MPC through the developer panel's on-screen terminal (SHIFT +
+  MENU), which only needs the MPC online — the zip's `mode-sync/
+  README.md` quickstart covers both. The docs describe the full
+  add-in flow (USER_MANUAL, DEPLOY_TOOLCHAIN, the vendored source
+  with its provenance README in `tools/sidekick-addin/`).
+
 ## v1.2.2
 
 *(Released 09.12.2026. Bundles the internal v1.3.0..v1.4.8 line.)*
@@ -56,6 +107,113 @@
   warning when it sees the duplicate-label signature.
 - Returns and outputs have no sends on the device (LIMITATIONS L18):
   their SND B cells stay dark by design.
+
+## v1.5.0 (12.12.2026)
+
+> **MPC SIDE ONLY:** the E16 scene stays at v1.4.9a (nothing changed in
+> `script/e16mixer.lua`). Deploy a fresh `build/OXIE16.lua` (build_sign
+> flow, then restart the MPC script service); the boot banner reads
+> `mixer v1.5.0 V119`. The mode sync needs two extra pieces on the
+> device, both one-time: the Sidekick PANEL ADD-IN, vendored as source in
+> `tools/sidekick-addin/` (panel.c, MIT, byte-exact from upstream; the
+> manifest is trimmed: no relay, no web server, no extra controller
+> script; build panel.so with the docker arm64 command in its README and
+> copy panel.so + sidekick.conf + addin.manifest to
+> `/data/mpc-addins/sidekick/`), and our `tools/oxie16bridge.so` built
+> from `tools/oxie16bridge.c` copied to
+> `/data/mpc-addins/oxie16/oxie16bridge.so`. Without either piece the
+> script logs one hint and the mode stays manual -- the mixer itself is
+> unaffected. Validate in QEMU first with `tools/oxie16-mode-daemon.sh`
+> (stand-in for the add-in inside the guest). Fallback: the upstream
+> Sidekick release zip installs the untrimmed set (its install.sh is the
+> upstream-tested path). On the Live III the /run registration the
+> installer writes is cleared by a reboot: install the community
+> `addin-restore` patch (open-mpc/mpc-vst-plugins, in the Plugin
+> Manager's patches section) once and every power cycle self-heals with
+> one automatic MPC restart -- no SSH ritual.
+
+### Added
+- **Q-Link mode sync (the headline feature): switching an E16 Q page
+  now switches the MPC's Q-Link mode with it.** Page 11 (PROJECT 1)
+  sets mode 4, page 12 (PROJECT 2) mode 12, page 15 (TRACK) mode 5 and
+  page 16 (QLNK) mode 15 (Screen context). Mode numbers are the
+  Sidekick overlay tiles. The command travels as one line
+  `<seq> qlink mode <n>` appended to `/dev/shm/mpc-sidekick/panel-cmd`
+  (the add-in's shared folder) through `oxie16bridge.so`, a fork of
+  Sidekick's bridge.c (MIT, credited in the file header) that appends
+  atomically with its own seq+1. The add-in inside the MPC app injects
+  the panel MIDI; the "Project" panel note 0x3b CYCLES Project 1 ->
+  Project 2, so Project targets anchor on the non-cycling Track note
+  0x3c first (QEMU finding, ACVG instance, 12.12.2026).
+- **Deliberate degradation:** with no bridge .so or no add-in the
+  append fails, the script logs ONE hint (`mode sync: bridge not
+  found` / `panel-cmd append failed`, never both twice, plus an
+  `available again` line on recovery) and every mixer feature works
+  exactly as v1.4.9 -- the mode just stays manual.
+- `tools/oxie16bridge.c` (new): the bridge fork, `oxie16_cmd` symbol,
+  two string args, 48-char line cap, max 31 old lines kept, tmp+rename.
+- `tools/oxie16-mode-daemon.sh` (new): QEMU-only stand-in for the
+  add-in. Watches panel-cmd inside the guest and translates each
+  `qlink mode <n>` into the panel-note sequences (4: 3c 3b, 5: 3c,
+  12: 3c 3b 3b, 15: 3f, 300 ms presses) through /run/mpcsurface.fifo.
+  Never run it on the device; there the add-in does this job.
+
+### Changed
+- `src/OXIE16.lua`: the QMODE/SYNC_DIR/sendMode block after `log()`,
+  the page switch calls `sendMode(QMODE[page])` once per NEW page, the
+  loadlib lookup is hardened against a missing `package` global
+  (pcall'd wrapper; a missing table reads as "bridge not found", not
+  as a callback error), banner v1.5.0.
+
+### Tests
+- test_mpc: entering 11/12/15/16 sends modes 4/12/5/15 through the
+  mocked bridge (path, symbol, folder and command line asserted,
+  re-entry re-asserts, value pages send nothing); a missing bridge and
+  a failing append log their hints and never break HandleMIDICC.
+  The suite is now 19 tests.
+
+## v1.4.9 (12.12.2026)
+
+> **BOTH SCRIPTS:** the page layout grew. The three spare cells are Q pages
+> now (11 PROJECT 1, 12 PROJECT 2, 15 TRACK) -- deploy the new
+> `script/e16mixer.lua` (disk mode + launcher reload) AND a fresh
+> `build/OXIE16.lua` (build_sign flow, then restart the MPC service). The
+> boot banner reads `mixer v1.4.9 V119`. A half deploy leaves the new
+> pages dark on one side (an old MPC treats them as spare and answers
+> nothing; an old scene keeps the cells dark) -- no wrong data anywhere,
+> but do both.
+
+### Added
+- **Three new Q pages: PROJECT 1 (cell 11), PROJECT 2 (cell 12) and
+  TRACK (cell 15).** The learnable Q-Link modes become E16 pages: every
+  Q page shows and turns the 16 Q-Link slots of the mode the MPC is
+  currently in -- labels, value texts, thematic colours and rings exactly
+  like page 16. The Q-Link mode itself is switched BY HAND on the MPC
+  (hold the Q-Link button, tap the mode tile); the Lua API can neither
+  read nor set it, so E16 page and MPC mode must be flipped together.
+  Learning runs per pull-down (page 2 > Current Control > Learn) with the
+  mode staying put.
+  - `src/OXIE16.lua`: `PAGES` 11/12/15 carry `prop = "Q"` descriptors,
+    the new `isQ()` predicate replaces the nine `cur == QPAGE` gates
+    (readValues, sendState, refresh + bindNative, the qsN re-push,
+    sendValues, the press dispatch, the bound-turn metering, pollQ),
+    banner v1.4.9. `emptyPage` never fires now (all 16 cells are live).
+  - `script/e16mixer.lua`: `P1/P2/PTRK` constants, the `isq()` helper
+    replaces the twelve `pg == QPAGE` gates, `PNAME` names the three
+    cells, and the `dead()` spare-page guard is gone with all six of its
+    call sites -- all 16 cells are live now. The `--@scene pages=` header
+    names the picker cells too: `PROJ1`, `PROJ2` (11-12) and `TRACK` (15)
+    replace the three `-` spares, so the picker overview labels all 16
+    cells (v1.4.9 field fix, same day).
+
+### Tests
+- test_mpc: pages 11/12/15 land as Q pages (the native binding stays
+  bound across a 16 -> p switch, no duplicate adds, the landing
+  re-sweeps the slot state, a 14-bit pair is consumed and never reaches
+  the software write path).
+- test_e16: the page-11 landing asserts the new Q-page behavior (the
+  turn sends its QDELTA pair, the press goes out); the dark-page press
+  assertion became the PROJECT 1 press.
 
 ## v1.4.8 (09.12.2026)
 

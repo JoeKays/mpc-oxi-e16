@@ -26,11 +26,12 @@ Read from the bottom-left, the grid is:
 | --- | --- | --- |
 | 13 | `VOL` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
 | 14 | `VOL B` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume) |
-| 15 | `-` | Spare, stays dark |
+| 15 | `TRACK` | Q-Links of the MPC's Track mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
 | 16 | `QLNK` | The 16 Q-Links of the current MPC bank |
 | 9 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
 | 10 | `PAN B` | Submix/return pans, plus the first 4 of the 16 outputs (v1.4.4) |
-| 11–12 | `-` | Spare, stays dark |
+| 11 | `PROJ1` | Q-Links of the MPC's Project 1 mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
+| 12 | `PROJ2` | Q-Links of the MPC's Project 2 mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
 | 5–8 | `SND1..SND4` | Track sends 1–4 |
 | 1–4 | `SNDB1..B4` | Submix sends 1–4; returns and outputs have no sends, their channels stay dark |
 The scene boots on the VOL page (`controller.setPage`, v119 firmware; the launcher itself boots on page 1, a LIVE page since v1.4.7, so the scene always forces VOL A). Bank B
@@ -72,7 +73,8 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   the next press is back at 0 (no memory of the old value). The ring snaps
   at once. Pressing a dark channel (the returns and outputs carry no
   sends) does nothing.
-- The dark pages keep their press silent.
+- The dark pages keep their press silent. (Since v1.4.9 there are no dark
+  pages left — all 16 cells are live.)
 
 While you turn, the slot shows the parameter's value text for a second; the
 title line shows **name + value** of the last turned Q-Link permanently after
@@ -105,7 +107,73 @@ clamping and probes) is gone from the codebase. There is no
 nothing (the script logs a hint on page entry); if you need the old
 dual-mode script, use the `legacy` branch or the v1.1.0 tag.
 
-## Reading the rings
+## Q-Link mode sync (v1.5.0)
+
+Since v1.5.0 the Q pages switch the MPC's Q-Link mode themselves: opening
+PROJECT 1 sets the mode Project 1, PROJECT 2 sets Project 2, TRACK sets
+Track and QLNK sets Screen. You no longer hold the Q-Link button and tap
+the mode tile by hand — the page you open IS the mode you get.
+
+The script cannot reach the mode through the Lua API, so it rides on the
+Sidekick add-in (github.com/jhirn/mpc-sidekick, MIT): each page change
+appends one command line to the add-in's shared folder and the add-in,
+running inside the MPC app, presses the panel for you.
+
+One-time setup on the device (needs Developer Mode, Preferences >
+Enhancements, which opens both doors: root SSH from a computer, and the
+developer panel's own on-screen terminal, hold SHIFT + MENU). Every
+piece ships prebuilt in the release zip's `mode-sync/` folder — nothing
+to compile; the zip's `mode-sync/README.md` is the step-by-step
+quickstart for both paths. In short:
+
+1. Copy the Sidekick panel add-in (the release zip's `mode-sync/
+   sidekick/` folder, or `tools/sidekick-addin/` in a checkout:
+   panel.so, sidekick.conf, addin.manifest, mpc-plugin.json plus the
+   shared installer scripts) to `/data/mpc-addins/sidekick/` and run
+   `sh install.sh -y` there; it registers the .so in MPC's LD_PRELOAD
+   and restarts MPC (save your project first).
+2. Copy the prebuilt `oxie16bridge.so` from the release zip's
+   `mode-sync/` folder (or build it from `tools/oxie16bridge.c`; the
+   docker arm64 command is in the file header) to
+   `/data/mpc-addins/oxie16/oxie16bridge.so`.
+3. Deploy the v1.5.0 MPC script (build_sign flow, restart the script
+   service); the banner reads `mixer v1.5.0 V119`.
+
+No computer at hand? All of the above is just file copies plus
+`install.sh`, so Way B runs it entirely on the MPC: the on-screen
+terminal (SHIFT + MENU) works as root, and the device's wget and unzip
+download and unpack the release zip right there — the mode-sync README
+in the zip spells the commands out.
+
+**After every reboot (MPC Live III):** the MPC's root filesystem is
+read-only, so the installer can only register the .so through /run
+(tmpfs), which a reboot clears. Install the community **Addin
+Restore** patch once (open-mpc/mpc-vst-plugins, `addin-restore`, also
+in the Plugin Manager's patches section; tested on the Live III): its
+device script on the content drive notices a missing add-in at every
+MPC start, rewrites the drop-in and restarts MPC once, automatically.
+After that a power cycle costs one automatic restart right at the
+start and nothing else; no SSH, ever.
+
+    scp addin-restore-patch.sh root@<mpc>:/tmp/
+    ssh root@<mpc> "sh /tmp/addin-restore-patch.sh status && sh /tmp/addin-restore-patch.sh install"
+
+Without the patch, re-run the installer once after each reboot
+instead:
+
+    sh /data/mpc-addins/sidekick/install.sh -y
+
+Right after a reboot no project is open, so the MPC restart it does is
+harmless and the sync works immediately. Until then the mode sync
+
+Without the add-in or the .so nothing breaks: the script logs one hint
+(`mode sync: bridge not found` or `panel-cmd append failed`) and the
+mode stays manual, exactly like v1.4.9 — you flip the E16 page and the
+MPC mode together by hand again. For a dry run in the emulator there is
+`tools/oxie16-mode-daemon.sh` (QEMU only), which speaks the same command
+file.
+
+
 
 - **Arc** — the value, lit clockwise from the bottom seam, in the parameter's
   colour.

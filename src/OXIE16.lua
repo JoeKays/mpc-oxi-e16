@@ -61,13 +61,18 @@ local PAGES = {
   { prop = "Send1", bank = 1 }, { prop = "Send2", bank = 1 },   -- 5-8: SND A
   { prop = "Send3", bank = 1 }, { prop = "Send4", bank = 1 },
   { prop = "Pan", bank = 1 }, { prop = "Pan", bank = 2 },       -- 9-10: PAN A, PAN B
-  {}, {},                                                       -- 11-12 spare: dark
+  { prop = "Q", q = true }, { prop = "Q", q = true },           -- 11-12: PROJECT 1 / PROJECT 2 (v1.4.9)
   { prop = "Volume", bank = 1 }, { prop = "Volume", bank = 2, master = true },  -- 13-14: VOL A, VOL B
-  {},                                                           -- 15 spare: dark
+  { prop = "Q", q = true },                                     -- 15: TRACK (v1.4.9)
   { prop = "Q", q = true },                                    -- 16: the MPC's 16 Q-Links (the picker's bottom-right cell)
 }
 local QPAGE = 16                         -- page 16: the MPC 16 Q-Links (the picker's bottom-right cell, v1.4.7)
+-- v1.4.9: pages 11 (PROJECT 1), 12 (PROJECT 2) and 15 (TRACK) are Q pages too:
+-- every Q page drives the 16 Q-Link slots of the mode the MPC is currently in
+-- (Screen on page 16, Project 1/2 and Track on the new pages, switched BY HAND
+-- on the MPC -- the Lua API can neither read nor switch the Q-Link mode).
 local function pgd(p) return PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
+local function isQ(p) return pgd(p).q == true end  -- v1.4.9: every page whose 16 slots are the current mode's Q-Links
 local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
 local FULL = 16383
 local DEFCOL = 0x00FF33   -- 0xRRGGBB when a track colour is unknown
@@ -99,6 +104,42 @@ local dupSig = nil                                   -- the L17 corruption warni
                                                     -- log says "suspected", never "is"
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
+
+-- v1.5.0 MODE SYNC: switching the E16 page also switches the MPC's Q-Link
+-- mode. The Lua API can neither read nor switch the mode (Sidekick's device
+-- finding, ours too), so the command travels as one line in the Sidekick
+-- add-in's shared folder: "<seq> qlink mode <n>" appended to
+-- /dev/shm/mpc-sidekick/panel-cmd through oxie16bridge.so (tools/, a fork of
+-- Sidekick's bridge.c, MIT, credited there). The add-in inside the MPC app
+-- reads the file and injects the panel MIDI itself; without it the append
+-- fails, we log once and the mode simply stays manual -- the mixer never
+-- breaks. Mode numbers are the add-in's overlay tiles (Sidekick
+-- API-CONTRACT): 4 Project 1, 5 Track, 12 Project 2, 15 Screen. The
+-- "Project" panel note 0x3b CYCLES Project 1 -> Project 2 (QEMU finding,
+-- 12.12.), so the add-in anchors its Project switch on the non-cycling
+-- Track note first -- our side only states the target.
+local QMODE = { [11] = 4, [12] = 12, [15] = 5, [16] = 15 }
+local SYNC_DIR = "/dev/shm/mpc-sidekick"   -- the add-in's tmpfs folder (installed with Sidekick)
+local syncFn, syncMiss = nil, nil          -- the bridge append fn (loaded lazily), the last failure note
+local function sendMode(m)
+  if not syncFn then
+    local ok, fn = pcall(function()
+      return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_cmd")
+    end)
+    if ok and type(fn) == "function" then syncFn = fn else syncFn = nil end
+  end
+  if not syncFn then
+    if syncMiss ~= "bridge" then syncMiss = "bridge"; log("mode sync: bridge not found (oxie16bridge.so), the mode stays manual") end
+    return
+  end
+  local ok, first = pcall(syncFn, SYNC_DIR, "qlink mode " .. m)
+  if ok and first ~= nil then
+    if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
+  elseif syncMiss ~= "cmd" then
+    syncMiss = "cmd"
+    log("mode sync: panel-cmd append failed (Sidekick add-in installed?), the mode stays manual")
+  end
+end
 
 local function callm(t, name, ...)
   if t == nil then return false end
@@ -1269,7 +1310,7 @@ local function applyToggle(k)                           -- an E16 encoder push o
 end
 
 local function readValues()                          -- true if any of the 16 values changed
-  if cur == QPAGE then return false end
+  if isQ(cur) then return false end
   local changed = false
   local d = pgd(cur)
   if not d.prop then return false end
@@ -1337,7 +1378,7 @@ local function readNames()
 end
 
 local function sendState()                           -- the current page, as CC value/name/colour/text
-  if cur == QPAGE then sendQState() return end
+  if isQ(cur) then sendQState() return end
   if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
   local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: a muted channel prints "MUTE", not its name
   for i = 0, 15 do
@@ -1394,8 +1435,8 @@ local function bindNative(on)
 end
 
 local function refresh()                             -- read everything the current page shows and send it
-  bindNative(cur == QPAGE)                            -- the native binding follows the page
-  if cur == QPAGE then
+  bindNative(isQ(cur))                            -- the native binding follows the page
+  if isQ(cur) then
     readQ(true)
     if CFG.debug then
       for i = 0, 15 do
@@ -1407,11 +1448,11 @@ local function refresh()                             -- read everything the curr
     readValues(); readNames()
   end
   sendState()
-  if cur == QPAGE then qsN, qsNext = 3, tick + 100 end   -- re-push the Q-page state a few times
+  if isQ(cur) then qsN, qsNext = 3, tick + 100 end   -- re-push the Q-page state a few times
 end
 
 local function sendValues()
-  if cur == QPAGE then return end
+  if isQ(cur) then return end
   for i = 0, 15 do sendVal(i, last[i] or 0) end
 end
 
@@ -1569,7 +1610,12 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         if page <= #PAGES then
           local newPage = page ~= cur
           cur = page
-          if newPage then refresh() end
+          if newPage then
+            refresh()
+            -- v1.5.0: the E16 page change also switches the Q-Link mode through
+            -- the Sidekick add-in (log-only on failure, the mode then stays manual)
+            if QMODE[page] then sendMode(QMODE[page]) end
+          end
         end
         return
       elseif ccnum == CCBEAT then
@@ -1580,7 +1626,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         end
         return
       elseif ccnum == CCPRESS then
-        if cur == QPAGE then applyToggle(value) end
+        if isQ(cur) then applyToggle(value) end
         local d = pgd(cur)              -- v1.4.5/8: the press acts on the value pages too
         if d.prop == "Pan" then applyCenter(value)
         elseif d.prop == "Volume" then applyMute(value)
@@ -1589,7 +1635,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       end
     end
     if not connected then return end
-    if cur == QPAGE and (ccnum == CCHI or ccnum == CCLO) then
+    if isQ(cur) and (ccnum == CCHI or ccnum == CCLO) then
       -- a bound Q-page turn: the MPC engine already applied it natively, the
       -- software path is gone (v1.1.1) -- only the meter and the ring-follow
       -- freshness marker consume it
@@ -1640,7 +1686,7 @@ function S.HandleTimer()
     -- output port now shows as a permanent NO MPC instead of a healthy-looking
     -- link. On the Q page the only other idle traffic is the 2.5 s heal sweep
     -- (pollQ), which re-pushes identical slots -- nothing value-driven moves
-    if cur == QPAGE then
+    if isQ(cur) then
       pollQ()
       return
     end
@@ -1693,8 +1739,9 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.4.8 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
-      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker)"
+  log("mixer v1.5.0 V119 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker;"
+      .. " v1.5.0 Q-page mode sync via the Sidekick add-in)"
       .. " loaded; waiting for the E16 (heartbeat)")
 end
 

@@ -11,6 +11,9 @@
 #                             the maintainer's machine: build/ never enters
 #                             the repo and CI has no salt to sign with)
 #   e16mixer.lua              the E16 script, ready to install as-is
+#   mode-sync/                the optional prebuilt device pieces for the
+#                             Q-Link mode sync (v1.5.0): panel add-in
+#                             package + our bridge .so + a README quickstart
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
 #                             RELEASE_NOTES.md, and the readable source as
@@ -45,6 +48,22 @@ fi
 cp src/OXIE16.lua "$rel/docs/OXIE16-source.lua"
 cp README.md LICENSE CHANGELOG.md "$rel/docs/"
 cp docs/*.md "$rel/docs/"
+# optional device pieces for the Q-Link mode sync (v1.5.0): prebuilt,
+# so a user needs no docker — only scp and install.sh. The .so files are
+# local build artifacts (gitignored like build/): a tree without them
+# packs the zip without this folder, the maintainer's clobber upload
+# completes it, exactly like the signed pair
+if [ -f tools/sidekick-addin/panel.so ] && [ -f tools/oxie16bridge.so ]; then
+  mkdir -p "$rel/mode-sync/sidekick"
+  cp tools/sidekick-addin/panel.so tools/sidekick-addin/sidekick.conf \
+     tools/sidekick-addin/addin.manifest tools/sidekick-addin/mpc-plugin.json \
+     tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh \
+     tools/sidekick-addin/addin-lib.sh "$rel/mode-sync/sidekick/"
+  cp tools/oxie16bridge.so "$rel/mode-sync/"
+  cp tools/sidekick-addin/QUICKSTART.md "$rel/mode-sync/README.md"
+else
+  echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2
+fi
 # the working tree can carry CRLF line endings (Windows checkout); strip
 # a trailing CR before matching so the tag compare and the section guard
 # work either way (a CRLF tree used to yield an EMPTY notes file)

@@ -716,6 +716,82 @@ H.test("the binding follows the page: 16 adds on Q entry, removes on exit and un
   for ch = 0, 15 do H.eq(m.boundat(ch), nil, "channel " .. ch .. " is unbound after unload") end
 end)
 
+H.test("v1.4.9: pages 11, 12 and 15 are Q pages: binding, entry sweep, no software writes", function()
+  for _, p in ipairs({ 11, 12, 15 }) do
+    local m = qscenario({ [0] = { name = "OSC 1 Shape", text = "50%" } })
+    local swept = m.count(0, 0)      -- the page-16 entry sweep already pushed slot 1's label
+    m.page(p)                        -- land on the new Q page (PROJECT 1/2, TRACK)
+    H.eq(m.bindcount("remove"), 0, "page " .. p .. ": switching from 16 never unbinds")
+    H.eq(m.bindcount("add"), 16, "page " .. p .. ": the binding stays bound, no duplicate adds")
+    m.ticks(20)                      -- the entry sweep + the qsN re-push
+    H.eq(m.count(0, 0) > swept, true, "page " .. p .. ": the landing re-swept the slot state")
+    local q = m.qlink(M.QROT[1])
+    m.pair(3, 8192 + 8)              -- the OLD software-turn encoding
+    H.eq(q.twists, nil, "page " .. p .. ": a pair turn never reaches the software path")
+    H.eq(q.setvs, nil, "page " .. p .. ": the software write path stays closed")
+  end
+end)
+
+H.test("v1.5.0: entering a Q page sends its Q-Link mode through the bridge, value pages send none", function()
+  local m = M.new{}
+  local calls = {}
+  m.env.package = { loadlib = function(path, sym)
+    H.eq(path, "/data/mpc-addins/oxie16/oxie16bridge.so", "the bridge path")
+    H.eq(sym, "oxie16_cmd", "the bridge symbol")
+    return function(dir, line)
+      calls[#calls + 1] = { dir = dir, line = line }
+      return 1                          -- the bridge echoes one value on success
+    end
+  end }
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.page(11)                             -- PROJECT 1
+  H.eq(#calls, 1, "one command on the first Q page")
+  H.eq(calls[1].dir, "/dev/shm/mpc-sidekick", "the add-in's shared folder")
+  H.eq(calls[1].line, "qlink mode 4", "PROJECT 1 = mode 4")
+  m.page(12)                             -- PROJECT 2
+  H.eq(calls[2].line, "qlink mode 12", "PROJECT 2 = mode 12")
+  m.page(15)                             -- TRACK
+  H.eq(calls[3].line, "qlink mode 5", "TRACK = mode 5")
+  m.page(16)                             -- Q-LINK: back to the Screen context
+  H.eq(calls[4].line, "qlink mode 15", "the Q-LINK page = Screen mode 15")
+  m.page(13)                             -- VOL A: a value page
+  H.eq(#calls, 4, "value pages send no mode command")
+  m.page(11)                             -- re-entering re-asserts (the mode may have moved by hand)
+  H.eq(#calls, 5, "re-entering a Q page re-asserts its mode")
+  H.eq(calls[5].line, "qlink mode 4", "the re-assertion states the same target")
+end)
+
+H.test("v1.5.0: a missing bridge or a failing append never breaks the mixer", function()
+  local m = M.new{}                     -- no package override: loadlib finds no .so
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.page(11)                            -- the mode stays manual; the script must not throw
+  local hinted, err = false, false
+  for _, l in ipairs(m.logs) do
+    if l:find("mode sync: bridge not found", 1, true) then hinted = true end
+    if l:find("ERROR: HandleMIDICC failed", 1, true) then err = true end
+  end
+  H.eq(hinted, true, "the missing bridge logged its hint")
+  H.eq(err, false, "no callback error")
+  H.eq(#m.out > 0, true, "the Q-page state push still ran")
+  local f = M.new{}                     -- a bridge whose append returns nothing (failure)
+  f.env.package = { loadlib = function() return function() return nil end end }
+  f.loadscript(LUA_MPC)
+  f.onload()
+  f.connect()
+  f.page(12)
+  local failed = false
+  for _, l in ipairs(f.logs) do
+    if l:find("mode sync: panel-cmd append failed", 1, true) then failed = true end
+    if l:find("ERROR: HandleMIDICC failed", 1, true) then err = true end
+  end
+  H.eq(failed, true, "the failing append logged its hint")
+  H.eq(err, false, "no callback error here either")
+end)
+
 H.test("a failed mapping call rolls the whole binding back and stays unbound", function()
   local m = M.new{ qlinks = {} }
   m.bindfail[7] = true          -- the 8th AddInfiniteCCToQLink fails

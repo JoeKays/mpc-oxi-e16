@@ -26,3 +26,7 @@ salt*
 
 # Privacy gate pattern list (local only, never committed)
 privacy-patterns
+
+# Compiled libraries: built from the committed sources (tools/oxie16bridge.c,
+# tools/sidekick-addin/panel.c); they reach users only through the release zip
+*.so

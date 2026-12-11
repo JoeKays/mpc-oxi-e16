@@ -397,10 +397,10 @@ H.test("a press on the VOL, PAN and SND pages sends CC 127, a fine turn does not
   m.press(29)
   m.release(29)
   H.eq(m.cccount(127), 5, "a send page sends the press CC too (the MPC toggles 0 <-> 100%, v1.4.8)")
-  m.page(11)                   -- a dark page
+  m.page(11)                   -- PROJECT 1 (v1.4.9): a Q page now
   m.press(29)
   m.release(29)
-  H.eq(m.cccount(127), 5, "a dead page keeps its press silent")
+  H.eq(m.cccount(127), 6, "a PROJECT 1 page sends the press too (the MPC toggles the Q-Link, v1.4.9)")
 end)
 
 H.test("a page landing stays: the knob e.id N opens page N (v1.4.6/v1.4.7, no redirect)", function()
@@ -415,12 +415,12 @@ H.test("a page landing stays: the knob e.id N opens page N (v1.4.6/v1.4.7, no re
   m.showpage(16)                -- the bottom-right knob (e.id 16)
   H.eq(m.pg, 16, "page 16 -> 16: the Q-Links sit at the picker's bottom-right cell (v1.4.7)")
   H.eq(m.lastcc(99), 15, "CC 99 = 16 - 1")
-  m.showpage(11)                -- the knob e.id 11 (PAN's row, third cell): its printed label is a dark "-" cell
-  H.eq(m.pg, 11, "page 11 -> 11: the dark cell opens its dark page, the landing stays dark")
+  m.showpage(11)                -- the knob e.id 11 (PAN's row, third cell): PROJECT 1 since v1.4.9
+  H.eq(m.pg, 11, "page 11 -> 11: the cell opens the page printed above it, PROJECT 1 (v1.4.9)")
   H.eq(m.lastcc(99), 10, "CC 99 = 11 - 1")
   m.turn(13, 1, 11)
   m.ticks(1)
-  H.eq(m.cccount(10, 0), 0, "a turn on the dark page sends nothing")
+  H.eq(m.cccount(10, 0) > 0, true, "a turn on the PROJECT 1 page sends its QDELTA pair (v1.4.9)")
   m.showpage(11)                -- a same-page landing: the launcher fires onPageChange anyway
   H.eq(m.pg, 11, "the page stays put, exactly one repaint+announce per landing")
   m.showpage(13)               -- back to VOL A

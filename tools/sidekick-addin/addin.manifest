@@ -1,0 +1,4 @@
+ADDIN_ID=sidekick
+ADDIN_NAME="MPC Sidekick"
+ADDIN_SO=panel.so
+ADDIN_CONF=sidekick.conf

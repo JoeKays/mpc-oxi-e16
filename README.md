@@ -37,6 +37,11 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   unassigned Q-Links.
 - **Title line** — the last turned Q-Link's name and full value in one line
   (`Spl Dec 100`), rate-limited 12-char full-name/full-value transport.
+- **Q-Link mode sync** — since v1.5.0 switching the E16's PROJECT/TRACK/QLNK
+  pages switches the MPC's Q-Link mode too (Project 1/2, Track, Screen), so
+  the MPC's own Q-Links always control what the E16 page shows. Uses the
+  vendored Sidekick panel add-in on the device; optional, and the mixer
+  degrades to a manual mode without it.
 - **Evidence-driven core** — every parameter-class decision (Twist vs.
   SetPosition vs. SetValue) is based on device field logs, never on generalised
   assumptions. Findings carry evidence tags and are not re-fixed without new
@@ -54,10 +59,12 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ## Installation
 
 No building, no signing: every GitHub **release** is a single archive,
-`oxie16-vX.Y.Z.zip`. Its root holds exactly the three ready-to-install
+`oxie16-vX.Y.Z.zip`. Its root holds the three ready-to-install
 files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
 the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
-unpacked); the readable source and all documentation live in a `docs/`
+unpacked), an optional `mode-sync/` folder with the prebuilt device
+pieces for the Q-Link mode sync (Step 4 below), and the readable source
+and all documentation in a `docs/`
 subfolder. You need a
 computer only to copy files, and on the MPC a way to run two shell commands
 over SSH. The full deploy reference, including the signing scheme, lives in
@@ -103,6 +110,19 @@ over SSH. The full deploy reference, including the signing scheme, lives in
    link is silently dead until the service restarts again (LIMITATIONS L6).
 3. Verify: the E16 title line shows the page name (not `NO MPC`), and the
    display slots fill within ~320 ms of turning a page.
+
+### Step 4 — optional: Q-Link mode sync (v1.5.0)
+
+Switching the E16's PROJECT/TRACK/QLNK pages can also switch the MPC's
+Q-Link mode, so the MPC's own Q-Links always match what the E16 page
+controls. The MPC's Lua API cannot do this alone: it needs the vendored
+Sidekick panel add-in and our `oxie16bridge.so` on the device, installed
+once over SSH (MPC Developer Mode), plus the community `addin-restore`
+patch so it survives power cycles without any ritual. Everything ships
+prebuilt in the release zip's `mode-sync/` folder, no building needed;
+the walkthrough is in
+[`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
+it the mixer works exactly as before; only the mode stays manual.
 
 ### First steps after install
 
@@ -154,6 +174,7 @@ oxie16/
 │   ├── LIMITATIONS.md            ← platform limits, evidence tags, workarounds
 │   ├── USER_MANUAL.md            ← operation, ring semantics, troubleshooting
 │   ├── DEPLOY_TOOLCHAIN.md       ← signing, services, release pipeline, CI
+│   ├── PANEL_RESEARCH.md         ← MPC panel-note research: XL note map, gating result, learn routes
 │   └── TESTS.md                  ← the offline test suite and its strategy
 ├── tests/
 │   ├── harness.lua, mock_mpc.lua, mock_e16.lua   ← mocked device APIs
@@ -176,6 +197,9 @@ oxie16/
 - [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) — how to use it on stage.
 - [`docs/DEPLOY_TOOLCHAIN.md`](docs/DEPLOY_TOOLCHAIN.md) — signing, service
   restarts, GitHub releases and CI.
+- [`docs/PANEL_RESEARCH.md`](docs/PANEL_RESEARCH.md) — the MPC panel
+  research: the emulated XL panel-note map, the external-MIDI gating result on
+  a stock Live III, stock MIDI-Learn routes, and injection perspectives.
 - [`docs/TESTS.md`](docs/TESTS.md) — the offline test suite: block balance,
   static contract checks (the bare-`q` crash class), and behaviour tests
   against mocked MPC and e16-launcher APIs; CI runs all of it on every push.

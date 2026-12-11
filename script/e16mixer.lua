@@ -21,8 +21,9 @@
 -- v1.4.7 picker layout (the comfort order, field request 09.12.: VOL and
 -- Q-Links at the bottom, PAN above, the sends on the two TOP rows): the
 -- picker prints page N at the top-down cell N, so the BOTTOM row prints
--- P.13-16 = VOL A, VOL B, dark, Q-LINK; the row above P.9-10 = PAN A,
--- PAN B, P.11-12 dark; P.5-8 = SND A1-4 (the project's tracks 1-16);
+-- P.13-16 = VOL A, VOL B, TRACK, Q-LINK; the row above P.9-12 = PAN A,
+-- PAN B, PROJ1, PROJ2 (the v1.4.9 Q pages); P.5-8 = SND A1-4 (the
+-- project's tracks 1-16);
 -- the TOP row P.1-4 = SND B1-4 (8 submixes, 4 returns and -- on VOLUME B
 -- and PAN B -- the first 4 master buses; the masters carry no sends, so
 -- only their SND B channels stay dark).
@@ -55,9 +56,9 @@
 --   (v1.4.8): Q page = toggle a boolean, the PAN pages = pan to the center,
 --   the VOL pages = toggle the mute (v1.4.5), the SND pages = toggle the
 --   send 0 <-> 100% (v1.4.8) -- the MPC decides by page what it does. A
---   push-and-hold turn is a FINE adjust and sends no press; the dark pages
---   keep their press silent.
---@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PANB,-,-,VOL,VOLB,-,QLNK" pad_pages=16
+--   push-and-hold turn is a FINE adjust and sends no press; every page is
+--   live since v1.4.9, so every press reaches the MPC.
+--@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PANB,PROJ1,PROJ2,VOL,VOLB,TRACK,QLNK" pad_pages=16
 --@assign id=1  abbr="1" name="Enc 1" l=0 h=127 manual=true g=1
 --@assign id=2  abbr="2" name="Enc 2" l=0 h=127 manual=true g=2
 --@assign id=3  abbr="3" name="Enc 3" l=0 h=127 manual=true g=3
@@ -95,10 +96,17 @@ local N, FULL, NP = 16, 16383, 16
 -- v1.4.7 page table, the pages numbered like the picker's top-down cells
 -- (the knob e.id N sits exactly at the cell that prints page N, so a
 -- knob opens the label printed above it, no redirect): the bottom row
--- 13-16 = VOL A, VOL B, 15 dark, 16 the Q-Links; 9-10 = PAN A, PAN B;
--- 11-12 dark; 5-8 = SND A1-4; 1-4 = SND B1-4 (the two top rows are the
--- sends, v1.4.7). Boot page: 13 (VOL A).
+-- 13-16 = VOL A, VOL B, TRACK, the Q-Links; 9-10 = PAN A, PAN B;
+-- 11-12 = PROJECT 1, PROJECT 2; 5-8 = SND A1-4; 1-4 = SND B1-4 (the
+-- two top rows are the sends, v1.4.7). Boot page: 13 (VOL A).
+-- v1.4.9: the three former spare cells (11, 12, 15) are Q pages now --
+-- PROJECT 1, PROJECT 2 and TRACK, the learnable Q-Link modes. Every Q
+-- page shows and turns the 16 Q-Link slots of the mode the MPC is in
+-- right now (the mode is switched BY HAND on the MPC, so the E16 page
+-- and the MPC mode must be flipped together).
 local P_VOL, P_PAN, PVOLB, PPANB, QPAGE = 13, 9, 14, 10, 16 -- A: VOL 13, PAN 9, SND 5-8; B: VOL 14, PAN 10, SND B 1-4; Q 16
+local P1, P2, PTRK = 11, 12, 15          -- v1.4.9: PROJECT 1, PROJECT 2, TRACK
+local function isq(p) return p == QPAGE or p == P1 or p == P2 or p == PTRK end  -- v1.4.9: every Q page behaves like page 16
 -- v1.4.6: the channel space, counted from the BOTTOM-left -- channel 1
 -- is the bottom-left knob, which the launcher numbers e.id 13 (its ids
 -- run top-down). The scene owns the whole mapping: the encoder events
@@ -110,7 +118,8 @@ local P_VOL, P_PAN, PVOLB, PPANB, QPAGE = 13, 9, 14, 10, 16 -- A: VOL 13, PAN 9,
 -- was already right, the knobs were not. The pre-v1.4.0 FLIP (data
 -- mirrors) and the v1.4.4 S (page redirect) are both gone; what remains
 -- is the ONE id flip that makes e.id space and channel space agree.
-local function dead(p) return p == 11 or p == 12 or p == 15 end -- v1.4.7: the three spare cells (P.11, P.12 in PAN's row, P.15 next to VOL B) stay dark
+-- v1.4.9: the dead() spare-page guard is GONE -- the three spare cells
+-- (11, 12, 15) became the PROJECT 1/2 and TRACK Q pages, all 16 cells are live.
 local GAIN = 455           -- value units per encoder step: 36 steps (one turn, 360 degrees) = full range
 local FINE = 8             -- push and hold + turn: GAIN / FINE
 local OWN = 15             -- ticks (20 ms) a turned encoder ignores the MPC
@@ -118,7 +127,7 @@ local SHOW = 50            -- ticks the dB text replaces the track name after a 
 local RED = 60
 local QCOL = { { 0, 255, 255 }, { 0, 255, 0 }, { 255, 255, 0 }, { 255, 0, 255 } }  -- Q-page FALLBACK by row until the MPC's thematic colour arrives
 local DEFCOL = { 0, 255, 51 }       -- RGB when the MPC has not sent one yet
-local PNAME = { "SEND B1","SEND B2","SEND B3","SEND B4","SEND 1","SEND 2","SEND 3","SEND 4","PAN","PAN B","-","-","VOLUME","VOLUME B","-","Q-LINK" }
+local PNAME = { "SEND B1","SEND B2","SEND B3","SEND B4","SEND 1","SEND 2","SEND 3","SEND 4","PAN","PAN B","PROJECT 1","PROJECT 2","VOLUME","VOLUME B","TRACK","Q-LINK" }
 local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
@@ -187,7 +196,7 @@ local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
 local function paintRing(i)                        -- per-LED RGB, the MPC's own track colour
   local p = FLIP[i]                                -- the chain position of channel i's knob
-  if pg == QPAGE and qn[i]:match("%S") == nil and qt[i] == "" then
+  if isq(pg) and qn[i]:match("%S") == nil and qt[i] == "" then
     for led = 1, 16 do ring.set(p, led, 0, 0, 0) end   -- an unassigned Q-Link stays completely dark
     ring.show()
     return
@@ -196,7 +205,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   local r, g, b
   if f then
     r, g, b = 255, 0, 0
-  elseif pg == QPAGE then
+  elseif isq(pg) then
     r, g, b = table.unpack(qcol[i] or QCOL[(i - 1) // 4 + 1])
   else
     r, g, b = table.unpack(col[i])
@@ -222,8 +231,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
       else a, z = 9, 8 + n end                     -- right: the arc grows from the seam down the right
     end
   elseif x <= 0 then
-    if dead(pg) then a, z = 1, 0                    -- an unused page stays dark
-    else a, z, mk = 0, 1, true end                 -- ZERO: 1 LED each side of the bottom seam, in colour
+    a, z, mk = 0, 1, true                 -- ZERO: 1 LED each side of the bottom seam, in colour
   elseif z < 1 then
     z = 1                                         -- dead zone above 0: at least the first LED
   end
@@ -248,15 +256,15 @@ local CELL = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 local function draw(i)
   if HAS_RING then paintRing(i) else
     local f = flash[i] > 0
-    local c = pg == QPAGE and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
+    local c = isq(pg) and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
     -- fallback: only a colour index here, quantised to the launcher's provisional palette
     leds.updateByIndex(FLIP[i], f and FULL or v[pg][i], f and RED or ((c[1] >> 5) << 4 | (c[2] >> 5) << 2 | (c[3] >> 6)))
   end
   local l
   if show[i] > 0 then
-    l = pg == QPAGE and qt[i] ~= "" and qt[i] or text(pg, v[pg][i])
+    l = isq(pg) and qt[i] ~= "" and qt[i] or text(pg, v[pg][i])
   else
-    l = pg == QPAGE and qn[i] or nm[i]
+    l = isq(pg) and qn[i] or nm[i]
   end
   slots.update(CELL[i], l)
 end
@@ -366,13 +374,13 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       -- during a turn. Its pushes keep the ring at the parameter's own scale,
       -- which a local ramp cannot know. The value pages keep the window: there
       -- the MPC echoes the mixer read-back.
-      local isb = pg == QPAGE
+      local isb = isq(pg)
       if own[i] == 0 or isb then
         v[pg][i] = (hi[i] or 0) << 7 | d2
-        if not dead(pg) then draw(i) end
+        draw(i)
       end
     elseif d1 <= 3 then
-      if pg == QPAGE then
+      if isq(pg) then
         local t = putChar(qn[ch + 1], d1 + 1, d2 or 0)
         if t ~= qn[ch + 1] then
           qn[ch + 1] = t
@@ -392,20 +400,20 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
           if not t:match("%S") then qt[ch + 1] = ""; valfull[ch + 1] = nil; valfullExp[ch + 1] = nil end
         end
       else nm[ch + 1] = putChar(nm[ch + 1], d1 + 1, d2 or 0) end
-      if not dead(pg) then draw(ch + 1) end
+      draw(ch + 1)
     elseif d1 == 12 or d1 == 13 or d1 == 14 then
       -- RGB channel >> 1 on the wire, restored here. On the Q page the colour
       -- is the MPC's THEMATIC one (grouped by name word), stored separately
       -- so the track colours of the volume/mixer pages stay untouched
       local ci = ch + 1
-      if pg == QPAGE then
+      if isq(pg) then
         if not qcol[ci] then qcol[ci] = { 0, 0, 0 } end
         qcol[ci][d1 - 11] = (d2 or 0) << 1
       else
         col[ci][d1 - 11] = (d2 or 0) << 1
       end
-      if not dead(pg) then draw(ci) end
-    elseif d1 >= 5 and d1 <= 8 and pg == QPAGE then
+      draw(ci)
+    elseif d1 >= 5 and d1 <= 8 and isq(pg) then
       -- a re-pushed identical text must not flash the slot: only a text that
       -- really changed may start the value display window
       local t = putChar(qt[ch + 1], d1 - 4, d2 or 0):gsub("%s+$", "")
@@ -453,9 +461,8 @@ function controller.onEncoderTurn(e)
   -- crashing.
   local ep = e.page
   if type(ep) == "number" and ep >= 1 and ep <= NP then pg = ep end
-  if dead(pg) then return end                     -- a spare page: do nothing
   if held[i] then qpt[i] = true end               -- v1.4.5: a turn while held marks the press a FINE adjust on every page, not just the Q page -- a released fine turn must not mute or center
-  if pg == QPAGE then                                -- Q-Links (Q page): one rotation = the whole 128-unit range
+  if isq(pg) then                                -- Q-Links (Q page): one rotation = the whole 128-unit range
     lastq = i
     if held[i] then
       qd[i] = qd[i] + d                              -- fine turn: 1 unit per detent, the finest resolution
@@ -499,10 +506,11 @@ function controller.onEncoderRelease(e)
     -- pan press snaps the pan to the center, a volume press toggles the
     -- mute); v1.4.8 adds the sends (a send press toggles between 0% and
     -- 100%): every
-    -- LIVE page sends the press now, only the dark pages stay silent. The
+    -- LIVE page sends the press now; since v1.4.9 every page is live (the
+    -- three spare cells became Q pages), none stays silent. The
     -- MPC decides by page what it does. A held turn was a FINE adjust,
     -- not a press: qpt suppresses it here too.
-    if not dead(pg) and not qpt[i] then
+    if not qpt[i] then
       sendCC(15, 127, i - 1)   -- CC 127: the press (the MPC decides by page what it does)
     end
   end
@@ -519,7 +527,7 @@ local function upd()
     if flash[i] > 0 then flash[i] = flash[i] - 1; if flash[i] == 0 then draw(i) end end
     if dirty[i] then                           -- one message per encoder per tick, however fast they turn
       dirty[i] = false
-      if pg == QPAGE then
+      if isq(pg) then
         -- the native MPC infinite-CC decoder reads the lo byte as a signed delta
         -- (1..63 cw, 65..127 ccw, 64 neutral): send the accumulated turn in chunks
         -- of at most 63, the remainder goes out on the next tick (field-proven
@@ -543,7 +551,7 @@ local function upd()
     -- rest of the 12 characters. Falls back to the page name until the
     -- first turn; NO MPC (dead output port) overrides everything.
     local s
-    if pg == QPAGE and lastq ~= nil then
+    if isq(pg) and lastq ~= nil then
       -- an EMPTY full name/value must NOT block the fallback ("" is truthy in
       -- Lua): a blank full name means the API has none for this parameter,
       -- the fresh 4-char label/text takes over instead

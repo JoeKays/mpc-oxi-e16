@@ -83,6 +83,37 @@ Pitfalls we hit in the field:
 3. Verify on the E16: the title shows the page name (not `NO MPC`), and the
    slots fill within ~320 ms of a page entry (the drip sweep).
 
+## Deploying the mode-sync pieces (v1.5.0, optional, once per device)
+
+The Q-Link mode sync needs two device pieces that the MPC script alone
+cannot provide. Both live in the repo as source and ship prebuilt in
+the release zip's `mode-sync/` folder.
+
+1. **`oxie16bridge.so`** (our `tools/oxie16bridge.c`, docker arm64
+   build, the command is in the file header) goes to
+   `/data/mpc-addins/oxie16/oxie16bridge.so`. The script `package.loadlib`s
+   it lazily to append to the add-in's panel-cmd file; without it the
+   sync degrades with one log hint.
+2. **The vendored Sidekick panel add-in** (`tools/sidekick-addin/`:
+   their `panel.c`, MIT, byte-exact; only `addin.manifest` is trimmed —
+   no relay, no web server, no extra controller script) is installed
+   through the shared Open MPC installer, which registers the .so in
+   the acvs service's LD_PRELOAD drop-in and restarts MPC. Ship
+   `panel.so sidekick.conf addin.manifest mpc-plugin.json install.sh
+   uninstall.sh addin-lib.sh` to `/data/mpc-addins/sidekick/` and run
+   `sh install.sh -y` there (needs Developer Mode for root SSH; MPC's
+   live III root filesystem is read-only, so the drop-in lands in /run).
+3. **Reboot persistence:** install the community `addin-restore` patch
+   (open-mpc/mpc-vst-plugins, Plugin Manager > patches, or its
+   `addin-restore-patch.sh`): its device script rewrites the /run
+   drop-in at every MPC start and restarts MPC once, so power cycles
+   need no SSH. Without it, re-run `install.sh -y` once after each
+   reboot.
+4. Verify: `/dev/shm/mpc-sidekick/panel.json` appears (add-in alive), the
+   E16 page switch logs `qlink mode N: pressed its mode button` in
+   `journalctl -u acvs`, and the MPC's mode tile matches the E16 page.
+   The QEMU stand-in for all of this is `tools/oxie16-mode-daemon.sh`.
+
 ## Verification gates before every deploy
 
 ### 1. Balance check (syntax-block gate)

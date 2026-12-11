@@ -42,7 +42,7 @@ sends the parameter's **ring position** (0..16383). The inverse direction
 | CC 10/11 on channel `k` | a turn of encoder `k+1`: **QDELTA** on page 16 (v1.4.7) — the accumulated turn in native range units (one revolution of 36 detents = ±128 units, remainder-free 1/36-unit accumulator), offset 8192. Sent in chunks of at most 63 units, one chunk per tick, remainder on the next tick; neutral (d = 0) sends are skipped. The MPC's native infinite-CC decoder reads the lo byte as a signed delta (1..63 cw, 65..127 ccw, 64 neutral, 1:1 on the 128-unit slot scale) — since v1.1.1 the native binding is the only consumer on the Q page, the script itself only meters the byte. Absolute track values on the mixer pages (read-back echo) |
 | CC 99 on channel 15 | page change |
 | CC 100 on channel 15 | heartbeat, once per second |
-| CC 127 on channel 15 | a **push** (value = channel index 0–15, the bottom-left channel = 0). Q page: toggle a boolean / step an enum. PAN A/B (v1.4.5): pan that channel to the center. VOL A/B (v1.4.5): toggle that channel's mute (the cell then prints `MUTE`). SND A/B (v1.4.8): toggle that channel's send 0 ↔ 100% (any value > 0 goes to 0, from 0 to 100%, no old-value memory). Since v1.4.8 the scene sends the press on every live page -- the MPC decides by page; only the dark pages keep it silent, and a press+hold+turn (fine mode) never sends one |
+| CC 127 on channel 15 | a **push** (value = channel index 0–15, the bottom-left channel = 0). Q page: toggle a boolean / step an enum. PAN A/B (v1.4.5): pan that channel to the center. VOL A/B (v1.4.5): toggle that channel's mute (the cell then prints `MUTE`). SND A/B (v1.4.8): toggle that channel's send 0 ↔ 100% (any value > 0 goes to 0, from 0 to 100%, no old-value memory). Since v1.4.8 the scene sends the press on every live page -- the MPC decides by page; since v1.4.9 every page is live (the three former dark cells became Q pages), and a press+hold+turn (fine mode) never sends one |
 
 ## Timing and pacing
 
@@ -109,20 +109,73 @@ build:
 pages 1–4   = SND B1–B4   (bank B: the 8 submixes only — returns and
               outputs carry no sends, their channels stay dark)
 pages 5–8   = SND A1–A4   (the project's tracks 1–16)
-pages 9–10  = PAN A, PAN B; pages 11–12 dark spares
-pages 13–16 = the bottom row, left to right: 13 VOL A, 14 VOL B, 15 dark,
-              16 QLNK (the MPC's 16 Q-Links)
+pages 9–10  = PAN A, PAN B; pages 11–12 PROJECT 1, PROJECT 2 (v1.4.9)
+pages 13–16 = the bottom row, left to right: 13 VOL A, 14 VOL B,
+              15 TRACK, 16 QLNK (the MPC's 16 Q-Links)
 ```
 
 The MPC mirrors this list (`PAGES` in OXIE16.lua, page descriptors with a
 `prop` and a `bank` since v1.3.0); CC 99 carries `page - 1`
 (0–15), announced from `enterPage` on every landing, and pages without a
-descriptor are spare/free and stay dark on both sides. The scene boots on
+descriptor are spare/free and stay dark on both sides. Since v1.4.9 there
+are no spare cells left: pages 11, 12 and 15 carry `prop = "Q"` descriptors
+and behave exactly like the Q page — every Q page shows and turns the 16
+Q-Link slots of the mode the MPC is currently in (Screen on 16, Project 1/2
+and Track on the new pages; the Lua API can neither read nor set the mode,
+so up to v1.4.9 E16 page and MPC mode had to be flipped together by hand —
+since v1.5.0 the page switch sends the mode through the Sidekick add-in,
+see the next section). The `dead()` spare-page guard is gone with all
+its call sites. The picker overview prints the `--@scene pages=` short
+names; since v1.4.9 the three former `-` spare entries read `PROJ1`,
+`PROJ2` (cells 11–12) and `TRACK` (cell 15), so every picker cell is
+labeled. The scene boots on
 the VOL page: `controller.setPage(13)` in `page.onInit` (v119 firmware API)
 also moves the launcher's own page state so the picker agrees; without it
 only the script's view moves. Since v1.4.7 the scene forces the boot page
 itself: the launcher always boots on g_page 1, which is a LIVE page now
 (SND B1), so `page.onInit` sets VOL A unconditionally.
+
+## Q-Link mode sync (v1.5.0)
+
+The Lua API can neither read nor switch the Q-Link mode (verified: the
+API dump has no mode property, and QEMU panel probing found the notes
+below). So the E16 page switch delegates the switch to the Sidekick
+add-in (github.com/jhirn/mpc-sidekick, MIT): our script appends ONE
+line to the add-in's shared folder and the add-in, running inside the
+MPC app, injects the panel MIDI. On the wire nothing changes — the sync
+is a side channel, CC traffic stays exactly v3.
+
+| E16 page | Mode (Sidekick tile) | Panel notes (add-in side, QEMU-verified) |
+| --- | --- | --- |
+| 11 PROJECT 1 | 4 | `0x3c` (Track anchor), then `0x3b` |
+| 12 PROJECT 2 | 12 | `0x3c`, `0x3b`, `0x3b` |
+| 15 TRACK | 5 | `0x3c` |
+| 16 QLNK | 15 (Screen) | `0x3f` |
+
+Command format in `/dev/shm/mpc-sidekick/panel-cmd` (tmpfs, shared with
+the add-in): one line `<seq> qlink mode <n>`, newest last, the add-in
+remembers the highest seq it served. Our side appends through
+`oxie16bridge.so` (tools/oxie16bridge.c, a fork of Sidekick's bridge.c,
+MIT, credited in the header): loaded lazily via `package.loadlib` from
+`/data/mpc-addins/oxie16/oxie16bridge.so`, symbol `oxie16_cmd`, called
+as `oxie16_cmd("/dev/shm/mpc-sidekick", "qlink mode <n>")`, atomic
+tmp+rename, max 31 old lines kept. The `0x3b` note CYCLES
+Project 1 -> Project 2, hence the `0x3c` anchor in front of every
+Project target — the sequences are deterministic from any state.
+On the device the add-in presses its own button map (mode 4/12:
+`0x3b` once or twice, 5: `0x3c`, 15: `0x3f`; our script only sends the
+mode number), so the anchor sequences in the table are what the QEMU
+daemon presses; both paths were verified to land on the same mode.
+
+Degradation is deliberate and log-only: a missing bridge .so logs
+`mode sync: bridge not found (oxie16bridge.so), the mode stays manual`
+once, a failing append logs `mode sync: panel-cmd append failed
+(Sidekick add-in installed?), the mode stays manual` once, and a later
+success logs `mode sync: available again`. No page switch, turn, press
+or timer tick ever errors because of the sync; without the add-in the
+mixer behaves exactly like v1.4.9. In QEMU the stand-in daemon
+(tools/oxie16-mode-daemon.sh) reads the same panel-cmd file and presses
+the fifo notes; on the device the add-in does that job itself.
 
 ## Display model
 

@@ -1,0 +1,177 @@
+// oxie16bridge.c -- file bridge for OXIE16.lua, loaded with package.loadlib.
+//
+// A fork of bridge/bridge.c from github.com/jhirn/mpc-sidekick (MIT), trimmed
+// to the one function this project needs. The design is that project's: the
+// MPC's Lua has no io or os, and the MPC binary doesn't export the Lua C API,
+// so this library only READS its string arguments through the Lua 5.4 memory
+// layout and never writes interpreter memory. Like the original it "returns"
+// by leaving the call's own arguments on the stack: the int it returns IS the
+// Lua result count, so the script reads the outcome with select("#", ...).
+//
+//   oxie16_cmd(dir, line) -> 1 value if "<seq> <line>" was appended to
+//     <dir>/panel-cmd, else 0 values.
+//
+// The reader is Sidekick's add-in inside the MPC app (LD_PRELOAD); it runs one
+// panel-cmd line per poll and remembers the highest seq it ran, so this
+// appends with seq = the highest seq in the file + 1: both writers stay
+// monotonic and the add-in never re-runs or skips a line. At most 32 lines
+// are kept (the add-in's window), written atomically (.tmp + rename). The
+// command this project sends is "qlink mode <1-15>"; the add-in injects the
+// panel MIDI itself, one message per read. Nothing here touches the app.
+//
+// Build (arm64, no sysroot needed, like the original), from WSL in the repo
+// root. The gcc:14-bookworm image ships the compiler; the plain debian image
+// does NOT (its "gcc not found" is the base image, not your WSL):
+//   cd /mnt/c/Users/joe/Documents/MPC_dev/e16-main
+//   docker run --rm --platform linux/arm64 -v "$PWD":/w -w /w gcc:14-bookworm \
+//     gcc -shared -fPIC -O2 -Wall -Wextra -fno-stack-protector \
+//     -o tools/oxie16bridge.so tools/oxie16bridge.c
+// (-fno-stack-protector matches Sidekick's own cross-build: the MPC processes
+//  must not need __stack_chk_* symbols; see mise.toml, build:addin)
+// (Alternative with the debian:bookworm you already pulled: sh -c
+// "apt-get update && apt-get install -y gcc && gcc -shared -fPIC -O2 -Wall
+// -o tools/oxie16bridge.so tools/oxie16bridge.c")
+
+typedef unsigned char u8;
+typedef unsigned long size;
+typedef long ssize;
+
+extern int creat(const char *, unsigned short);
+extern int open(const char *, int, ...);
+extern ssize read(int, void *, size);
+extern ssize write(int, const void *, size);
+extern int close(int);
+extern int rename(const char *, const char *);
+
+#ifdef __linux__
+struct iov {
+	void *base;
+	size len;
+};
+extern int getpid(void);
+extern ssize process_vm_readv(int, const struct iov *, size, const struct iov *, size, size);
+static int peek(void *dst, const void *src, size n) {
+	struct iov l = {dst, n}, r = {(void *)src, n};
+	return process_vm_readv(getpid(), &l, 1, &r, 1, 0) == (ssize)n;
+}
+#else
+static int peek(void *dst, const void *src, size n) {
+	if (!src) return 0;
+	for (size i = 0; i < n; i++) ((u8 *)dst)[i] = ((const u8 *)src)[i];
+	return 1;
+}
+#endif
+
+// Lua 5.4 layout (lstate.h, lobject.h), only the leading fields.
+struct state {
+	void *next;
+	u8 tt, marked, status, allowhook;
+	unsigned short nci;
+	u8 *top;
+	void *global;
+	u8 **ci;
+};
+struct value {
+	const u8 *gc;
+	u8 tt;
+};
+struct string {
+	void *next;
+	u8 tt, marked, extra, shrlen;
+	unsigned hash;
+	size lnglen;
+};
+_Static_assert(sizeof(struct value) == 16, "TValue");
+_Static_assert(sizeof(struct string) == 24, "TString header");
+_Static_assert(__builtin_offsetof(struct state, top) == 16, "lua_State.top");
+_Static_assert(__builtin_offsetof(struct state, ci) == 32, "lua_State.ci");
+
+#define LUA_THREAD 8
+#define SHORT_STR 0x44
+#define LONG_STR 0x54
+
+// Argument i (1-based), if there are exactly nargs and it is a string.
+static const u8 *arg(const void *L, int nargs, int i, size *len) {
+	struct state s;
+	struct value v;
+	struct string str;
+	u8 *func;
+	if (!peek(&s, L, sizeof s) || s.tt != LUA_THREAD || !peek(&func, s.ci, sizeof func)) return 0;
+	if (s.top - func != 16 * (nargs + 1)) return 0;
+	if (!peek(&v, func + 16 * i, sizeof v) || (v.tt != SHORT_STR && v.tt != LONG_STR)) return 0;
+	if (!peek(&str, v.gc, sizeof str) || (str.tt | 0x40) != v.tt) return 0;
+	*len = v.tt == SHORT_STR ? str.shrlen : str.lnglen;
+	return v.gc + sizeof str;
+}
+
+// out = <dir argument> + name
+static int path(const void *L, int nargs, const char *name, char out[256]) {
+	size n;
+	const u8 *dir = arg(L, nargs, 1, &n);
+	if (!dir || n == 0 || n > 200 || !peek(out, dir, n)) return 0;
+	do out[n++] = *name;
+	while (*name++);
+	return 1;
+}
+
+#define MAXLINES 32   // the add-in's window; we keep 31 old lines + the new one
+
+int oxie16_cmd(void *L) {
+	char tmp[256], dst[256];
+	size llen;
+	const u8 *line = arg(L, 2, 2, &llen);
+	if (!line || llen == 0 || llen > 48) return 0;
+	if (!path(L, 2, "/panel-cmd.tmp", tmp) || !path(L, 2, "/panel-cmd", dst)) return 0;
+
+	static char buf[4096];   // one call at a time (the script's timer thread)
+	long have = 0;
+	int fd = open(dst, 0);
+	if (fd >= 0) {
+		ssize r = read(fd, buf, (sizeof buf) - 1);
+		close(fd);
+		if (r > 0) have = (long)r;
+	}
+	buf[have] = 0;
+
+	// Split into lines, find the highest leading seq.
+	const char *lines[MAXLINES];
+	int nl = 0;
+	const char *c = buf;
+	while (*c && nl < MAXLINES) {
+		lines[nl++] = c;
+		while (*c && *c != '\n') c++;
+		if (*c) c++;
+	}
+	unsigned long seq = 0;
+	for (int i = 0; i < nl; i++) {
+		unsigned long s = 0;
+		const char *p = lines[i];
+		while (*p >= '0' && *p <= '9' && s < 1000000000UL) s = s * 10 + (unsigned long)(*p++ - '0');
+		if (s > seq) seq = s;
+	}
+	int first = nl > MAXLINES - 1 ? nl - (MAXLINES - 1) : 0;
+
+	// Rebuild: the kept lines, then "<seq+1> <line>\n".
+	static char out[4096];
+	long o = 0;
+	for (int i = first; i < nl; i++) {
+		const char *p = lines[i];
+		while (*p && *p != '\n' && o < (long)sizeof out - 96) out[o++] = *p++;
+		out[o++] = '\n';
+	}
+	unsigned long ns = seq + 1;
+	char digits[24];
+	int nd = 0;
+	do digits[nd++] = (char)('0' + ns % 10);
+	while ((ns /= 10) && nd < 20);
+	while (nd && o < (long)sizeof out - 64) out[o++] = digits[--nd];
+	out[o++] = ' ';
+	for (size i = 0; i < llen && o < (long)sizeof out - 2; i++) out[o++] = (char)line[i];
+	out[o++] = '\n';
+
+	fd = creat(tmp, 0644);
+	if (fd < 0) return 0;
+	int ok = write(fd, out, (size)o) == (ssize)o;
+	close(fd);
+	return ok && rename(tmp, dst) == 0;
+}
