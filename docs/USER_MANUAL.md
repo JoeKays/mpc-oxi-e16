@@ -136,9 +136,9 @@ quickstart for both paths. In short:
    `mode-sync/` folder (or build it from `tools/oxie16bridge.c`; the
    docker arm64 command is in the file header) to
    `/data/mpc-addins/oxie16/oxie16bridge.so`.
-3. Deploy the v1.5.0 MPC script (build_sign flow, restart the script
-   service); the banner reads `mixer v1.6.1 V119` (the release version is
-   v1.4.0; the banner tracks the internal scene/script version).
+3. Deploy the current MPC script pair (build_sign flow, restart the
+   script service); the banner tracks the internal scene/script
+   version, not the release number.
 
 No computer at hand? All of the above is just file copies plus
 `install.sh`, so Way B runs it entirely on the MPC: the on-screen
@@ -223,31 +223,77 @@ one colour). Within one page two different groups never share a colour; the
 same family can show a different colour on a different page (colours follow
 first-appearance order on each page).
 
-## VU metering on VOL B (v1.4.0)
+## VU metering
 
-The VOL B output cells double as live peak meters for the MPC's output
-pairs — Out 1/2 (the main path), 3/4, 5/6 and 7/8. Each cell's ring shows
-the pair's peak level in dBFS: LED 1 sits at the −60 dB floor, LED 16 at
-0 dBFS, about 3.75 dB per LED, green/yellow/red bands like a channel
-strip. A peak at full scale flashes the whole ring solid red for half a
-second (clip flash). Levels attack instantly and decay smoothly; turning
-an encoder suspends its cell's meter for the turn window so the value arc
-stays readable.
+The VOL cells double as live peak meters. Every meter is a dBFS ring:
+LED 1 sits at the −60 dB floor, LED 16 at 0 dBFS, about 3.75 dB per
+LED, green/yellow/red bands like a channel strip. A peak at full
+scale flashes the whole ring solid red for half a second (clip
+flash). Levels attack instantly and decay smoothly; turning an
+encoder suspends its cell's meter for the turn window so the value
+arc stays readable. A cell without metering keeps its plain value
+arc.
 
-Two things follow from where the meter taps the MPC engine (after the
+What each cell group meters:
+
+- **VOL A (the tracks):** a cell whose track carries an OXIE16 Meter
+  insert meters that track, pre-fader (see below); without the insert
+  the cell keeps its value arc.
+- **The first 12 VOL B cells (submixes and returns):** the same
+  insert metering, pre-fader — these buses have no device output
+  pairs, so the insert is the only way they meter.
+- **The last four VOL B cells (output pairs):** Out 1/2 (the main
+  path), 3/4, 5/6 and 7/8, metered after the output-strip mutes by
+  the metering add-in (`meter.so`, an LD_PRELOAD tap on the MPC's
+  ALSA playback device — the MPC's Lua API cannot see the audio
+  stream itself), shipped prebuilt in the release zip's `metering/`
+  folder (see the README and the zip's `metering/README.md` for the
+  two-command install). Without it these cells keep their value arcs
+  and the journal logs one `loadlib FAILED` hint.
+
+Two things follow from where the output-pair tap sits (after the
 output-strip mutes):
 
 - Muted outputs show silence — mute is audible on the meter too.
-- The metronome bypasses output mutes and lands directly on its assigned
-  pair, so a muted "silent" project can still tick on pair 0.
+- The metronome bypasses output mutes and lands directly on its
+  assigned pair, so a muted "silent" project can still tick on
+  pair 0.
 
-The MPC's Lua API cannot see the audio stream, so the levels come from a
-small optional add-in (`meter.so`, an LD_PRELOAD tap on the MPC's ALSA
-playback device) shipped in the release zip's `metering/` folder — see
-the README Step 5 and the zip's `metering/README.md` for the two-command
-install. Without the add-in the mixer works exactly as before: the VOL B
-cells keep their value arcs and the journal logs one `loadlib FAILED`
-hint.
+### The OXIE16 Meter insert (track, submix and return VU)
+
+The levels come from the OXIE16 Meter, a small VST2 insert plugin
+shipped prebuilt in the release zip's `meter-insert/` folder (its
+README covers the two install ways). The plugin is a pass-through:
+no sound of its own, nothing written to disk. It sits pre-fader and
+pre-mute, so the display folds the insert peak with the track's
+Volume fader and shows silence on Mute; an insert clip at full
+scale flashes the ring like any other meter (an internal-track
+clip, distinct from the output-pair clip).
+
+**The comfortable way to put it on many tracks: build the FX rack
+once, save it as a preset.** Insert OXIE16 Meter on one track, then
+save that track's FX rack as a preset (the MPC's own *Save Track FX
+Rack*). Load that preset on every further track you want metered —
+submixes and returns take it exactly the same way — and the meter
+insert travels with your project saves. That is as far as it can be
+automated: the MPC's Lua API can save an FX rack but has no function
+to LOAD one or to add an insert, so the per-track load stays this one
+click in the UI.
+
+Each inserted instance maps itself to its track automatically (the
+auto-sync: a brief insert bypass per candidate while the script learns
+which instance belongs to which track; any other insert on a swept
+track blips briefly once per sync round). A fresh instance maps in
+the first window, ~0.5 s after it processes audio. Nothing to name,
+nothing to click. The manual escape hatch: select the preset
+**"Meter N"** on the instance in track N (1-based) and the plugin
+claims its slot itself, surviving a project reload. Output masters
+have no insert VU by design — their pairs are already metered by the
+output-pair tap.
+
+Without the plugin the mixer works exactly as before: the VOL A
+cells and the submix/return cells keep their value arcs and the
+journal logs one `track meter: registry unavailable` hint.
 
 ## Troubleshooting
 
@@ -260,7 +306,9 @@ hint.
 | Ring red, whole circle, briefly | Overload flash | Lower the track level |
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
-| VOL B cells show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
+| The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
+| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The OXIE16 Meter insert is not installed (journal: `track meter: registry unavailable`) | Optional: install the zip's `meter-insert/` folder and insert OXIE16 Meter on the tracks; verify with `journalctl -u acvs \| grep "track meter"` → `registry loaded` |
+| One track's VOL A cell never meters, others do | No OXIE16 Meter insert on that track, or the sync gave up (track muted or silent since load) | Insert it (the FX rack preset makes this one click) and PLAY the track once; the journal's give-up message names the reason |
 | VOL B meters frozen while music plays | E16 not on VOL B, or the meter add-in died | Meters only render on VOL B; check the journal line above |
 
 ## Field-test checklist

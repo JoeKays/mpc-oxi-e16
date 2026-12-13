@@ -1,0 +1,16 @@
+{
+  "name": "OXIE16 Meter",
+  "manufacturer": "JoeKays",
+  "version": "0.1.0",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "OxMt",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Meter",
+  "file32": "VST/oxie16-meter-arm32.so",
+  "file64": "VST/oxie16-meter-arm64.so",
+  "description": "Pass-through per-track peak meter insert for the OXIE16 mixer. Reads the peaks from the MPC Lua device script via package.loadlib.",
+  "license": "MIT"
+}

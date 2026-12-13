@@ -17,6 +17,9 @@
 #   metering/                 the optional prebuilt VU metering add-in
 #                             (v1.4.0): meter.so + installer pair + a README
 #                             quickstart
+#   meter-insert/             the optional prebuilt OXIE16 Meter VST2 insert
+#                             (v1.5.0): per-track/submix/return VU + a README
+#                             quickstart
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
 #                             RELEASE_NOTES.md, and the readable source as
@@ -80,6 +83,19 @@ if [ -f tools/metering/build-aarch64/meter.so ]; then
 else
   echo "pack-release: no meter.so in tools/metering/build-aarch64 — packing without the metering folder (optional)" >&2
 fi
+# optional per-track VU meter INSERT (v1.5.0): the prebuilt OXIE16 Meter
+# VST2 plugin. A local build artifact under tools/meterinsert/build
+# (gitignored like build/), so a user needs no SDK and no docker. Same
+# guard pattern as the folders above: a tree without the built plugin
+# packs the zip without this folder, the maintainer's clobber upload
+# completes it
+if [ -f "tools/meterinsert/build/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so" ]; then
+  mkdir -p "$rel/meter-insert"
+  cp -r "tools/meterinsert/build/JoeKays - VST - OXIE16 Meter" "$rel/meter-insert/"
+  cp tools/meterinsert/QUICKSTART.md "$rel/meter-insert/README.md"
+else
+  echo "pack-release: no built OXIE16 Meter in tools/meterinsert/build — packing without the meter-insert folder (optional)" >&2
+fi
 # the working tree can carry CRLF line endings (Windows checkout); strip
 # a trailing CR before matching so the tag compare and the section guard
 # work either way (a CRLF tree used to yield an EMPTY notes file)
@@ -91,8 +107,10 @@ awk -v t="## ${tag}" '
 ' CHANGELOG.md > "$rel/docs/RELEASE_NOTES.md"
 # sums last, written from the archive root, so they cover every packed
 # file — the pair in the complete zip, RELEASE_NOTES.md included — but
-# never themselves
-( cd "$rel" && find . -type f ! -name 'SHA256SUMS.txt' | sort | xargs sha256sum > SHA256SUMS.txt )
+# never themselves. NUL-delimited end to end: the v1.5.0 meter-insert
+# folder is "JoeKays - VST - OXIE16 Meter" and plain xargs splits its
+# paths at every space (the v1.5.0 first-run lesson)
+( cd "$rel" && find . -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt )
 # PRIVACY GATE (the v1.0.1 lesson: personal references shipped inside the
 # release docs): before anything is zipped, every packed file is grepped
 # against the LOCAL pattern list privacy-patterns (gitignored, like the

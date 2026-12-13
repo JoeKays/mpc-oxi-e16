@@ -9,7 +9,7 @@
 -- them (chain position k sits at the knob with e.id k) and the display
 -- grid draws top-down as well (cell 1 = top-left, cell 13 = bottom-left;
 -- screen.c draws y = 16 + row * 12). The mixer counts its CHANNELS from
--- the BOTTOM-left instead (field request, 09.12.: count from the bottom-left
+-- the BOTTOM-left instead (field request: count from the bottom-left
 -- on every page): channel 1 = the bottom-left knob = e.id
 -- 13, so the scene flips every encoder id through FLIP (turn, press and
 -- the ring chain target) and every label through CELL -- both the same
@@ -43,7 +43,7 @@
 --     CC 10 = value hi (value >> 7), CC 11 = value lo (value & 127),
 --     applied when CC 11 arrives (lo is sent last); on the Q page (16, v1.4.7) the value
 --     is the QDELTA turn in 1/8 steps, offset 8192
---     CC 9 = VU meter 0..127 of channel k+1 (v1.6.0, sent on VOL B only;
+--     CC 9 = VU meter 0..127 of channel k+1 (v1.6.0 VOL B, v1.7.0 VOL A too;
 --     the ring draws the meter bar while VU > 0 and the knob is not turned)
 --     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link
 --     target name), 0..127
@@ -172,8 +172,8 @@ local HAS_RING = launcher ~= nil and launcher.has("ring")
 local DIM = 1                                         -- master brightness of these rings, 1..10 (10 = full)
 -- the zero/centre marker in tenths of an arc LED -- now 10/10: the marker is
 -- drawn in the EXACT arc colour and is distinguished by FORM alone (2 LEDs
--- symmetric around the seam instead of an arc shape). The marker saga, all
--- four field findings of 08.12.: linear at 5/10 washed orange (255,128,0) out
+-- symmetric around the seam instead of an arc shape). The marker saga:
+-- all four field findings: linear at 5/10 washed orange (255,128,0) out
 -- to (12,6,0) and the mark read RED (the eye loses hue at low luminance); a
 -- gamma-2 curve fixed that but TANGERINE read YELLOW (curves bend the R:G
 -- RATIO, 1.8:1 became 1.3:1) and outshone dark colours' small arcs; linear
@@ -226,7 +226,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
     -- The CENTRE MARK follows the label's own rounding (d == 0 is "C"): the
     -- label rounds a whole +-81.9-unit band to C, so the ring must show the
     -- centre mark for exactly that band too -- an 8150 showed "C" while the
-    -- ring drew a 1-LED arc (field finding, 08.12.: "C but the zero mark
+    -- ring drew a 1-LED arc (field finding: "C but the zero mark
     -- missing"). Outside the band the arc grows from the seam as before
     local d = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5)
     if d == 0 then
@@ -241,25 +241,36 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   elseif z < 1 then
     z = 1                                         -- dead zone above 0: at least the first LED
   end
-  -- MASTER METER (VOL B only, no flash, not while the user turns this knob):
-  -- while signal flows the METER BAR replaces the value arc -- green to LED
-  -- 10, yellow 11-13, red 14-16, at the arcs' own dim() level (the same
-  -- luminance scale, so the hue stays put). At silence (VU 0) and inside
-  -- the OWN window the value arc returns: the fader is what the user is
-  -- reading then, and a turned knob must not hide its echo.
+  -- TRACK/MASTER METER (VOL A and VOL B, no flash, not while the user turns
+  -- this knob): while signal flows the METER BAR replaces the value arc --
+  -- LEDs 1-10 in the track's OWN colour unchanged, yellow 11-13 (ORANGE
+  -- when the track itself is yellow, so bar and scale stay apart),
+  -- red 14-16, at the arcs' own
+  -- dim() level
+  -- (the same luminance scale, so the hue stays put). At silence (VU 0) and
+  -- inside the OWN window the value arc returns: the fader is what the user
+  -- is reading then, and a turned knob must not hide its echo. v1.7.0: VOL A
+  -- too (per-track VU via the OXIE16 Meter insert); VOL B cells 12-15 keep
+  -- the master pair VU, cells 0-11 the submix/return insert VU.
   local mtr = nil
-  if pg == PVOLB and not f and own[i] == 0 and (vu[i] or 0) > 0 then
+  if (pg == PVOLB or pg == P_VOL) and not f and own[i] == 0 and (vu[i] or 0) > 0 then
     mtr = math.min(16, ((vu[i] or 0) * 16 + 126) // 127)
     if mtr < 1 then mtr = 1 end
     a, z, mk = 1, mtr, false
   end
+  -- the bar LEDs 1-10 show the track's OWN colour UNCHANGED
+  -- (a yellow track's bar stays yellow); when the track itself is yellow,
+  -- the SCALE's yellow zone (11-13) reads ORANGE instead, so bar and scale
+  -- stay apart; red 14-16 always stays
+  local msy = mtr and (r > 150 and g > 150 and b < 80)
   for led = 1, 16 do
     if led >= a and led <= z or led >= a + 16 and led <= z + 16 then
       if mtr then
         local mr, mg, mb
         if led >= 14 then mr, mg, mb = 255, 0, 0
-        elseif led >= 11 then mr, mg, mb = 255, 255, 0
-        else mr, mg, mb = 0, 255, 0 end
+        elseif led >= 11 then
+          if msy then mr, mg, mb = 255, 128, 0 else mr, mg, mb = 255, 255, 0 end
+        else mr, mg, mb = r, g, b end
         ring.set(p, led, dim(mr), dim(mg), dim(mb))
       elseif mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
       else ring.set(p, led, dim(r), dim(g), dim(b)) end
@@ -391,11 +402,12 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
     if d1 == 10 then
       hi[ch + 1] = d2 or 0
     elseif d1 == 9 then
-      -- MASTER METER: CC 9 on channel k = the VU level (0..127) of mixer
-      -- channel k+1, sent by the MPC while it knows the E16 shows VOL B.
-      -- Stored page-independent; paintRing draws the meter bar on VOL B.
+      -- TRACK/MASTER METER: CC 9 on channel k = the VU level (0..127) of
+      -- mixer channel k+1, sent by the MPC while it knows the E16 shows a
+      -- VOL page. Stored page-independent; paintRing draws the meter bar on
+      -- VOL A and VOL B (v1.7.0).
       vu[ch + 1] = d2 or 0
-      if pg == PVOLB then paintRing(ch + 1) end
+      if pg == PVOLB or pg == P_VOL then paintRing(ch + 1) end
     elseif d1 == 11 then
       local i = ch + 1
       -- on the Q page the MPC is the master: its ring values are always the
@@ -560,8 +572,8 @@ local function upd()
       if isq(pg) then
         -- the native MPC infinite-CC decoder reads the lo byte as a signed delta
         -- (1..63 cw, 65..127 ccw, 64 neutral): send the accumulated turn in chunks
-        -- of at most 63, the remainder goes out on the next tick (field-proven
-        -- 08.12.; without the clamp a fast spin wraps the byte and reverses)
+        -- of at most 63, the remainder goes out on the next tick (field-proven:
+        -- without the clamp a fast spin wraps the byte and reverses)
         local d = qd[i]
         if d > 63 then d = 63 elseif d < -63 then d = -63 end
         qd[i] = qd[i] - d

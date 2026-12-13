@@ -133,9 +133,11 @@ end)
 
 -- -------------------------------------------- L17 track-table corruption detector
 -- After a cross-page track move the MPC engine can hand the SAME track to
--- two slots (field finding, 08.12.: after 3 -> 9 channels 3 AND 4 both drove
+-- two slots (field finding: after 3 -> 9 channels 3 AND 4 both drove
 -- track 3). The table cannot be rebuilt from Lua, so the script at least
--- SAYS it: one warning per duplicate-label signature, with the channels.
+-- SAYS it: one warning per duplicate RAW-NAME signature (V132: the raw
+-- names, not the 4-char cell label, whose abbreviations collide), with
+-- the channels.
 
 H.test("L17: a clean project never warns about corruption", function()
   local m = fresh()

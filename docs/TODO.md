@@ -1,0 +1,5 @@
+- let project 1 qlink page fill unused slots in mixer (when there are only few tracks, the other slots are free for midi-learn)
+- input metering: READI tap on pcmC0D0c (26ch capture, opened by the MPC but un-tapped: meter.c counts WRITEI only), per-channel peaks, a getInputs export; needs an input channel matrix test (mic into input 1, read the peaks) and a display decision (all 16 E16 pages live since v1.4.9)
+- input gain control from the E16: ALSA control-elem reads/writes via the interposer (controlC0, SNDRV_CTL_IOCTL_ELEM_WRITE -- meter.c already wraps ioctl), probe the gain elements first (amixer controls / cget on device)
+- fix error where mixer movement on MPC does not show encoder text change
+- custom pages layout, custom q-link layout with json

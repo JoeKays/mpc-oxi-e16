@@ -1,5 +1,81 @@
 # Changelog
 
+## v1.5.0
+
+*(Released 13.12.2026. Bundles the internal v1.7.0 line.)*
+
+> Deploy BOTH sides: the new scene `script/e16mixer.lua` (VU bars on
+> VOL A too, own-colour bar LEDs) AND the signed MPC pair
+> `OXIE16.lua` + `OXIE16.ini` (build_sign flow, then restart the MPC
+> script service; the boot banner reads `mixer v1.7.0 V132`). The MPC
+> banner tracks the internal script version (v1.7.0), not the release
+> number, exactly like v1.4.0 shipped the v1.6.1 banner.
+>
+> The TRACK metering is OPTIONAL and needs BOTH the redeployed MPC
+> pair AND the new VST2 insert plugin: the release zip's new
+> `meter-insert/` folder holds the prebuilt `OXIE16 Meter` (nothing
+> to compile; copy its `JoeKays - VST - OXIE16 Meter` folder into
+> the `VST2 Plugins` folder on a drive, then insert "OXIE16 Meter"
+> on the tracks you want metered — the folder's README covers both
+> install ways). Install it AFTER the script pair. Without it the
+> mixer works exactly as before; the VOL A cells keep their value
+> arcs and the journal logs one `track meter: registry unavailable`
+> hint. The v1.4.0 output-pair metering (`metering/` folder, ALSA
+> tap) is unchanged, still optional, and unrelated to this plugin.
+
+### Added
+- **Track VU on VOL A + submix/return VU on VOL B (v1.7.0, the
+  headline): the OXIE16 Meter insert meters every bus the output
+  pairs cannot reach.** The VOL A cells double as live pre-fader
+  peak meters for their tracks (submixes and returns meter on the
+  first 12 VOL B cells; the four master pairs keep their v1.4.0
+  ALSA-tap cells). Same dBFS ring scale as VOL B (LED 1 at the −60 dB
+  floor, LED 16 at 0 dBFS, ~3.75 dB per LED) with the familiar
+  clip flash; the display level folds the insert peak with the
+  track's Volume (the insert sits pre-fader, device-verified) and
+  shows silence on Mute. An insert clip at 0 dBFS flashes as an
+  internal-track clip, distinct from the output-pair clip.
+- **The auto-sync maps insert instances to tracks with no user
+  ritual and no lasting artefacts:** a registry read every tick, a
+  per-candidate 200 ms insert bypass (any other insert on a swept
+  track blips briefly once per sync round), exact occupancy
+  pruning, and a burst debounce that waits ~3 s while a project
+  loads its inserts. Unnamed tracks get a verified temporary name
+  for the sweep (SetName, with a commit beat; failures logged
+  once per round), fresh instances retry fast (V130) and a fresh
+  processing instance maps in the FIRST window (V131, ~0.5 s) —
+  field-verified in a 28-slot project where every insert mapped,
+  including one added to a muted track while playing. Slots: 0–15
+  normal tracks, 16–23 submixes, 24–27 returns; output masters are
+  never swept (by design) and the give-up message says so. The
+  manual escape hatch: select the preset **"Meter N"** on the
+  instance in track N (rides in the plugin chunk, survives a
+  project reload).
+- **E16-side bar rendering (v1.7.0 scene): the meter bar's LEDs 1–10
+  burn in the track's OWN colour** (a yellow track's bar stays
+  yellow), and when the track itself is yellow the scale's yellow
+  zone renders ORANGE so bar and scale stay apart; red 14–16
+  always. The v1.4.0 render priority (flash > turn window > VU >
+  value arc) is unchanged, now on both VOL pages.
+- **Docs: the insert metering gets its manual section** —
+  USER_MANUAL.md ("Track VU on VOL A, submix & return VU on VOL B")
+  with the FX rack preset workflow (insert once, save that track's
+  FX rack as a preset, load it per track: the Lua API can save an FX
+  rack but has no function to load one or to add an insert, so the
+  preset load is as automatic as the install gets), the "Meter N"
+  fallback and two new troubleshooting rows; PROTOCOL.md's CC 9 and
+  CC 96–98 rows now cover the insert-registry source, the
+  own-colour bar and the VOL A clip bits. The zip's
+  `meter-insert/README.md` quickstart covers the two install ways.
+
+### Fixed
+- **V132: the L17 duplicate warning compares RAW track names** —
+  the old detector keyed on the 4-char cell label and
+  false-positived whenever two distinct tracks abbreviated alike
+  ("Main Out" and "Main Submix" both shorten to "Main"). A real
+  cross-page corruption (the same track handed to two slots) still
+  reports, now with the full names.
+
 ## v1.4.0
 
 *(Released 12.12.2026. Bundles the internal v1.6.0..v1.6.1 line.)*

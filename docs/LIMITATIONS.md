@@ -113,7 +113,7 @@ text and raw name of every native Q-Link turn on the Q page, so the write
 path can be built on device evidence.
 
 **L17 — a track move across a mixer page boundary corrupts the runtime
-track table** `[dv][xv]` (field finding, 08.12.2026)
+track table** `[dv][xv]` (field finding)
 Moving a track's position WITHIN one mixer page is safe (3 -> 7 was clean);
 crossing a page boundary (8 channels per screen) corrupts the engine's
 runtime `mpc.tracks.normalTracks` slot table: after 3 -> 9 encoders 3 AND 4
@@ -140,14 +140,14 @@ masterTracks BY TYPE: returns = "Send", outputs = "Output" (both
 field-probed), submixes = "Submix" (assumed; IsTrackMaster() as the
 pcall-guarded fallback). Two earlier designs failed in the field: the
 v1.3.0-v1.4.0 name scan of normalTracks read the wrong list and its one big
-pcall aborted on the first bad slot (08.12.: submixes 4-8, returns 1-4
+pcall aborted on the first bad slot (submixes 4-8, returns 1-4
 and outputs 1-4 were missing), and the v1.4.1 fixed indices (0-7 = Submix
 1-8, 8-11 = Return 1-4, 12-15 = Out 1/2..7/8) came from ONE probe and are
 project-dependent: with 27 normal tracks the slots sat elsewhere
-(09.12.: the last two normal tracks sat where the master outs belonged,
+(the last two normal tracks sat where the master outs belonged,
 so no fixed track count can hold). Normal tracks that
 spill into the table are skipped, whatever the track count. The counts
-themselves are fixed on the device (09.12. field info: 8 submixes,
+themselves are fixed on the device (field info: 8 submixes,
 4 return tracks and 16 master/output tracks): the
 scan keeps up to 16 outputs (Out 1/2..31/32); VOL B shows the first four.
 Returns and outputs carry no sends on the device (09.12. field info:
