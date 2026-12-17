@@ -48,6 +48,8 @@
 --     CC 0..3 = name chars 1..4 (value pages: track name, Q page: Q-Link
 --     target name), 0..127
 --     CC 12..14 = track colour RGB (each channel >> 1)
+--     CC 4 = hybrid flag (v1.5.1): 1 = this VOL A free cell mirrors its
+--     PROJECT 1 Q-Link slot and behaves like a Q cell until the flag drops
 --     CC 5..8 = Q page value text chars 1..4 (trailing spaces trim empty)
 --   on channel 15 additionally:
 --     CC 96,97,98 = flash bit bytes m0 m1 m2 (bit j of mk = ring m*7+j+1)
@@ -109,6 +111,17 @@ local N, FULL, NP = 16, 16383, 16
 local P_VOL, P_PAN, PVOLB, PPANB, QPAGE = 13, 9, 14, 10, 16 -- A: VOL 13, PAN 9, SND 5-8; B: VOL 14, PAN 10, SND B 1-4; Q 16
 local P1, P2, PTRK = 11, 12, 15          -- v1.4.9: PROJECT 1, PROJECT 2, TRACK
 local function isq(p) return p == QPAGE or p == P1 or p == P2 or p == PTRK end  -- v1.4.9: every Q page behaves like page 16
+-- v1.5.1: a VOL A free cell can mirror its PROJECT 1 Q-Link slot (the MPC
+-- flags it with CC 4, see handleCC): the cell then behaves like a Q cell --
+-- Q label, value text, thematic colour, Q turn deltas and the title -- until
+-- the flag drops (a track took the cell). Volume has priority; the mirror
+-- returns by itself when the cell frees up again.
+local hyb = {}                            -- per channel (1..16): the MPC flagged this VOL A cell a PROJECT 1 mirror
+local pg = 1                              -- THE V155 FIX: declared BEFORE qc (was line ~155, after qc's definition) -- qc's body closed over the GLOBAL pg (always nil), so qc(i) returned false on EVERY page, every Q-page turn fell into the mixer path (v[pg][i] += d*GAIN -> absolute +455/detent floods on CC 10/11, which the MPC's native CC-11 binding reads as -57 deltas). This reorder is the hybrid-mode regression; v1.5.0 (V119) had the declaration before qc and was smooth.
+local function qc(i)                      -- the cell behaves like a Q cell: on a Q page always, on VOL A when flagged
+  if isq(pg) then return true end
+  return pg == P_VOL and hyb[i] == true
+end
 -- v1.4.6: the channel space, counted from the BOTTOM-left -- channel 1
 -- is the bottom-left knob, which the launcher numbers e.id 13 (its ids
 -- run top-down). The scene owns the whole mapping: the encoder events
@@ -140,7 +153,8 @@ for i = 1, N do
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
   qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
 end
-local pg, tk, alive, title, shown = 1, 0, 0, nil, nil
+local tk, alive, title, shown = 0, 0, nil, nil   -- pg is declared ABOVE qc (V155 fix: qc closed over the global pg)
+
 local namefull, nfi, nfx, lastq = {}, nil, "", nil   -- full Q-Link names (CC 101..113), the last turned encoder
 local valfull, vfi, vfx = {}, nil, ""                -- full Q-Link value texts (CC 81..93; NOT 114..126: the
                                                     -- chain-mode range CC 120..127 never reaches the script)
@@ -202,7 +216,7 @@ local vu = {}                             -- MASTER METER: VU 0..127 per channel
 
 local function paintRing(i)                        -- per-LED RGB, the MPC's own track colour
   local p = FLIP[i]                                -- the chain position of channel i's knob
-  if isq(pg) and qn[i]:match("%S") == nil and qt[i] == "" then
+  if qc(i) and qn[i]:match("%S") == nil and qt[i] == "" then
     for led = 1, 16 do ring.set(p, led, 0, 0, 0) end   -- an unassigned Q-Link stays completely dark
     ring.show()
     return
@@ -211,7 +225,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   local r, g, b
   if f then
     r, g, b = 255, 0, 0
-  elseif isq(pg) then
+  elseif qc(i) then
     r, g, b = table.unpack(qcol[i] or QCOL[(i - 1) // 4 + 1])
   else
     r, g, b = table.unpack(col[i])
@@ -291,15 +305,15 @@ local CELL = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 local function draw(i)
   if HAS_RING then paintRing(i) else
     local f = flash[i] > 0
-    local c = isq(pg) and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
+    local c = qc(i) and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
     -- fallback: only a colour index here, quantised to the launcher's provisional palette
     leds.updateByIndex(FLIP[i], f and FULL or v[pg][i], f and RED or ((c[1] >> 5) << 4 | (c[2] >> 5) << 2 | (c[3] >> 6)))
   end
   local l
   if show[i] > 0 then
-    l = isq(pg) and qt[i] ~= "" and qt[i] or text(pg, v[pg][i])
+    l = qc(i) and qt[i] ~= "" and qt[i] or text(pg, v[pg][i])
   else
-    l = isq(pg) and qn[i] or nm[i]
+    l = qc(i) and qn[i] or nm[i]
   end
   slots.update(CELL[i], l)
 end
@@ -416,13 +430,34 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       -- during a turn. Its pushes keep the ring at the parameter's own scale,
       -- which a local ramp cannot know. The value pages keep the window: there
       -- the MPC echoes the mixer read-back.
-      local isb = isq(pg)
+      local isb = qc(ch + 1)     -- v1.5.1: a hybrid cell's ring has no OWN echo window either
       if own[i] == 0 or isb then
         v[pg][i] = (hi[i] or 0) << 7 | d2
         draw(i)
       end
+    elseif d1 == 4 then
+      -- v1.5.1: the hybrid flag (MPC -> E16): this VOL A cell mirrors its
+      -- PROJECT 1 slot. On the rise the cached Q state is stale by principle
+      -- (the cell was a track cell until now), on the drop it must not leak
+      -- into the track paint -- both clear it, the MPC's sweep and track
+      -- cadence repaint right after this
+      local i = ch + 1
+      if (d2 or 0) > 0 then
+        if not hyb[i] then
+          hyb[i] = true
+          qn[i], qt[i] = "", ""
+          namefull[i], valfull[i], valfullExp[i] = nil, nil, nil
+        end
+      elseif hyb[i] then
+        hyb[i] = nil
+        qn[i], qt[i] = "", ""
+        namefull[i], valfull[i], valfullExp[i] = nil, nil, nil
+        v[pg][i] = 0
+        if lastq == i then lastq = nil end
+      end
+      draw(i)
     elseif d1 <= 3 then
-      if isq(pg) then
+      if qc(ch + 1) then
         local t = putChar(qn[ch + 1], d1 + 1, d2 or 0)
         if t ~= qn[ch + 1] then
           qn[ch + 1] = t
@@ -448,14 +483,14 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       -- is the MPC's THEMATIC one (grouped by name word), stored separately
       -- so the track colours of the volume/mixer pages stay untouched
       local ci = ch + 1
-      if isq(pg) then
+      if qc(ci) then
         if not qcol[ci] then qcol[ci] = { 0, 0, 0 } end
         qcol[ci][d1 - 11] = (d2 or 0) << 1
       else
         col[ci][d1 - 11] = (d2 or 0) << 1
       end
       draw(ci)
-    elseif d1 >= 5 and d1 <= 8 and isq(pg) then
+    elseif d1 >= 5 and d1 <= 8 and qc(ch + 1) then
       -- a re-pushed identical text must not flash the slot: only a text that
       -- really changed may start the value display window
       local t = putChar(qt[ch + 1], d1 - 4, d2 or 0):gsub("%s+$", "")
@@ -504,7 +539,7 @@ function controller.onEncoderTurn(e)
   local ep = e.page
   if type(ep) == "number" and ep >= 1 and ep <= NP then pg = ep end
   if held[i] then qpt[i] = true end               -- v1.4.5: a turn while held marks the press a FINE adjust on every page, not just the Q page -- a released fine turn must not mute or center
-  if isq(pg) then                                -- Q-Links (Q page): one rotation = the whole 128-unit range
+  if qc(i) then                                -- Q-Links (Q page or a VOL A hybrid cell, v1.5.1): one rotation = the whole 128-unit range
     lastq = i
     if held[i] then
       qd[i] = qd[i] + d                              -- fine turn: 1 unit per detent, the finest resolution
@@ -526,6 +561,7 @@ function controller.onEncoderTurn(e)
     draw(i)
     return
   end
+  if pg == P_VOL then lastq = nil end   -- v1.5.1: a volume turn drops a stale hybrid title
   local x = v[pg][i] + d * (held[i] and GAIN // FINE or GAIN)
   v[pg][i] = x < 0 and 0 or x > FULL and FULL or x
   own[i], show[i], dirty[i] = OWN, SHOW, true
@@ -569,7 +605,7 @@ local function upd()
     if flash[i] > 0 then flash[i] = flash[i] - 1; if flash[i] == 0 then draw(i) end end
     if dirty[i] then                           -- one message per encoder per tick, however fast they turn
       dirty[i] = false
-      if isq(pg) then
+      if qc(i) then
         -- the native MPC infinite-CC decoder reads the lo byte as a signed delta
         -- (1..63 cw, 65..127 ccw, 64 neutral): send the accumulated turn in chunks
         -- of at most 63, the remainder goes out on the next tick (field-proven:
@@ -593,7 +629,7 @@ local function upd()
     -- rest of the 12 characters. Falls back to the page name until the
     -- first turn; NO MPC (dead output port) overrides everything.
     local s
-    if isq(pg) and lastq ~= nil then
+    if lastq ~= nil and qc(lastq) then
       -- an EMPTY full name/value must NOT block the fallback ("" is truthy in
       -- Lua): a blank full name means the API has none for this parameter,
       -- the fresh 4-char label/text takes over instead
@@ -677,6 +713,9 @@ end
 -- landing (rt_show_page calls it even on a same-page press), so each one
 -- repaints and tells the MPC the page it sees.
 local function enterPage(p)                         -- the stay path: paint the page, tell the MPC
+  if pg == P_VOL and p ~= P_VOL then              -- v1.5.1: leaving VOL A: the hybrid flags are this
+    for i = 1, N do hyb[i] = nil end             -- page's state; the MPC re-flags on its next VOL A pass. Cleared HERE, not via a wire flag: the page-switch burst must stay at its pre-hybrid size (the E16 drops burst tails)
+  end
   pg = p
   for i = 1, N do flash[i], show[i] = 0, 0 end
   drawAll()

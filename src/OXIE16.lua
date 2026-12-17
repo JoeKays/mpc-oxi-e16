@@ -40,6 +40,11 @@ local CFG = {
   -- are proven safe (QWATCH baselines all 16 slots inside it), and the
   -- native Q-Link knobs write these parameters in exactly this state.
   noPopup = { [""] = true, ["No Popup"] = true, ["Insert Effect Parameter Edit"] = true },
+  hybFollowActive = false, -- V159: false = VOL A always demands HYBRID.srcPage (PROJECT 2). 
+  -- true = NO demand at all: the VOL A free cells mirror whatever Q-Link page is currently active 
+  -- (Screen = idle cells until a Q page is touched)
+  hybSkipRedundantMode = false, -- V161: the V160 demand-skip optimization (12->13 and 13->12 send no redundant mode). 
+  -- DEFAULT OFF = V159 behaviour (always send): the field reported a MIDI-learn regression on V160; flip this back to true only after that is understood
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
 }
@@ -97,6 +102,26 @@ local CCPRESS = 127              -- E16 -> MPC: an encoder push (value = encoder
                                  -- PAN pages = pan to the center, VOL pages = toggle the mute (v1.4.5),
                                  -- SND pages = toggle the send 0 <-> 100% (v1.4.8)
 
+local CCHYB = 4                  -- MPC -> E16 (v1.5.1): per channel, 1 = this VOL A cell mirrors its srcPage slot (PROJECT 2 since V157)
+
+-- v1.5.1 VOL A mirror (V142): modular config seed. The free cells of HYBRID.page mirror the
+-- Q-Link slots of HYBRID.srcPage at the same encoder position. This block is where the
+-- planned .json layout files plug in: which encoder controls what, what is on which page,
+-- Q-Link placement and names, and whether/what free slots on a page get filled.
+-- HARD RULES (Jonas, 13.12.2026 field findings):
+--  (1) Mode commands are sent ONLY inside the page-change handler, once per page entry.
+--      Nothing in this feature ever sends a mode command while a page is shown, so the
+--      MPC's mode-change message can only ever appear at a page switch, never while turning.
+--  (2) Every Q-page entry unconditionally re-sends its own mode (QMODE[page], v1.5.0
+--      behaviour, untouched): whatever mode was left over from minutes ago (e.g. a VOL A
+--      mirror demand) is overridden the instant a Q page is entered. Page 16 always starts
+--      in Screen mode; no earlier mode change can leak into it.
+--  (3) Q pages are never touched by the mirror: hyb[] lives on HYBRID.page only and is
+--      cleared when the page is left.
+local HYBRID = {
+  page    = 13,   -- VOL A
+  srcPage = 12,   -- PROJECT 2 (v1.5.2/V157: was 11 = PROJECT 1; Jonas prefers the P2 slots on VOL A)
+}
 local tick, seen, cur, connected, loaded = 0, 0, 13, false, false  -- boots showing VOLUME A (page 13, the picker's bottom-left cell)
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local pv = {}                                            -- MASTER METER: smoothed peak per device pair 0..14 (attack instant, release ~120 ms)
@@ -166,6 +191,7 @@ local function sendMode(m)
     return
   end
   local ok, first = pcall(syncFn, SYNC_DIR, "qlink mode " .. m)
+  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok and first ~= nil)))
   if ok and first ~= nil then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
   elseif syncMiss ~= "cmd" then
@@ -419,6 +445,8 @@ for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "lastTog",
   "qenum", "qbcAt", "qhold", "qevAt", "qdbgl", "qbsend", "qvsrc",
   "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend",
   "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg", "qlastp" }) do Q[f] = {} end
+local hyb = {}               -- v1.5.1: per channel 0..15, true = this VOL A cell mirrors its srcPage (PROJECT 2 since V157) Q-Link slot (VOL A only, cleared on page leave)
+local rawTapId = -1           -- V144 diag: encoder id of the last raw-tap CC 94 (paired with CC 95)
 -- Field docs, all per Q-Link (Q.<name>[k], k = 0..15); the native binding
 -- applies every turn, so what remains is READBACK and PUSH state only:
 --   qp/qtxt/qname = the cached positions / value texts / target names
@@ -1159,139 +1187,146 @@ local function readQ(full)                              -- full: positions, name
   return namesChanged
 end
 
+local function qslotLive(i)                     -- 16 slots on a Q page; on VOL A only the hybrid cells (v1.5.1)
+  return isQ(cur) or hyb[i] == true
+end
 local function pollQ()
   for i = 0, 15 do
-    local q = ql(i)
-    local vs = q and qval(q, i) or ""
-    -- multi-value enum detection: a parameter that ever shows a settled value
-    -- text OTHER than on/off is not a boolean, even if one of its values IS
-    -- "off" or "on" (the division enum: "16 ... 8/4, Off"). The boolean
-    -- paths (push and deliberate turn) must not touch such a channel: their
-    -- big twist clamps the enum to a range end (the observed jumps to "16").
-    -- Guarded by 10 ticks after a bank change so a lagged text of the OLD
-    -- parameter cannot mislabel a fresh boolean channel.
-    if not Q.qenum[i] and vs ~= "" and tick - (Q.qbcAt[i] or -100) > 10 then
-      local vsl = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-      if vsl ~= "on" and vsl ~= "off" then Q.qenum[i] = true end
-    end
-    -- a boolean was toggled: keep pushing its ring until the E16's echo
-    -- window (OWN ticks after a turn) is over
-    if (Q.qbsend[i] or 0) > tick and tick % 5 == 0 then
-      sendVal(i, Q.qp[i] or 0)
-    end
-    -- AUTO SCROLL verification: the SetPosition bucket map is fixed, so
-    -- every action is judged against the value text 25 ticks after it was
-    -- sent. A match confirms the optimistic push (debug log only); a
-    -- mismatch is ADOPTED, logged and pushed as the actual state; an inert
-    -- set (text unchanged, still the old state) rolls the optimistic push
-    -- back to the old state and logs the drift evidence -- the display
-    -- never keeps a fake value.
-    if Q.qen2[i] and Q.qen2p[i] == 0 and tick >= (Q.qen2t[i] or 0) then
-      Q.qen2p[i] = nil
-      local ev = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-      if ev == (Q.qen2x[i] or ev) then
-        if CFG.debug and qdbg < 300 then
-          qdbg = qdbg + 1
-          log(string.format("Q-Link %d (AUTO SCROLL): %s verified", i + 1, ev))
-        end
-      elseif ev == "follow" or ev == "page" or ev == "off" then
-        -- the set landed on a different state: adopt it (bucket map drift)
-        log(string.format("Q-Link %d (AUTO SCROLL): went to [%s] instead of [%s] (adopted)", i + 1, ev, Q.qen2x[i] or "?"))
-        Q.qp[i] = ev == "page" and FULL or (ev == "follow" and math.floor(FULL / 2) or 0)
-        Q.qlastp[i] = Q.qp[i]
-        Q.qtxt[i] = tostring(vs)
-        sendText(i, valtext(tostring(vs)))
-        sendFullValue(i, true)
-        sendVal(i, Q.qp[i])
-        Q.qbsend[i] = tick + 60
-      else
-        -- the set changed nothing: roll the display back to the old state
-        local old = Q.qen2o[i] or "off"
-        log(string.format("Q-Link %d (AUTO SCROLL): SetPosition %d inert (text still [%s])", i + 1, EN2P[Q.qen2x[i] or ""] or -1, old))
-        local ovc = old == "off" and "Off" or (old == "page" and "Page" or "Follow")
-        Q.qp[i] = old == "page" and FULL or (old == "follow" and math.floor(FULL / 2) or 0)
-        Q.qlastp[i] = Q.qp[i]
-        Q.qtxt[i] = ovc
-        sendText(i, valtext(ovc))
-        sendFullValue(i, true)
-        sendVal(i, Q.qp[i])
-        Q.qbsend[i] = tick + 60
+    if qslotLive(i) then
+      local q = ql(i)
+      local vs = q and qval(q, i) or ""
+      -- multi-value enum detection: a parameter that ever shows a settled value
+      -- text OTHER than on/off is not a boolean, even if one of its values IS
+      -- "off" or "on" (the division enum: "16 ... 8/4, Off"). The boolean
+      -- paths (push and deliberate turn) must not touch such a channel: their
+      -- big twist clamps the enum to a range end (the observed jumps to "16").
+      -- Guarded by 10 ticks after a bank change so a lagged text of the OLD
+      -- parameter cannot mislabel a fresh boolean channel.
+      if not Q.qenum[i] and vs ~= "" and tick - (Q.qbcAt[i] or -100) > 10 then
+        local vsl = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        if vsl ~= "on" and vsl ~= "off" then Q.qenum[i] = true end
       end
-    end
-    -- continuous parameters: after a turn the E16's OWN window swallows the
-    -- ring values, and without another text change nothing would ever push
-    -- the settled position again -- the ring stays one turn behind (TC
-    -- strength). Refresh it every 5 ticks: two consecutive reads must
-    -- agree (GetPosition can briefly report a wrong value), then it is
-    -- re-pushed until it sticks. Loop, bar and boolean parameters drive
-    -- their rings themselves.
-    local lv = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-    -- (a "Bar: n" text positions the ring from the text (below), never from
-    -- GetPosition -- for those it is stale junk the text must not consult)
-    if tick % 5 == 0 and lv ~= "on" and lv ~= "off"
+      -- a boolean was toggled: keep pushing its ring until the E16's echo
+      -- window (OWN ticks after a turn) is over
+      if (Q.qbsend[i] or 0) > tick and tick % 5 == 0 then
+        sendVal(i, Q.qp[i] or 0)
+      end
+      -- AUTO SCROLL verification: the SetPosition bucket map is fixed, so
+      -- every action is judged against the value text 25 ticks after it was
+      -- sent. A match confirms the optimistic push (debug log only); a
+      -- mismatch is ADOPTED, logged and pushed as the actual state; an inert
+      -- set (text unchanged, still the old state) rolls the optimistic push
+      -- back to the old state and logs the drift evidence -- the display
+      -- never keeps a fake value.
+      if Q.qen2[i] and Q.qen2p[i] == 0 and tick >= (Q.qen2t[i] or 0) then
+        Q.qen2p[i] = nil
+        local ev = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        if ev == (Q.qen2x[i] or ev) then
+          if CFG.debug and qdbg < 300 then
+            qdbg = qdbg + 1
+            log(string.format("Q-Link %d (AUTO SCROLL): %s verified", i + 1, ev))
+          end
+        elseif ev == "follow" or ev == "page" or ev == "off" then
+          -- the set landed on a different state: adopt it (bucket map drift)
+          log(string.format("Q-Link %d (AUTO SCROLL): went to [%s] instead of [%s] (adopted)", i + 1, ev, Q.qen2x[i] or "?"))
+          Q.qp[i] = ev == "page" and FULL or (ev == "follow" and math.floor(FULL / 2) or 0)
+          Q.qlastp[i] = Q.qp[i]
+          Q.qtxt[i] = tostring(vs)
+          sendText(i, valtext(tostring(vs)))
+          sendFullValue(i, true)
+          sendVal(i, Q.qp[i])
+          Q.qbsend[i] = tick + 60
+        else
+          -- the set changed nothing: roll the display back to the old state
+          local old = Q.qen2o[i] or "off"
+          log(string.format("Q-Link %d (AUTO SCROLL): SetPosition %d inert (text still [%s])", i + 1, EN2P[Q.qen2x[i] or ""] or -1, old))
+          local ovc = old == "off" and "Off" or (old == "page" and "Page" or "Follow")
+          Q.qp[i] = old == "page" and FULL or (old == "follow" and math.floor(FULL / 2) or 0)
+          Q.qlastp[i] = Q.qp[i]
+          Q.qtxt[i] = ovc
+          sendText(i, valtext(ovc))
+          sendFullValue(i, true)
+          sendVal(i, Q.qp[i])
+          Q.qbsend[i] = tick + 60
+        end
+      end
+      -- continuous parameters: after a turn the E16's OWN window swallows the
+      -- ring values, and without another text change nothing would ever push
+      -- the settled position again -- the ring stays one turn behind (TC
+      -- strength). Refresh it every 5 ticks: two consecutive reads must
+      -- agree (GetPosition can briefly report a wrong value), then it is
+      -- re-pushed until it sticks. Loop, bar and boolean parameters drive
+      -- their rings themselves.
+      local lv = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+      -- (a "Bar: n" text positions the ring from the text (below), never from
+      -- GetPosition -- for those it is stale junk the text must not consult)
+      if tick % 5 == 0 and lv ~= "on" and lv ~= "off"
         and lv ~= "follow" and lv ~= "page"
         and not tostring(vs):match("^Bar:") then
-      local x = qposition(i)
-      -- while the knob turns GetPosition lags a couple of changes, but the
-      -- values are real: push them WITHOUT the two-poll agreement so the ring
-      -- follows the knob at the parameter's own scale -- a local ramp in the
-      -- E16 cannot know that scale (TC strength moves ~2.8 positions per
-      -- detent, not 1). When idle the agreement check stays: it filters
-      -- GetPosition's single-poll glitches.
-      local moving = tick - (Q.qevAt[i] or -100) < 15
-      if x ~= Q.qp[i] and (moving or x == Q.qlastp[i]) then
-        Q.qp[i] = x
-        sendVal(i, x)
-        if not moving then Q.qbsend[i] = tick + 20 end
-      end
-      Q.qlastp[i] = x
-    end
-    -- our own fresh set may be on the display (qhold): the MPC's value text
-    -- still catches up behind it and would briefly push the display the wrong
-    -- way -- nothing below may run in that window
-    local hold = (Q.qhold[i] or 0) > tick
-    if not hold and Q.qtxt[i] == nil then
-      Q.qtxt[i] = vs
-    elseif not hold and vs ~= Q.qtxt[i] then
-      Q.qtxt[i] = vs
-      sendText(i, valtext(vs))
-      sendFullValue(i, true)
-      -- ring: GetPosition can lag or briefly report a wrong value; only push a
-      -- position that two consecutive polls agree on. Booleans are the
-      -- exception: their ring value comes from the value text itself (no
-      -- GetPosition involved), and that text changes exactly once per toggle,
-      -- so the agreement check would leave the ring one toggle behind forever.
-      local lv = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
-      if lv == "on" or lv == "off" or lv == "follow" or lv == "page" then
-        Q.qp[i] = (lv == "on" or lv == "page") and FULL or (lv == "follow" and math.floor(FULL / 2) or 0)
-        Q.qlastp[i] = Q.qp[i]
-        Q.qbsend[i] = tick + 60
-      else
-        -- a bar text positions the ring from the text, never from GetPosition
-        -- (a "Bar: n" parameter before its first detent lands here: its
-        -- GetPosition is stale junk from the previous bank). Like a boolean,
-        -- the text is a single-change source: the two-poll agreement would
-        -- leave the ring one change behind forever, so push it directly.
-        local tb = tonumber(tostring(vs):match("^Bar:%s*(%d+)"))
-        local x
-        if tb then
-          -- V118: the ring ALWAYS shows the ABSOLUTE
-          -- share of the bar value against the MPC's real BARS maximum
-          -- 12600 -- at Bar 126 that is 1%, not the ~98% the old
-          -- (b-1)/127 share flashed right after the bank sweep
-          x = math.floor(tb / 12600 * FULL + 0.5)
-          if x ~= Q.qp[i] then
-            Q.qp[i] = x
-            sendVal(i, x)
-          end
-        else
-          x = boolpos(vs, qposition(i))
-          if x == Q.qlastp[i] and x ~= Q.qp[i] then
-            Q.qp[i] = x
-            sendVal(i, x)
-          end
+        local x = qposition(i)
+        -- while the knob turns GetPosition lags a couple of changes, but the
+        -- values are real: push them WITHOUT the two-poll agreement so the ring
+        -- follows the knob at the parameter's own scale -- a local ramp in the
+        -- E16 cannot know that scale (TC strength moves ~2.8 positions per
+        -- detent, not 1). When idle the agreement check stays: it filters
+        -- GetPosition's single-poll glitches.
+        local moving = tick - (Q.qevAt[i] or -100) < 15
+        if x ~= Q.qp[i] and (moving or x == Q.qlastp[i]) then
+          if CFG.debug and i == lastTurn then log(string.format("V143 diag: qlink %d GetPosition -> ring %d (tick %d, moving=%s)", i + 1, x, tick, tostring(moving))) end
+          Q.qp[i] = x
+          sendVal(i, x)
+          if not moving then Q.qbsend[i] = tick + 20 end
         end
         Q.qlastp[i] = x
+      end
+      -- our own fresh set may be on the display (qhold): the MPC's value text
+      -- still catches up behind it and would briefly push the display the wrong
+      -- way -- nothing below may run in that window
+      local hold = (Q.qhold[i] or 0) > tick
+      if not hold and Q.qtxt[i] == nil then
+        Q.qtxt[i] = vs
+      elseif not hold and vs ~= Q.qtxt[i] then
+        Q.qtxt[i] = vs
+        if CFG.debug and i == lastTurn then log(string.format("V143 diag: qlink %d value text -> [%s] (tick %d)", i + 1, tostring(vs), tick)) end
+        sendText(i, valtext(vs))
+        sendFullValue(i, true)
+        -- ring: GetPosition can lag or briefly report a wrong value; only push a
+        -- position that two consecutive polls agree on. Booleans are the
+        -- exception: their ring value comes from the value text itself (no
+        -- GetPosition involved), and that text changes exactly once per toggle,
+        -- so the agreement check would leave the ring one toggle behind forever.
+        local lv = tostring(vs):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+        if lv == "on" or lv == "off" or lv == "follow" or lv == "page" then
+          Q.qp[i] = (lv == "on" or lv == "page") and FULL or (lv == "follow" and math.floor(FULL / 2) or 0)
+          Q.qlastp[i] = Q.qp[i]
+          Q.qbsend[i] = tick + 60
+        else
+          -- a bar text positions the ring from the text, never from GetPosition
+          -- (a "Bar: n" parameter before its first detent lands here: its
+          -- GetPosition is stale junk from the previous bank). Like a boolean,
+          -- the text is a single-change source: the two-poll agreement would
+          -- leave the ring one change behind forever, so push it directly.
+          local tb = tonumber(tostring(vs):match("^Bar:%s*(%d+)"))
+          local x
+          if tb then
+            -- V118: the ring ALWAYS shows the ABSOLUTE
+            -- share of the bar value against the MPC's real BARS maximum
+            -- 12600 -- at Bar 126 that is 1%, not the ~98% the old
+            -- (b-1)/127 share flashed right after the bank sweep
+            x = math.floor(tb / 12600 * FULL + 0.5)
+            if x ~= Q.qp[i] then
+              Q.qp[i] = x
+              sendVal(i, x)
+            end
+          else
+            x = boolpos(vs, qposition(i))
+            if x == Q.qlastp[i] and x ~= Q.qp[i] then
+              Q.qp[i] = x
+              sendVal(i, x)
+            end
+          end
+          Q.qlastp[i] = x
+        end
       end
     end
   end
@@ -1489,6 +1524,122 @@ local function bindNative(on)
   log("native Q-Link binding " .. (on and "ON (16 slots)" or "OFF"))
 end
 
+-- ---------------------------------------------------------------- VOL A mirror (v1.5.1, V142)
+-- A free cell on HYBRID.page mirrors the Q-Link slot at the same encoder position of
+-- HYBRID.srcPage (default PROJECT 1): label, value text, ring, colour, turns and presses
+-- like on the Q page. Volume has priority: a track taking the cell pushes the parameter
+-- out, a freed cell gets it back. Mode handling is pure bookkeeping and obeys the HARD
+-- RULES at the HYBRID block: boot is always Screen; entering a Q page tells us the mode
+-- because its entry unconditionally sent the press itself; entering VOL A sends ONE mode
+-- demand per visit unless we already are on the mirror source; NO readback, NO settle,
+-- NO re-demand loop, and never any mode command outside the page-change handler.
+local hybDemanded = false                  -- this VOL A visit already sent its mode demand
+local hybPrevPage = nil                    -- V160: the page we entered VOL A from (nil = boot / after a project reload)
+local hybModeSet = false                   -- V160b: true = the CURRENT mode is srcPage's (set by our demand or a srcPage entry); cleared whenever we send any other mode
+local modeIsSrc = false                      -- bookkeeping: the MPC mode is QMODE[HYBRID.srcPage] (boot = Screen, so false)
+-- V159: project-ready gate + reload detection. The MPC UI cannot accept mode
+-- anchor presses while it is still booting / a project is still loading
+-- (field log 14.12.2026 08:16: the tick-25 demand landed in a booting UI and
+-- died -- the mirror stayed empty until a manual Project 2 visit). projReady
+-- flips true on the first successful masterTracks read; when the project
+-- signature changes afterwards (a project was loaded/switched), the demand is
+-- re-armed so the next VOL A visit re-asserts the mode for the NEW project.
+local projReady = false
+local projSig = nil
+local function projectSig()
+  local n = nil
+  pcall(function() n = mpc.tracks.masterTracks.GetCount() end)
+  if type(n) ~= "number" or n <= 0 then return nil end
+  local nm = nil
+  pcall(function()
+    local mt = mpc.tracks.masterTracks and mpc.tracks.masterTracks[0]
+    if mt then nm = tostring((type(mt.Name) == "table" and getv(mt.Name)) or mt.Name or "") end
+  end)
+  if nm == nil then return nil end
+  return tostring(n) .. "|" .. nm
+end
+local function projectTick()                 -- V159: called every 250 ticks from the driver below
+  local s = projectSig()
+  if s == nil then return end                -- nothing readable yet: stay unready
+  if not projReady then
+    projReady = true
+    log("V159: project ready (" .. s .. ")")
+  elseif s ~= projSig then
+    hybDemanded = false                      -- project (re)loaded: re-arm the VOL A demand
+    hybPrevPage = nil                        -- V160: the "came from page 12" guarantee died with the old project
+    hybModeSet = false                       -- V160b: and the mode knowledge with it
+    modeIsSrc = false
+    log("V159: project (re)loaded (" .. s .. ") -- VOL A demand re-armed")
+  end
+  projSig = s
+end
+
+local function bindHybCh(i, on)              -- the hybrid cell's native turn path, one channel only
+  local q = qlinkMappings()
+  if not q then return false end
+  if on then return callm(q, "AddInfiniteCCToQLink", i, CCLO, i) end
+  return callm(q, "RemoveInfiniteCCToQLink", i, CCLO)
+end
+local function hybOff(i)
+  if not hyb[i] then return end
+  hyb[i] = nil
+  cc(i, CCHYB, 0)
+  bindHybCh(i, false)
+  if lastTurn == i then lastTurn = nil end
+end
+local function updateHyb()                     -- VOL A only, twice a second
+  if cur ~= HYBRID.page then return end
+  if not projReady then return end             -- V159: never demand or mirror into a booting UI
+  local free = {}
+  local anyFree = false
+  for i = 0, 15 do
+    local r = getv(prop(i, "Name"))
+    if r == nil or r == "" then free[i] = true; anyFree = true end
+  end
+  if not anyFree then
+    for i = 0, 15 do hybOff(i) end
+    hybDemanded = false
+    return
+  end
+  -- ONE mode demand per VOL A visit, sent from page context only, never mid-page.
+  -- V159: skipped entirely in follow mode (CFG.hybFollowActive: mirror whatever
+  -- Q-Link page is active, the MPC is never switched). Otherwise demand every
+  -- VOL A visit after the project is ready; the demand is idempotent.
+  if not CFG.hybFollowActive and not hybDemanded then
+    hybDemanded = true
+    modeIsSrc = true
+    if CFG.hybSkipRedundantMode and hybPrevPage == HYBRID.srcPage then
+      -- V160: page 12's entry handler ALWAYS sends its mode (HARD RULE), so
+      -- entering VOL A straight from it means mode 12 is guaranteed active --
+      -- no redundant re-switch onto the page we are already on. Unlike the
+      -- old modeIsSrc bookkeeping this is safe: it tracks only the IMMEDIATE
+      -- transition and is cleared on boot/project reload.
+      log("VOL A mirror: already in qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. " (entered from page " .. tostring(HYBRID.srcPage) .. "), demand skipped")
+      hybModeSet = true
+    else
+      sendMode(QMODE[HYBRID.srcPage])
+      hybModeSet = true
+      log("VOL A mirror: mode demand sent (page-entry context, qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. ")")
+    end
+  end
+  local changed = false
+  for i = 0, 15 do
+    local q = ql(i)
+    local asg = free[i] and q ~= nil and (getv(q.TargetName) or "") ~= ""
+    if hyb[i] then
+      if not asg then hybOff(i); changed = true end
+    elseif asg then
+      hyb[i] = true
+      changed = true
+      cc(i, CCHYB, 1)
+      bindHybCh(i, true)
+    end
+  end
+  if changed then
+    readQ(true)
+    sendQState()
+  end
+end
 local function refresh()                             -- read everything the current page shows and send it
   bindNative(isQ(cur))                            -- the native binding follows the page
   if isQ(cur) then
@@ -1508,9 +1659,10 @@ end
 
 local function sendValues()
   if isQ(cur) then return end
-  for i = 0, 15 do sendVal(i, last[i] or 0) end
+  for i = 0, 15 do
+    if not (cur == HYBRID.page and hyb[i]) then sendVal(i, last[i] or 0) end
+  end
 end
-
 local SETTER = { Pan = "SetPan", Send1 = "SetSend1", Send2 = "SetSend2", Send3 = "SetSend3", Send4 = "SetSend4" }
 local dbg, dbgMsg = 0, 0
 
@@ -1664,24 +1816,86 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         local page = value + 1
         if page <= #PAGES then
           local newPage = page ~= cur
+          local oldPage = cur
           cur = page
           if newPage then
+            hybPrevPage = oldPage               -- V160: where we came from (page 12 guarantees mode 12 for VOL A)
+            log(string.format("V143 diag: page entry %d (was %d)%s", page, oldPage, QMODE[page] and (" mode demand " .. QMODE[page]) or " no mode demand"))
+            if page ~= HYBRID.page then
+              -- v1.5.1: leaving VOL A -- SILENT: the scene clears its own
+              -- hybrid flags on every page change (enterPage), so no CC 4
+              -- traffic is needed, and the page-switch burst must stay at
+              -- its pre-hybrid size (the E16 drops burst tails)
+              for i = 0, 15 do
+                if hyb[i] then
+                  hyb[i] = nil
+                  bindHybCh(i, false)
+                end
+              end
+              hybDemanded = false               -- a pending demand's settle clock must not survive the visit
+            end
             refresh()
             -- v1.5.0: the E16 page change also switches the Q-Link mode through
+            -- the Sidekick add-in (log-only on failure, the mode then stays manual).
+            -- HARD RULE (V142): Q pages re-assert their mode UNCONDITIONALLY on every
+            -- entry, so no mode left over from earlier (e.g. a VOL A mirror demand)
+            -- can leak into a Q page. This handler is the ONLY place mode commands
+            -- are ever sent.
             -- the Sidekick add-in (log-only on failure, the mode then stays manual)
-            if QMODE[page] then sendMode(QMODE[page]) end
+            if QMODE[page] then
+              -- V160b: entering the srcPage straight from VOL A does not need its mode
+              -- either -- the mirror demand (or the immediate 12 -> 13 -> 12 round trip
+              -- through a page whose entry handler set it unconditionally) already put the
+              -- MPC in srcPage's mode. hybModeSet is true ONLY while the currently set mode
+              -- IS srcPage's (cleared by any other mode send and by project reloads).
+              if CFG.hybSkipRedundantMode and page == HYBRID.srcPage and hybModeSet and not CFG.hybFollowActive then
+                log("V160: page " .. tostring(HYBRID.srcPage) .. " entry: mode already " .. tostring(QMODE[HYBRID.srcPage]) .. " (set by the VOL A mirror), demand skipped")
+              else
+                sendMode(QMODE[page])
+                hybModeSet = (QMODE[page] == QMODE[HYBRID.srcPage])
+              end
+              -- v1.5.1: a Q page's switch tells us the mode (VOL A's fast path)
+              modeIsSrc = (page == HYBRID.srcPage)
+            end
           end
         end
         return
       elseif ccnum == CCBEAT then
+        if value ~= 1 then   -- V150 diag: raw encoder tap from the scene (value = 64 + d, d clamped to +-62; the heartbeat itself sends 1) -- raw e.increment, before any accumulation/chunking
+          log(string.format("V150 diag: raw encoder event increment=%+d (page %d, tick %d)", value - 64, cur, tick))
+        end
         if not connected then
           connected = true
+          -- v1.5.1: a rebooted E16 lost its hybrid flags -- drop ours too, so
+          -- updateHyb re-flags (and re-paints) the mirror cells; the native
+          -- bindings survive (the page never left VOL A on this side)
+          if cur == HYBRID.page then for i = 0, 15 do hyb[i] = nil end end
           refresh()
           log("E16 connected, page " .. cur)
         end
         return
+      elseif ccnum == 94 then
+        rawTapId = value                                   -- V150 diag: raw encoder-id tap (paired with CC 95)
+        log(string.format("V150 diag: raw tap CC94 enc=%d (page %d, tick %d)", rawTapId + 1, cur, tick))   -- unconditional: proves CC 94 arrives at all
+      elseif ccnum == 95 then
+        -- V150 diag: the E16 scene's RAW e.increment for the turned encoder, before any
+        -- accumulation/chunking -- this is where a sign alternation would be born
+        local dd = value < 64 and value or value > 64 and value - 128 or 0
+        log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", rawTapId + 1, dd, cur, tick))   -- unconditional
+      elseif ccnum == 97 then
+        rawTapId = value                                   -- V150 diag: raw encoder-id tap (paired with CC 98; CC 97/98 = the flash CCs, proven to pass on ch 15)
+        log(string.format("V150 diag: raw tap CC97 enc=%d (page %d, tick %d)", rawTapId + 1, cur, tick))   -- unconditional: proves CC 97 arrives at all
+      elseif ccnum == 98 then
+        -- V150 diag: the E16 scene's RAW e.increment for the turned encoder, before any accumulation/chunking
+        local dd = value < 64 and value or value > 64 and value - 128 or 0
+        log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", rawTapId + 1, dd, cur, tick))   -- unconditional
+      elseif ccnum == 96 then
+        -- V150 diag: scene version marker, UNCONDITIONAL log -- value 50 proves the V150 scene is executing on the E16 (45 = V145..V148, 48 = V150)
+        log(string.format("V150 diag: SCENE VERSION MARKER value=%d (page %d, tick %d)", value, cur, tick))
       elseif ccnum == CCPRESS then
-        if isQ(cur) then applyToggle(value) end
+        -- v1.5.1: a hybrid cell presses like a Q cell (applyMute dies by itself:
+        -- a free cell has no track behind it)
+        if isQ(cur) or (cur == HYBRID.page and hyb[value]) then applyToggle(value) end
         local d = pgd(cur)              -- v1.4.5/8: the press acts on the value pages too
         if d.prop == "Pan" then applyCenter(value)
         elseif d.prop == "Volume" then applyMute(value)
@@ -1690,7 +1904,13 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       end
     end
     if not connected then return end
-    if isQ(cur) and (ccnum == CCHI or ccnum == CCLO) then
+    if ccnum == 9 and ch < 15 then
+      -- V150 diag: raw e.increment tap sent by the scene on the encoder's OWN channel (CC 9) -- same channel the turn chunks (CC 10/11) use, and that path is proven to arrive
+      local dd = value < 64 and value or value > 64 and value - 128 or 0
+      log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", ch + 1, dd, cur, tick))
+      return
+    end
+    if (isQ(cur) or (cur == HYBRID.page and hyb[ch])) and (ccnum == CCHI or ccnum == CCLO) then
       -- a bound Q-page turn: the MPC engine already applied it natively, the
       -- software path is gone (v1.1.1) -- only the meter and the ring-follow
       -- freshness marker consume it
@@ -1702,6 +1922,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         end
         if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
         if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
+        if d ~= 0 and CFG.debug then log(string.format("V143 diag: turn enc %d d=%+d page=%d tick=%d (native-bound, not applied in software)", ch + 1, d, cur, tick)) end
       end
       return
     end
@@ -1718,6 +1939,7 @@ end
 function S.HandleTimer()
   tick = tick + 1
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
+  if tick % 250 == 0 then pcall(projectTick) end               -- V159: project-ready gate + reload detection (re-arms the VOL A demand on a project switch)
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
     if CFG.debug and nsweepAt > -1000 and tick - nsweepAt > 50 then
@@ -2858,7 +3080,7 @@ function S.HandleTimer()
                       local hn = T.trkName(h) or ""
                       if #hn == 0 or insThere(hn) then T.cand[#T.cand + 1] = h end
                     end
-                  end
+                  end  -- (hint empty: the regular candidate pass ran)
                 end
                 if #T.cand == 0 then
                 for w2 = 0, T.wMax do
@@ -3027,11 +3249,15 @@ function S.HandleTimer()
       return
     end
     if emptyPage(cur) then return end
+    if cur == HYBRID.page and tick % 25 == 0 then updateHyb() end   -- v1.5.1: the mirror lives on VOL A only
     local changed = readValues()
     if tick % 25 == 0 then                              -- twice a second: names and colours, and a resync of the values
       if readNames() then sendState() else sendValues() end
     elseif changed then
       sendValues()
+    end
+    if cur == HYBRID.page then                        -- v1.5.1: poll the mirrored slots on VOL A too
+      pollQ()
     end
   end)
   if not ok then log("timer error: " .. tostring(err)) end
@@ -3050,8 +3276,11 @@ function S.OnLoad(...)
         callm(m, "AddCCToScript", ch, num)
       end
     end
-    for _, num in ipairs({ CCFLASH0, CCFLASH0 + 1, CCFLASH0 + 2, CCPAGE, CCBEAT }) do
+    for _, num in ipairs({ 94, 95, CCFLASH0, CCFLASH0 + 1, CCFLASH0 + 2, CCPAGE, CCBEAT }) do   -- V150: tap CCs FIRST, a full mapping must not drop them
       callm(m, "AddCCToScript", 15, num)
+    end
+    for ch = 0, 14 do                          -- V150 diag: raw encoder tap CC 9 on each encoder's own channel (ch 15 excluded: VU rings)
+      callm(m, "AddCCToScript", ch, 9)
     end
     for num = CCNF, CCNF + 12 do                  -- the full Q-Link name stream
       callm(m, "AddCCToScript", 15, num)
@@ -3060,6 +3289,7 @@ function S.OnLoad(...)
       callm(m, "AddCCToScript", 15, num)
     end
     callm(m, "AddCCToScript", 15, CCPRESS)       -- the encoder push (boolean toggle)
+    callm(m, "AddCCToScript", 15, 96)            -- V150 diag: scene version marker from the E16 scene
   end
   if S.timer then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and
@@ -3075,7 +3305,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.7.0 V132 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
+  log("mixer v1.7.0 V161 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
       .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker;"
       .. " v1.5.0 Q-page mode sync via the Sidekick add-in;"
       .. " v1.6.0 VOL B VU rings via CC 9 + meter.so;"
@@ -3084,11 +3314,24 @@ function S.OnLoad(...)
       .. " V129 unnamed-track bypass: verified temp-name with a commit beat, skip reasons logged, colour-based new-track hint;"
       .. " V130 fresh-instance fast retry, once-per-round SetName-fail log;"
       .. " V131 instant verdict for fresh processing instances -- map in the first window; "
-      .. " V132 L17 duplicate detector on RAW names, not the 4-char cell label)"
+      .. " V132 L17 duplicate detector on RAW names, not the 4-char cell label;"
+      .. " V144 = V143 + raw encoder-event tap (V144 diag: lines, CC 94/95 on ch 15); V150 = + scene version marker (CC 96 on ch 15, value 45);"
+      .. " V150 = raw tap moved to CC 9 on the encoder's own channel + marker 48 -- FAILED: CC 9 on ch 0..14 never arrived either; the launcher forwards only CC 10/11 per encoder channel and CC 96/99/100 on ch 15;"
+      .. " V150 = raw tap on the PROVEN heartbeat CC 100 ch 15 (value = 64 + d, 1 = heartbeat) + scene-side print + marker value 50: free VOL A cells"
+      .. " mirror HYBRID.srcPage Q-Link slots; mode commands ONLY at page entry (Q pages re-assert their"
+      .. " mode unconditionally, so no history leaks into page 16); Q pages never touched by the mirror;"
+      .. " V157 = the actual feature: VOL A free cells mirror PROJECT 2 (srcPage 12, qlink mode 12) -- made"
+      .. " possible by the scene V155 fix (qc closed over the global pg, every Q/hybrid turn misrouted into"
+      .. " the mixer path since the V142-era declaration reorder); scene V156 = diag cleanup);"
+      .. " V158 = the demand fires on EVERY VOL A visit (modeIsSrc bookkeeping unreliable on Screen-boot);"
+      .. " V159 = project-ready gate + reload detection re-arms the demand on a project switch;"
+      .. " CFG.hybFollowActive = mirror the ACTIVE Q-Link page instead of demanding;"
+      .. " V160 = the demand-skip optimization (12->13, 13->12); V161 = it is BEHIND CFG.hybSkipRedundantMode, default OFF, because the field reported a MIDI-learn regression on V160"
       .. " loaded; waiting for the E16 (heartbeat)")
 end
 
 function S.OnUnload(...)
   if S.timer then callm(S.timer, "Stop") end
   bindNative(false)                                  -- never leave a binding behind
+  for i = 0, 15 do bindHybCh(i, false) end          -- v1.5.1: and no hybrid cell bindings either
 end
