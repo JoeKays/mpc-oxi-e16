@@ -90,6 +90,11 @@ MeterRec* meter_register()
 
 }   // namespace
 
+#include "oxie16_vstdiag.h"
+#include "oxie16_stem.h"
+static_assert(stem::kMax == kMaxMeterInstances, "stem instance count");
+
+
 // ---------------------------------------------------------------------------
 // The plugin
 // ---------------------------------------------------------------------------
@@ -125,17 +130,31 @@ public:
     {
         if (m_rec != nullptr)
         {
+            stem::on_destroy((int)(m_rec - g_meter));
             m_rec->slot.store(-1, std::memory_order_relaxed);
             m_rec->id.store(0, std::memory_order_relaxed);   // free the registry slot
             m_rec = nullptr;
         }
     }
 
+    int64_t regId() const { return m_rec ? m_rec->id.load(std::memory_order_relaxed) : 0; }
+
     void process(mpc::ProcessContext& ctx) override
     {
         if (m_rec != nullptr)
         {
             m_rec->blocks.fetch_add(1, std::memory_order_relaxed);
+            
+            const int sidx = (int)(m_rec - g_meter);
+            const int64_t sep = stem::epoch_enter(sidx);          // IMMER, auch im Leerlauf: haelt die Zykluszaehlung aktuell
+            if (stem::g_inst[sidx].state.load(std::memory_order_relaxed) != stem::IDLE)
+                stem::on_block(sidx, sep,
+                                ctx.numInputs > 0 ? ctx.inputs[0] : nullptr,
+                                ctx.numInputs > 1 ? ctx.inputs[1] : nullptr,
+                                ctx.numFrames, ctx.sampleRate);
+            
+
+
 
             // Preset marker: "Meter 1".."Meter 16" (program 0 = neutral).
             // Polled every block so the host switching presets at any time is
@@ -206,7 +225,7 @@ public:
     }
 };
 
-MPC_PLUGIN_ENTRY(OXIE16Meter)
+OXIE16_VSTDIAG_ENTRY(OXIE16Meter)
 
 // ---------------------------------------------------------------------------
 // Lua bridge: in-place integer result slots, the meter.c/oxie16bridge.c
@@ -319,6 +338,16 @@ static bool lxReadInt(unsigned char*, int, int64_t*) { return false; }
 #endif
 
 }   // namespace
+
+
+#define OXIE16_STEM_EXPORT
+#include "oxie16_stem.h"
+#undef OXIE16_STEM_EXPORT
+
+#define OXIE16_VSTDIAG_EXPORT
+#include "oxie16_vstdiag.h"
+#undef OXIE16_VSTDIAG_EXPORT
+
 
 extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
 {

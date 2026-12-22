@@ -1040,6 +1040,7 @@ local qsRefill = false     -- the running sweep may re-arm the title slot's refi
 -- go out as LONE pend flushes instead (qsweepTick)
 
 local function sendQSlot(i)                          -- one slot: value, name, value text, colour
+  if not (isQ(cur) or hyb[i]) then return end
   sendVal(i, Q.qp[i] or 0)
   sendName(i, Q.qname[i] or "    ")
   -- the value text too: a Q-Link is not always a percentage (dB, absolute
@@ -1062,9 +1063,13 @@ end
 local function qsweepTick()                          -- called from pollQ, once per tick
   -- the sweep slot first, so a rate-limited-off full value can never stay
   -- behind the fresher 4-char one (it would show the cut forever)
-  local swept = qsSweep ~= nil                     -- a slot's 13-CC drip went out THIS tick
+  local swept = false                     -- a slot's 13-CC drip went out THIS tick
   if qsSweep ~= nil then
-    sendQSlot(qsSweep)
+    local k = qsSweep
+    if isQ(cur) or hyb[k] then
+      sendQSlot(k)
+      swept = true          -- only a real 13-CC drip blocks the flush slot
+    end
     qsSweep = qsSweep + 1
     if qsSweep > 15 then
       qsSweep = nil
@@ -1137,17 +1142,19 @@ local function readQ(full)                              -- full: positions, name
   -- (at least two) strips it off the encoder labels
   local qraw, pfx, named = {}, nil, 0
   for i = 0, 15 do
-    local q = ql(i)
-    -- the property only, no GetTargetName fallback here: a flaky fallback
-    -- source would make labels alternate and flood the bank-change log
-    -- (sendFullName/qthemeKeys keep their fallback, the diagnostic decides);
-    -- qnrm strips the track scope first: the shared "Audio 004" would key
-    -- one theme family and leave "(Model)" as the label
-    qraw[i] = qnrm(getv(q and q.TargetName))
-    if qraw[i] ~= "" then
-      named = named + 1
-      local w = (qraw[i]:gsub("(%l)(%u)", "%1 %2"):match("^%s*(%S+)") or ""):lower()
-      if pfx == nil then pfx = w elseif pfx ~= w then pfx = false end
+    if isQ(cur) or hyb[i] then
+        local q = ql(i)
+      -- the property only, no GetTargetName fallback here: a flaky fallback
+      -- source would make labels alternate and flood the bank-change log
+      -- (sendFullName/qthemeKeys keep their fallback, the diagnostic decides);
+      -- qnrm strips the track scope first: the shared "Audio 004" would key
+      -- one theme family and leave "(Model)" as the label
+      qraw[i] = qnrm(getv(q and q.TargetName))
+      if qraw[i] ~= "" then
+        named = named + 1
+        local w = (qraw[i]:gsub("(%l)(%u)", "%1 %2"):match("^%s*(%S+)") or ""):lower()
+        if pfx == nil then pfx = w elseif pfx ~= w then pfx = false end
+      end
     end
   end
   if named < 2 or pfx == nil or pfx == false then pfx = nil end
@@ -1157,9 +1164,9 @@ local function readQ(full)                              -- full: positions, name
     -- every FULL read
     local l = qlabel(pfx and cutPrefix(qraw[i], pfx) or qraw[i])
     if l ~= Q.qname[i] then
-      -- a different bank is active: this is a different parameter, so the
-      -- cached display and debounce state of the old one are wrong
-      Q.qname[i] = l; namesChanged = true
+      Q.qname[i] = l
+      if isQ(cur) or hyb[i] then namesChanged = true end   -- was: namesChanged = true
+      -- the state resets below (qmax, qlastp, qhold, ... = nil) stay unconditional
       log(string.format("Q-Link %d -> %s (bank change, display state reset)", i + 1, l))
       Q.qmax[i] = nil; Q.qlastp[i] = nil; Q.qhold[i] = nil
       Q.qen2[i] = nil; Q.qen2p[i] = nil; Q.qen2t[i] = nil; Q.qen2o[i] = nil; Q.qen2x[i] = nil
@@ -1467,13 +1474,23 @@ local function readNames()
   return changed
 end
 
+-- RECORDER TEST (v1.7.1): VOL B, encoder press on an OUTPUT cell (12..15 = Out 1/2 .. 7/8,
+-- device pairs 0..3) starts/stops oxie16_rec on that pair (24-bit WAV, see meter.so).
+-- All state lives in S.rec (no new top-level locals: this file is close to Lua's 200-local limit).
+S.rec = S.rec or { active = false, cell = nil, pair = nil, fn = nil, miss = false }
+function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
+  local r = S.rec
+  if r.active and r.cell == i and cur == 14 then return "REC " end
+  return nil
+end
+
 local function sendState()                           -- the current page, as CC value/name/colour/text
   if isQ(cur) then sendQState() return end
   if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
   local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: a muted channel prints "MUTE", not its name
   for i = 0, 15 do
     sendVal(i, last[i] or 0)
-    sendName(i, isVol and mutd[i] and "MUTE" or names[i] or "    ")
+    sendName(i, (isVol and S.recLabel(i)) or (isVol and mutd[i] and "MUTE") or names[i] or "    ")
     local c = cols[i] or DEFCOL
     cc(i, CCR0,     ((c >> 16) & 255) >> 1)
     cc(i, CCR0 + 1, ((c >> 8)  & 255) >> 1)
@@ -1794,6 +1811,78 @@ end
 
 -- ---------------------------------------------------------------- receive
 
+-- RECORDER TEST (v1.7.1): control side, see S.recLabel above.
+S.rec.so = "/data/mpc-addins/oxie16-meter/meter.so"
+S.rec.mark = 123456789                               -- a refused bridge frame returns the args verbatim: slot 4 gives it away
+S.rec.errs = { [1] = "no playback stream seen yet", [2] = "unsupported sample format", [3] = "pair not available",
+  [4] = "out of memory", [5] = "cannot create file (OXIE16_REC_DIR?)", [6] = "thread start failed",
+  [7] = "write error (disk full?)", [9] = "playback stream closed" }
+-- rec(cmd, pairA, pairB, mark, 0) -> { state, secs, kib, drops, err }
+--   cmd 0 = status, 1 = start (pairB -1 = single pair), 2 = stop; state 0 idle, 1 recording, 2 finalizing
+function S.recCall(cmd, a, b)
+  local R = S.rec
+  if not R.fn then
+    local ok, f, why = pcall(package.loadlib, R.so, "oxie16_rec")
+    if ok and type(f) == "function" then
+      R.fn = f
+    else
+      if not R.miss then
+        R.miss = true
+        log("recorder: oxie16_rec not found in meter.so (" .. tostring(why or f) .. ") -- rebuild meter.so with oxie16_rec.h")
+      end
+      return nil
+    end
+  end
+  local ok, r = pcall(function() return { R.fn(cmd, a, b, R.mark, 0) } end)
+  if not ok then log("recorder: call error: " .. tostring(r)) return nil end
+  if type(r) ~= "table" or r[1] == nil or r[4] == R.mark then
+    log("recorder: bridge call refused (no results)")
+    return nil
+  end
+  return r
+end
+function S.recToggle(k)                              -- encoder press on VOL B output cell k (12..15)
+  local R = S.rec
+  if popupOpen() then return end
+  local pr = METERPAIR[k + 1]
+  if not pr then return end
+  local s = S.recCall(0, 0, 0)
+  if not s then return end
+  if s[1] ~= 0 then
+    if s[1] == 1 and (R.pair == nil or R.pair == pr) then
+      log(string.format("recorder: STOP requested (pair %d)", pr))
+      S.recCall(2, 0, 0)
+    else
+      log("recorder: busy (state " .. tostring(s[1]) .. ") -- press the recording output to stop it")
+    end
+    return
+  end
+  local r = S.recCall(1, pr, -1)
+  if not r then return end
+  if r[1] == 1 then
+    R.active, R.cell, R.pair = true, k, pr
+    log(string.format("recorder: STARTED output %d (pair %d = device channels %d/%d)", k - 11, pr, pr * 2, pr * 2 + 1))
+    sendName(k, "REC ")
+  else
+    log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
+  end
+end
+function S.recPoll()                                 -- twice a second: notice the end of a recording, restore the label
+  local R = S.rec
+  if not R.active then return end
+  local r = S.recCall(0, 0, 0)
+  if not r then return end
+  if r[1] == 0 then
+    local k = R.cell
+    R.active, R.cell, R.pair = false, nil, nil
+    log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
+      r[5] ~= 0 and (" (" .. tostring(R.errs[r[5]] or "?") .. ")") or ""))
+    if connected and cur == 14 and k then sendName(k, mutd[k] and "MUTE" or names[k] or "    ") end
+  elseif tick % 250 == 7 then
+    log(string.format("recorder: running %d s, %d KiB, %d dropped frames", r[2], r[3], r[4]))
+  end
+end
+
 function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (channel, cc, value)
   -- pcall-guarded like HandleTimer (v1.2.1). Field finding, 08.12.: a track
   -- position move ACROSS a mixer page boundary (e.g. 3 -> 9, not 3 -> 7)
@@ -1898,7 +1987,10 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         if isQ(cur) or (cur == HYBRID.page and hyb[value]) then applyToggle(value) end
         local d = pgd(cur)              -- v1.4.5/8: the press acts on the value pages too
         if d.prop == "Pan" then applyCenter(value)
-        elseif d.prop == "Volume" then applyMute(value)
+        elseif d.prop == "Volume" then
+          if d.master and value == 11 then S.stemToggle()
+          elseif d.master and value >= 12 and METERPAIR[value + 1] then S.recToggle(value)
+          else applyMute(value) end
         elseif d.prop and d.prop:sub(1, 4) == "Send" then applySendToggle(value) end
         return
       end
@@ -1936,10 +2028,94 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
   if not ok then log("ERROR: HandleMIDICC failed: " .. tostring(err)) end
 end
 
+-- STEM RECORDER (insert side): control from OXIE16.lua. Paste before "function S.HandleTimer()".
+-- fmt: 0 = float32 WAV (no clipping above 0 dBFS, recommended for pre-fader stems), 1 = 24-bit WAV, 2 = 24-bit FLAC
+S.stem = S.stem or { active = false, fmt = 0, fn = nil }
+S.stem.errs = { [1] = "no mapped meter instance", [2] = "cannot write to the target folder", [3] = "out of memory",
+  [4] = "thread start failed", [5] = "write error (disk full?)", [6] = "busy (still finalising)", [7] = "bad format" }
+function S.stemCall(cmd, mask, fmt)
+  local R = S.stem
+  if not S.stemPath then log("stems: plugin path unknown yet (track meter registry not loaded)") return nil end
+  if not R.fn then
+    local ok, f, why = pcall(package.loadlib, S.stemPath, "oxie16_meter_rec")
+    if ok and type(f) == "function" then
+      R.fn = f
+    else
+      log("stems: oxie16_meter_rec not found (" .. tostring(why or f) .. ") -- rebuild the OXIE16 Meter plugin with oxie16_stem.h")
+      return nil
+    end
+  end
+  local MARK = 123456789                               -- a refused bridge frame returns the args verbatim: slot 6 gives it away
+  local ok, r = pcall(function() return { R.fn(cmd, mask, fmt, 0, 0, MARK) } end)
+  if not ok then log("stems: call error: " .. tostring(r)) return nil end
+  if type(r) ~= "table" or r[1] == nil or r[6] == MARK then log("stems: bridge call refused (no results)") return nil end
+  return r                                            -- { state, n, secs, kib, gapframes, err }
+end
+function S.stemToggle()
+  local R = S.stem
+  if popupOpen() then return end
+  local s = S.stemCall(0, 0, 0)
+  if not s then return end
+  if s[1] == 0 then
+    if S.tmi and S.tmi.w then log("stems: the auto-sync sweep is running, try again in a moment") return end
+    local r = S.stemCall(1, 0, R.fmt)
+    if not r then return end
+    if r[1] == 1 or r[1] == 2 then
+      R.active = true
+      log(string.format("stems: STARTED (%s), all mapped instances begin in the same host cycle",
+        R.fmt == 0 and "float32 WAV" or (R.fmt == 1 and "24-bit WAV" or "24-bit FLAC")))
+    else
+      log(string.format("stems: start FAILED err=%s (%s)", tostring(r[6]), tostring(R.errs[r[6]] or "?")))
+    end
+  elseif s[1] == 1 or s[1] == 2 then
+    log("stems: STOP requested")
+    S.stemCall(2, 0, 0)
+  else
+    log("stems: busy (finalising), state " .. tostring(s[1]))
+  end
+end
+function S.stemPoll()                                 -- twice a second: report progress, notice the end
+  local R = S.stem
+  if not R.active then return end
+  local r = S.stemCall(0, 0, 0)
+  if not r then return end
+  if r[1] == 0 then
+    R.active = false
+    log(string.format("stems: FINISHED %d s, %d KiB, %d silence frames inserted (host skips/dropped blocks), err=%d%s",
+      r[3], r[4], r[5], r[6], r[6] ~= 0 and (" (" .. tostring(R.errs[r[6]] or "?") .. ")") or ""))
+  elseif tick % 250 == 7 then
+    log(string.format("stems: running, %d tracks, %d s, %d KiB, %d silence frames", r[2], r[3], r[4], r[5]))
+  end
+end
+
+-- Dumps what the host said to the meter instances: tick 400 (the project load, captured since the library
+-- was loaded), then every 30 s (tick 1500, 3000, ...): the capture is cleared after each dump, so do ONE
+-- thing per 30 s window and write down the order (add a track with the meter, delete a track, move a
+-- track up/down, duplicate a track, save+reload). Files: /data/tmp/oxie16-vst-1.csv, -2.csv, ...
+function S.vstDiagTick()
+  if not (tick == 400 or (tick > 400 and tick % 1500 == 0 and tick <= 9000)) then return end
+  local paths = {
+    "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+    "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+  }
+  for _, pth in ipairs(paths) do
+    local ok, f = pcall(package.loadlib, pth, "oxie16_meter_vst")
+    if ok and type(f) == "function" then
+            local r = { f(2, 0, 0, 0, 0) }                    -- host traffic since the last dump
+      pcall(f, 3, 0, 0, 0, 0)                            -- snapshot of the host object behind resvd1/resvd2 of every instance
+      log("vstdiag: dump " .. tostring(r[2]) .. " (+ hostobj) written at tick " .. tick)
+      return
+    end
+  end
+  log("vstdiag: oxie16_meter_vst not found")
+end
+
 function S.HandleTimer()
   tick = tick + 1
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
-  if tick % 250 == 0 then pcall(projectTick) end               -- V159: project-ready gate + reload detection (re-arms the VOL A demand on a project switch)
+  if tick % 250 == 0 then pcall(projectTick) end
+  if tick % 25 == 7 then pcall(S.recPoll); pcall(S.stemPoll) end                  -- recorder test: end-of-recording watcher               -- V159: project-ready gate + reload detection (re-arms the VOL A demand on a project switch)
+  pcall(S.vstDiagTick)
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
     if CFG.debug and nsweepAt > -1000 and tick - nsweepAt > 50 then
@@ -1979,7 +2155,8 @@ function S.HandleTimer()
       elseif ok then
         log("meter: getPairs export missing: " .. tostring(f))
       else
-        log("meter: loadlib FAILED: " .. tostring(f))
+            log(string.format("recorder: start FAILED raw=%s,%s,%s,%s,%s (before: state %s)",
+      tostring(r[1]), tostring(r[2]), tostring(r[3]), tostring(r[4]), tostring(r[5]), tostring(s[1])))
       end
     end
     if meterPairs then
@@ -2537,6 +2714,7 @@ function S.HandleTimer()
       -- skipping the burst debounce and the re-arm for that generation.
       -- T.advAt (V131 instant verdict) likewise.
       T.seen, T.b, T.h, T.dh, T.seenAt, T.advAt = {}, {}, {}, {}, {}, {}
+      T.sig, T.chgSet = {}, {}                       -- V162: colour|name signature per normal track, slots whose track changed
       local TT = (type(mpc) == "table" and type(mpc.tracks) == "table") and mpc.tracks or {}
       T.TT = TT
       T.objName = function(t)
@@ -2574,7 +2752,7 @@ function S.HandleTimer()
           T.read = f
           local okA, fa = pcall(package.loadlib, pth, "oxie16_meter_assign")
           T.assign = (okA and type(fa) == "function") and fa or nil
-          log("track meter: registry loaded " .. pth)
+          log("track meter: registry loaded " .. pth); S.stemPath = pth
         end
       elseif not T.gaveUp then
         T.gaveUp = true
@@ -2634,6 +2812,16 @@ function S.HandleTimer()
             T.newTrk[#T.newTrk + 1] = i
           end
           if cv then tcol[i] = cv end
+          -- V162 RE-VERIFY: the host does not tell the plugin that a track moved, was deleted or renamed, so a change
+          -- of colour/name at a slot is the only signal. Collected here, processed below once the registry is read.
+          if cv ~= nil then
+            local nmv = T.trkName(i)
+            if nmv ~= nil then                         -- a failed read is never a change
+              local sg = tostring(cv) .. "|" .. nmv
+              if T.sig[i] ~= nil and T.sig[i] ~= sg then T.chgSet[i] = true; T.sigLast = tick end
+              T.sig[i] = sg
+            end
+          end
           if cv == nil and not T.colNo then
             T.colNo = true
             log("track meter: normalTracks Colour probe unavailable -- the new-track hint stays off (regular candidate pass)")
@@ -2708,6 +2896,30 @@ function S.HandleTimer()
           end
         end
         T.ms = msMap
+        -- V162 RE-VERIFY: ~1 s after the last change (a drag produces many), un-map every instance whose slot changed
+        -- and give the sweep those slots as its first guess. Never during a sweep round or a stem recording.
+        if next(T.chgSet) ~= nil and tick - (T.sigLast or tick) >= 50 and T.w == nil and not (S.stem and S.stem.active) then
+          local hint, n = {}, 0
+          for sl in pairs(T.chgSet) do hint[#hint + 1] = sl end
+          table.sort(hint)
+          for k = 0, 15 do
+            local rid = p[3 + k * 5]
+            local rs = p[6 + k * 5] or -1
+            if type(rid) == "number" and rid > 0 and rs >= 0 and rs <= 15 and T.chgSet[rs] then
+              if pcall(T.assign, rid, -1, 0) then
+                n = n + 1
+                tpv[rs], tpc[rs], tclip[rs] = nil, nil, nil        -- no stale VU on the old slot
+                if connected and cur == 13 then cc(rs, 9, 0) end
+                log(string.format("track meter: track %d changed (colour/name) -- instance %d un-mapped, re-checking", rs + 1, rid))
+              end
+            end
+          end
+          T.chgSet = {}
+          if n > 0 then
+            T.newTrk = hint
+            T.off, T.rounds, T.cool, T.waitLogged, T.frzLogged, T.forceFull = nil, 0, 0, nil, nil, nil
+          end
+        end
         -- a NEW unmapped id re-arms the machine: round budget and give-up
         -- state are per-id-generation, a fresh insert always gets 5 rounds.
         -- Never mid-sweep: a new instance appearing while a round runs
@@ -2951,7 +3163,7 @@ function S.HandleTimer()
               if allAdv then advanceWin() end
             end
           end
-        elseif unmapped > 0 and not T.off then
+        elseif unmapped > 0 and not T.off and not (S.stem and S.stem.active) then
           if not T.assign then
             T.off = true
             log("track meter: plugin has no assign export -- rebuild/deploy tools/meterinsert")

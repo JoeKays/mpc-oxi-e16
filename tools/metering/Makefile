@@ -19,7 +19,7 @@
 
 CC_HOST ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra -fPIC
-DEVFLAGS = $(CFLAGS) -fno-stack-protector
+DEVFLAGS = $(CFLAGS) -fno-stack-protector -pthread
 DOCKER  ?= docker
 
 all: aarch64

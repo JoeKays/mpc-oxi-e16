@@ -83,6 +83,9 @@ typedef struct {
 
 static Slot g_slots[MAXFDS];
 
+static void rec_on_close(Slot *s);
+static void rec_on_hw_params(Slot *s);
+
 static const char *pcm_prefix(void)
 {
     const char *p = getenv("OXIE16_PCM_PREFIX");
@@ -114,7 +117,7 @@ static Slot *slot_alloc(int fd, int playback)
 static void slot_free(int fd)
 {
     Slot *s = slot_for_fd(fd);
-    if (s) s->active = 0;
+    if (s) { rec_on_close(s); s->active = 0; }
 }
 
 static int is_pcm_path(const char *path)
@@ -135,6 +138,7 @@ static void on_hw_params(Slot *s, void *arg, int fd)
 {
     struct ox_snd_pcm_hw_params *hp = arg;
     if (!s) return;
+    rec_on_hw_params(s);
     s->rate = hp->intervals[OX_HW_PARAM_RATE - OX_HW_PARAM_FIRST_INTERVAL].min;
     uint32_t m = hp->masks[OX_HW_PARAM_FORMAT - OX_HW_PARAM_FIRST_MASK].bits[0];
     s->fmt = (m == 0) ? -1 : __builtin_ffs((int)m) - 1;   /* chosen single format */
@@ -165,7 +169,15 @@ static float samp_at(const unsigned char *p, int fmt)
         v = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
         if (v & 0x800000) v -= 0x1000000;
         return (float)v / 8388608.0f;
-    case OX_FMT_S24_LE:   /* 24 valid bits in the low three bytes of the slot */
+    case OX_FMT_S24_LE:   /* 24 valid bits in the low three bytes of the slot:
+                             read raw, then shift left 8 so bit 23 lands on bit 31 --
+                             restores full scale (a plain /2^31 reads 48.2 dB too quiet:
+                             2^24 max vs 2^31 full scale) AND the sign (the plain read
+                             sees the zero pad byte as the sign bits, never negative) */
+        u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+        v = (int32_t)(u << 8);
+        return (float)v / 2147483648.0f;
     case OX_FMT_S32_LE:
         u = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
             ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -474,6 +486,8 @@ static void dbg(const char *fmt, ...)
     dbg_raw(b, (size_t)n);
 }
 
+#include "oxie16_rec.h"
+
 #define OPEN_COMMON(flags)                                            \
     int mode = 0;                                                      \
     if (flags & (O_CREAT | O_TMPFILE)) {                               \
@@ -566,5 +580,8 @@ int ioctl(int fd, unsigned long req, ...)
         else if (req == OX_PCM_IOCTL_WRITEI_FRAMES)
             on_writei(s, arg, fd);
     }
-    return real_ioctl(fd, req, arg);
+    int ret = real_ioctl(fd, req, arg);
+    if (s && arg && ret == 0 && req == OX_PCM_IOCTL_WRITEI_FRAMES)
+        rec_after_writei(s, arg);
+    return ret;
 }
