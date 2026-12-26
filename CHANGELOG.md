@@ -1,5 +1,48 @@
 # Changelog
 
+## v1.6.0
+
+*(Released 26.12.2026. Bundles the internal v1.8.0 line.)*
+
+> Deploy ALL THREE sides: the signed MPC pair `OXIE16.lua` + `OXIE16.ini`,
+> the VST2 plugin `JoeKays - VST - OXIE16 Meter`, and the E16 scene
+> `script/e16mixer.lua`. The meter plugin MUST be on insert slot 4
+> (fourth from top) on every track/submix/return you want metered.
+
+### Added
+- **Stem recorder:** long-press any VOL B cell to record all metered
+  tracks as individual FLAC files (24-bit, one per instance) to
+  `/nvme/MPC Documents/Recordings/`. Filenames include full MPC track
+  names (e.g. `trk01_Drums.flac`, `sub1_Main Submix.flac`).
+- **Master recorder:** long-press VOL B output cells (12–15) to record
+  all 4 output pairs simultaneously as FLAC.
+- **REC labels:** VOL B output cells show REC1/REC3/REC5/REC7 during
+  recording.
+- **T/M/TM title indicator:** scene title shows recording state on all
+  pages.
+- **White LED knob-position indicator:** always visible on VOL cells
+  with signal, drawn on top of the meter bar.
+
+### Changed
+- **Long press fires immediately** at 500 ms hold (tick 25), no longer
+  waits for encoder release.
+- **Slot scheme decoupled from E16 hardware:** supports up to 128
+  normal tracks, 8 submixes, 4 returns (was limited to 16 tracks).
+- **Meter registry expanded to 48 instances** (was 16, then 32).
+  Supports 32 tracks + 8 submixes + 4 returns + monitor return.
+- **Track names come from C-side host walk**, not Lua file I/O (the
+  MPC Lua sandbox has no `io`/`os` modules).
+- **Track mapping uses direct pointer following** at Program+0xa30
+  instead of memory scan (eliminates false positives).
+- **Rank-based disambiguation** for owner vs strip path.
+- **normalTracks 1-indexed:** auto-detects base index so trk01 maps
+  to the first track.
+
+### Fixed
+- Epoch seen-mask uses kMax bits (48 of 64), preventing corruption of
+  the cycle counter when more than 16 instances are active.
+- Empty VOL cells (colour 0,0,0) show no LED at all.
+
 ## v1.5.0
 
 *(Released 13.12.2026. Bundles the internal v1.7.0 line.)*
