@@ -35,22 +35,15 @@
   track's Volume (the insert sits pre-fader, device-verified) and
   shows silence on Mute. An insert clip at 0 dBFS flashes as an
   internal-track clip, distinct from the output-pair clip.
-- **The auto-sync maps insert instances to tracks with no user
-  ritual and no lasting artefacts:** a registry read every tick, a
-  per-candidate 200 ms insert bypass (any other insert on a swept
-  track blips briefly once per sync round), exact occupancy
-  pruning, and a burst debounce that waits ~3 s while a project
-  loads its inserts. Unnamed tracks get a verified temporary name
-  for the sweep (SetName, with a commit beat; failures logged
-  once per round), fresh instances retry fast (V130) and a fresh
-  processing instance maps in the FIRST window (V131, ~0.5 s) —
-  field-verified in a 28-slot project where every insert mapped,
-  including one added to a muted track while playing. Slots: 0–15
-  normal tracks, 16–23 submixes, 24–27 returns; output masters are
-  never swept (by design) and the give-up message says so. The
-  manual escape hatch: select the preset **"Meter N"** on the
-  instance in track N (rides in the plugin chunk, survives a
-  project reload).
+- **Automatic insert mapping without touching the project:** the meter
+  plugin follows the MPC's own objects from each track (and submix/return
+  channel) to its insert instance and reports the track name; the script
+  matches it against the current names and stores the slot in the meter
+  registry. The scan runs in the background, so the MPC UI does not stall.
+  No insert is bypassed or muted, no track is renamed, no audio is needed.
+  Slots: 0–15 normal tracks, 16–23 submixes, 24–27 returns; outputs
+  keep their pair meter. Manual escape hatch: the preset **"Meter N"** on
+  the instance in track N (survives a project reload).
 - **E16-side bar rendering (v1.7.0 scene): the meter bar's LEDs 1–10
   burn in the track's OWN colour** (a yellow track's bar stays
   yellow), and when the track itself is yellow the scale's yellow

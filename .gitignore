@@ -15,6 +15,7 @@ old/
 lua-5.4.0_Win64_bin/
 MPC-from-image
 E16Mixer.oxie16
+results/
 
 # Local build wrapper (machine-specific paths, local-only)
 build_sign.sh

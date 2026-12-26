@@ -31,8 +31,6 @@ local CFG = {
   timerMs = 20,
   meterVU = true,          -- M2: send per-cell VU as CC 9 on the cell's channel while the E16 shows a VOL page (v1.7.0: VOL A track VU too; the scene draws the meter bar)
   clipAt = 0.999,          -- M2: a pair peak at/above this reads 0 dBFS -> arm the cell's red clip flash (CC 96..98, 500 ms)
-  miProbe = false,         -- dev probe (per-track VU groundwork, device-green):
-  -- flip to true to re-run the one-shot form/sweep/preset discovery; the production TRACK METER block below it is independent of this flag
   -- "Insert Effect Parameter Edit" is not a transient modal but the plugin's
   -- own parameter view: it STAYS open while the user edits, and with it
   -- blocked every E16 turn on a plugin page was dead (journal:
@@ -130,12 +128,8 @@ local lastBlocks = -1                                    -- MASTER METER: stream
 local meterLoaded, meterPairs = false, nil               -- MASTER METER: lazy-loaded meter.so bridge (oxie16_getPairs)
 local clipAt = {}                                        -- MASTER METER: tick of the last 0 dBFS clip per device pair (flash arm window)
 local lastFb, fbAt = -1, -1000                           -- MASTER METER: last-sent clip bitmap + its tick (change-triggered, 10-tick heal while clipping)
-local tpv, tpc, tclip = {}, {}, {}                       -- TRACK METER (v1.7.0): smoothed PRE-fader insert peak / last-sent 7-bit VU / clip-arm tick, per VOL A cell 0..15 (= normalTracks index)
-local tmut = {}                                          -- TRACK METER: per-track mute cache (refreshed twice a second on VOL A; the VOL pages carry no per-tick Mute reads)
-local spv, spc, smut = {}, {}, {}                         -- TRACK METER (v1.7.0): submix/return insert VU on VOL B cells 0..11: smoothed PRE-fader peak / last-sent 7-bit / mute cache
-local tvol, smvol = {}, {}                                -- TRACK METER: fader-position caches 0..1 (tvol 0..15 normalTracks, smvol 0..11 submix/return),
--- refreshed twice a second page-independently (last[] only carries Volume on the VOL pages)
-local tcol = {}                                           -- TRACK METER: normal-track colour snapshot (feeds the new-track hint, see the candidate build)
+-- TRACK METER: group per-slot VU, mute and fader caches under one local to stay below the MPC chunk-local limit.
+local TVU = { tpv = {}, tpc = {}, tclip = {}, tmut = {}, spv = {}, spc = {}, smut = {}, tvol = {}, smvol = {} }
 local function faderGain(v)                               -- TRACK METER: MPC fader law = the scene text() twin: dB = 40 log10(v) + 6,
 -- so the linear gain is ~ 2*v*v (0 dB at ~71 % fader, +6 dB at the top).
 -- v is the FADER POSITION, not a linear gain -- reading it as a linear gain runs up to 6 dB too quiet (device-verified)
@@ -2057,7 +2051,6 @@ function S.stemToggle()
   local s = S.stemCall(0, 0, 0)
   if not s then return end
   if s[1] == 0 then
-    if S.tmi and S.tmi.w then log("stems: the auto-sync sweep is running, try again in a moment") return end
     local r = S.stemCall(1, 0, R.fmt)
     if not r then return end
     if r[1] == 1 or r[1] == 2 then
@@ -2088,34 +2081,11 @@ function S.stemPoll()                                 -- twice a second: report 
   end
 end
 
--- Dumps what the host said to the meter instances: tick 400 (the project load, captured since the library
--- was loaded), then every 30 s (tick 1500, 3000, ...): the capture is cleared after each dump, so do ONE
--- thing per 30 s window and write down the order (add a track with the meter, delete a track, move a
--- track up/down, duplicate a track, save+reload). Files: /data/tmp/oxie16-vst-1.csv, -2.csv, ...
-function S.vstDiagTick()
-  if not (tick == 400 or (tick > 400 and tick % 1500 == 0 and tick <= 9000)) then return end
-  local paths = {
-    "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-    "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-  }
-  for _, pth in ipairs(paths) do
-    local ok, f = pcall(package.loadlib, pth, "oxie16_meter_vst")
-    if ok and type(f) == "function" then
-            local r = { f(2, 0, 0, 0, 0) }                    -- host traffic since the last dump
-      pcall(f, 3, 0, 0, 0, 0)                            -- snapshot of the host object behind resvd1/resvd2 of every instance
-      log("vstdiag: dump " .. tostring(r[2]) .. " (+ hostobj) written at tick " .. tick)
-      return
-    end
-  end
-  log("vstdiag: oxie16_meter_vst not found")
-end
-
 function S.HandleTimer()
   tick = tick + 1
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
   if tick % 250 == 0 then pcall(projectTick) end
   if tick % 25 == 7 then pcall(S.recPoll); pcall(S.stemPoll) end                  -- recorder test: end-of-recording watcher               -- V159: project-ready gate + reload detection (re-arms the VOL A demand on a project switch)
-  pcall(S.vstDiagTick)
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
     if CFG.debug and nsweepAt > -1000 and tick - nsweepAt > 50 then
@@ -2195,7 +2165,7 @@ function S.HandleTimer()
               -- v1.7.0: a submix/return insert clip (pre-fader, at/above
               -- CFG.clipAt) arms VOL B cell k the same way -- one bitmap,
               -- one sender, both sources
-              if k <= 11 and spv[k] ~= nil and tick - (tclip[k + 16] or -1000) < 25 then fb = fb | (1 << k) end
+              if k <= 11 and TVU.spv[k] ~= nil and tick - (TVU.tclip[k + 16] or -1000) < 25 then fb = fb | (1 << k) end
             end
             if #cand > 1 then                        -- biggest change first: the eye follows the loudest bus
               table.sort(cand, function(a, b) return a[3] > b[3] end)
@@ -2225,496 +2195,20 @@ function S.HandleTimer()
       end)
       if not mok and tick % 125 == 0 then log("meter error: " .. tostring(err)) end
     end
-    -- METERINSERT PROBE (CFG.miProbe, dev): groundwork for per-track VU via the
-    -- "OXIE16 Meter" VST2 insert (tools/meterinsert in the repo). Reads the
-    -- plugin's shared registry via package.loadlib on the plugin .so (the same
-    -- in-place bridge contract as meter.so), then ONE-SHOT answers the open
-    -- device questions in a single deploy:
-    --   * loadlib on the plugin path + the magic contract,
-    --   * 2 instances -> 2 registry ids (the host dlopens the .so once,
-    --     all instances share the globals),
-    --   * call-form discovery: the flat mpc.tracks functions take the track
-    --     NAME, not an index (open-mpc COMMUNITY C13; the bindings throw the
-    --     offending argument: SetInsertEnabled(0,false) -> error(false)),
-    --     SetCurrentTrack takes the global index (C7). The forms phase tries
-    --     name/index/obj forms and keeps only those a Get round-trip or
-    --     currentTrack.Index verifies,
-    --   * the per-track sweep: FROZEN (process() stops) or SILENCED (blocks
-    --     tick but the signal stops) maps registry id -> track; insert bypass
-    --     via SetInsertEnabled(name,...) if a form validates, else a
-    --     SetMute fallback (peak-based: it holds for audio, 30 s cap),
-    --   * oxie16_meter_assign round-trip,
-    --   * the preset-name scan fallback (SetCurrentTrack + GetPluginPresetName;
-    --     visibly flickers the track selection, hence probe-only),
-    --   * and independently of all Lua APIs: a "Meter N" preset selected on
-    --     the instance in track N makes the plugin write its registry slot
-    --     itself (see tools/meterinsert -- the manual fallback marker).
-    -- A wrong magic (e.g. the arm32 build on a 32-bit MPC) leaves the slots
-    -- untouched and shows up as "read bad" -- the registry is then simply
-    -- unavailable. Keep the sequence PLAYING during the sweep: an idle or
-    -- stopped track's inserts stop processing and look frozen either way,
-    -- so it cannot be mapped. The VOL A production integration follows
-    -- once this probe is green.
-    if CFG.miProbe then
-      local M = S.mi or { reg = {}, phase = "load", swT = 0 }
-      S.mi = M
-      if not M.read and tick % 25 == 0 then
-        M.pi = (M.pi or 0) + 1
-        local paths = {
-          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-          "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
-        }
-        local pth = paths[M.pi]
-        if pth then
-          local ok, f = pcall(package.loadlib, pth, "oxie16_meter_read")
-          if ok and type(f) == "function" then
-            M.read = f
-            local okA, fa = pcall(package.loadlib, pth, "oxie16_meter_assign")
-            M.assign = (okA and type(fa) == "function") and fa or nil
-            log("mi probe: loaded " .. pth .. (M.assign and " (+assign)" or " (NO assign export)"))
-          else
-            log("mi probe: " .. pth .. " -> " .. tostring(f))
-          end
-        elseif not M.gaveUp then
-          M.gaveUp = true
-          log("mi probe: no candidate path worked -- copy 'JoeKays - VST - OXIE16 Meter' into a drive's 'VST2 Plugins' folder and check the real device path")
-        end
-      end
-      local function miread()
-        -- 82 int slots (2 + 16*5): magic, count, then per instance
-        -- id, blocks, peak x1e6 (max since last read), slot, reserved
-        local ok, p = pcall(function() return {
-          M.read(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
-        } end)
-        if not ok or type(p) ~= "table" then return nil, tostring(p) end
-        if p[1] == 0x4F584D31 then return p end
-        -- p1=nil means NO results came back (return-count bug); p1=0 means
-        -- the C frame validation refused and the args came back verbatim
-        return nil, ("p1=" .. tostring(p[1]) .. " p2=" .. tostring(p[2]) .. " p3=" .. tostring(p[3]))
-      end
-      local function mistatus(p)
-        local n = p[2] or 0
-        local parts = {}
-        for i = 0, 15 do
-          local id = p[3 + i * 5]
-          if type(id) == "number" and id > 0 then
-            local blocks = p[4 + i * 5] or 0
-            local d = blocks - (M.reg[id] or blocks)
-            M.reg[id] = blocks
-            parts[#parts + 1] = string.format("id%d b%d(d%d) pk%.2f s%d", id, blocks, d, (p[5 + i * 5] or 0) / 1e6, p[6 + i * 5] or -1)
-          end
-        end
-        return n, table.concat(parts, " | ")
-      end
-      if M.read and M.phase == "load" then
-        M.phase = "watch"
-        log("mi probe: watching the registry; insert OXIE16 Meter on 1-2 tracks and play audio (sweep starts 15 s after the first instance appears)")
-      end
-      if (M.phase == "watch" or M.phase == "done") and tick % 25 == 0 then
-        local p, why = miread()
-        if p then
-          local n, line = mistatus(p)
-          for i = 0, 15 do
-            local q = p[5 + i * 5] or 0
-            if q > 50000 then M.sigAt = tick end   -- signal seen (feeds the mute-sweep gate)
-          end
-          if tick % 125 == 0 then log("mi probe: n=" .. n .. " " .. line) end
-          if M.phase == "watch" then
-            if n > 0 and not M.seenAt then
-              M.seenAt = tick
-              log("mi probe: first instance seen -- sweep in 15 s, KEEP AUDIO RUNNING on the metered track(s)")
-            end
-            if M.seenAt and tick - M.seenAt >= 750 then
-              M.phase = "forms"
-              log("mi probe: call-form discovery next (Help, Get/SetInsertEnabled variants, SetCurrentTrack variants)")
-            end
-          end
-        elseif tick % 125 == 0 then
-          log("mi probe: read bad: " .. tostring(why))
-        end
-      elseif M.phase == "forms" then
-        -- One-tick call-form discovery, v4. open-mpc/COMMUNITY C13 is the
-        -- key: the flat mpc.tracks Get*/Set* functions take the track NAME,
-        -- not an index -- a binding handed a wrong argument THROWS that
-        -- argument (our device-proven error(false)/error(0) were the name
-        -- slots receiving a number/boolean). SetCurrentTrack takes the
-        -- GLOBAL index and returns nothing (C7). Name forms first, index
-        -- forms as long shots; a Set form counts only when a Get reads the
-        -- flipped state back. Everything lands as "forms:" lines.
-        M.phase = "sweep"
-        local TT = (type(mpc) == "table" and type(mpc.tracks) == "table") and mpc.tracks or {}
-        local function tl(desc, f)
-          local ok, r1, r2, r3 = pcall(f)
-          log("mi probe: forms: " .. desc .. " -> ok=" .. tostring(ok)
-            .. " r1=" .. tostring(r1) .. "/" .. type(r1)
-            .. " r2=" .. tostring(r2) .. "/" .. type(r2)
-            .. " r3=" .. tostring(r3) .. "/" .. type(r3))
-          return ok, r1, r2, r3
-        end
-        local function trkName(i)
-          -- the Name property is a PROPERTY OBJECT (the string lives at
-          -- .value, open-mpc C13 "currentTrack.Name.value"); plain .Name
-          -- reads nil-ish on device. GetName() is the method fallback.
-          local ok, r = pcall(function()
-            return TT.normalTracks and TT.normalTracks[i] and TT.normalTracks[i].Name and TT.normalTracks[i].Name.value
-          end)
-          if ok and type(r) == "string" then return r end
-          local t = TT.normalTracks and TT.normalTracks[i]
-          if type(t) == "table" then
-            local okg, g = callm(t, "GetName")
-            if okg and type(g) == "string" then return g end
-          end
-          return nil
-        end
-        local function setTrkName(i, n)
-          local t = TT.normalTracks and TT.normalTracks[i]
-          if type(t) ~= "table" then return false end
-          local ok = callm(t, "SetName", n)
-          if not ok then pcall(function() TT.normalTracks[i].Name = n end) end
-          return ok
-        end
-        M.trkName, M.setTrkName = trkName, setTrkName
-        local function curIdx()
-          local ok, r = pcall(function() return TT.currentTrack and TT.currentTrack.Index end)
-          if ok and type(r) == "number" then return r end
-          return nil
-        end
-        tl("GetCurrentTrackName()", function() return TT.GetCurrentTrackName() end)
-        -- SetName round-trip on track 0 (the name forms need addressable
-        -- tracks; a fully unnamed project gets a temporary name here)
-        local n0old = trkName(0) or ""
-        tl("SetName(0,\"OX16F\")", function() return setTrkName(0, "OX16F") end)
-        tl("track0 Name after SetName", function() return trkName(0) end)
-        local nm0, nm0i = trkName(0), 0
-        if not nm0 or #nm0 == 0 then
-          for i = 0, 15 do
-            local n = trkName(i)
-            if n and #n > 0 then nm0, nm0i = n, i break end
-          end
-        end
-        if not nm0 or #nm0 == 0 then
-          setTrkName(1, "OX16 t2")                  -- last resort: name track 2
-          nm0, nm0i = trkName(1), 1
-        end
-        log("mi probe: forms: name source track " .. (nm0i + 1) .. " = " .. tostring(nm0))
-        local nl = {}
-        for i = 0, 15 do nl[#nl + 1] = trkName(i) or "?" end
-        log("mi probe: forms: names: " .. table.concat(nl, " | "))
-        M.TT = TT
-
-        -- SetInsertEnabled ladder, name forms first (C13): nm2 (name,en),
-        -- nm3 (name,slot,en), then the index long shots. A form is kept
-        -- ONLY if the Get side reads false then true back.
-        local function insForm(kind, ti, nm, slot)
-          local function sf(t, en)
-            if kind == "nm2" then return TT.SetInsertEnabled((trkName(t) or ""), en) end
-            if kind == "nm3" then return TT.SetInsertEnabled((trkName(t) or ""), slot, en) end
-            if kind == "idx3" then return TT.SetInsertEnabled(t, slot, en) end
-            return TT.SetInsertEnabled(t, en)
-          end
-          local function gf()
-            if kind == "nm2" then return TT.GetInsertEnabled(nm) end
-            if kind == "nm3" then return TT.GetInsertEnabled(nm, slot) end
-            if kind == "idx3" then return TT.GetInsertEnabled(ti, slot) end
-            return TT.GetInsertEnabled(ti)
-          end
-          local okD, dErr = pcall(function() return sf(ti, false) end)
-          local okG1, g1 = pcall(gf)
-          local okE, eErr = pcall(function() return sf(ti, true) end)
-          local okG2, g2 = pcall(gf)
-          local kd = (kind == "nm3" or kind == "idx3") and (kind .. "(" .. slot .. ")") or kind
-          log("mi probe: forms: ins " .. kd
-            .. " setOff=" .. tostring(okD)
-            .. (okD and "" or (" err=" .. tostring(dErr) .. "/" .. type(dErr)))
-            .. " get=" .. (okG1 and tostring(g1) or "ERR")
-            .. " setOn=" .. tostring(okE)
-            .. (okE and "" or (" err=" .. tostring(eErr) .. "/" .. type(eErr)))
-            .. " get=" .. (okG2 and tostring(g2) or "ERR"))
-          if okD and okE and okG1 and okG2 and g1 == false and g2 == true then
-            M.setInsKind = kind
-            if kind == "nm2" or kind == "idx2" then
-              M.setIns = sf                    -- whole-chain toggle, any slot covered
-            else
-              -- per-slot form: the meter can sit in ANY of the 4 insert
-              -- slots, so the sweep toggles all four per window (each
-              -- pcall-guarded; only the validated slot is guaranteed real)
-              M.setIns = function(t, en)
-                for s = 0, 3 do
-                  if kind == "nm3" then
-                    pcall(TT.SetInsertEnabled, (trkName(t) or ""), s, en)
-                  else
-                    pcall(TT.SetInsertEnabled, t, s, en)
-                  end
-                end
-              end
-            end
-            return true
-          end
-          return false
-        end
-        local insOK = (nm0 and #nm0 > 0) and insForm("nm2", nm0i, nm0)
-        if not insOK and nm0 and #nm0 > 0 then insOK = insForm("nm3", nm0i, nm0, 0) end
-        if not insOK and nm0 and #nm0 > 0 then insOK = insForm("nm3", nm0i, nm0, 1) end
-        if not insOK then insOK = insForm("idx3", 0, nil, 0) end
-        if not insOK then insOK = insForm("idx3", 0, nil, 1) end
-        if not insOK then insOK = insForm("idx2", 0, nil) end
-        if not insOK then
-          -- every form failed: at least undo whatever a garbage-args call
-          -- may have switched off on track 0 (both arities, best effort)
-          pcall(function() return TT.SetInsertEnabled(0, 0, true) end)
-          pcall(function() return TT.SetInsertEnabled(0, true) end)
-        end
-        -- SetCurrentTrack: the C7 global-index form threw tostring(arg) on
-        -- device, so like every flat tracks function it may want the NAME
-        -- here after all. Name form first, num (C7) and obj as fallbacks;
-        -- GetCurrentTrackName() is the validator (device-proven, the
-        -- currentTrack.Index property read nil)
-        local i0 = curIdx()
-        M.homeIdx = i0
-        local function curName()
-          local ok, r = pcall(function() return TT.GetCurrentTrackName() end)
-          if ok and type(r) == "string" then return r end
-          return nil
-        end
-        local c0 = curName()
-        M.homeName = c0
-        log("mi probe: forms: currentTrack.Index=" .. tostring(i0) .. " Name=" .. tostring(c0))
-        if M.homeName and TT.SetCurrentTrack then
-          pcall(function() return TT.SetCurrentTrack(M.homeName) end)
-        end
-        -- the preset reader for the scan (bound-method vs self form)
-        local ct = TT.currentTrack
-        if type(ct) == "table" and type(ct.GetPluginPresetName) == "function" then
-          local okP, rP = tl("ct.GetPluginPresetName()", function() return TT.currentTrack.GetPluginPresetName() end)
-          if okP and type(rP) == "string" then
-            M.preset = function()
-              local o, r = pcall(TT.currentTrack.GetPluginPresetName)
-              return o and r or ("ERR " .. tostring(r))
-            end
-          else
-            local okP2, rP2 = tl("ct.GetPluginPresetName(ct)", function() return TT.currentTrack.GetPluginPresetName(TT.currentTrack) end)
-            if okP2 and type(rP2) == "string" then
-              M.preset = function()
-                local o, r = pcall(TT.currentTrack.GetPluginPresetName, TT.currentTrack)
-                return o and r or ("ERR " .. tostring(r))
-              end
-            end
-          end
-        end
-        tl("currentTrack.Next()", function() return TT.currentTrack and TT.currentTrack.Next() end)
-        if M.homeName and TT.SetCurrentTrack then
-          pcall(function() return TT.SetCurrentTrack(M.homeName) end)
-        end
-        -- undo the forms-phase renames (the sweep re-names per track as needed)
-        if trkName(0) ~= n0old then setTrkName(0, n0old) end
-        if nm0i == 1 and trkName(1) == "OX16 t2" then setTrkName(1, "") end
-        log("mi probe: forms done: setIns=" .. (M.setIns and (M.setInsKind or "?") or "NO")
-          .. " setCur=" .. (M.setCur and "yes" or "NO")
-          .. " preset=" .. (M.preset and "yes" or "NO"))
-      elseif M.phase == "sweep" then
-        if not M.sweepMode then
-          M.sweepMode = M.setIns and "insert" or "mute"
-          log("mi probe: SWEEP start (16 tracks, ~0.5 s each) via "
-            .. (M.sweepMode == "insert" and "insert bypass (FROZEN = process() stops or trickles: d<=20 vs ~190/500 ms healthy; " ..
-            "SILENCED = blocks tick but the signal stops; keep the sequence PLAYING, an idle track freezes either way)"
-              or "SetMute FALLBACK (no SetInsertEnabled form worked) -- PLAY AUDIO on the metered tracks, verdicts are peak-based"))
-        end
-        if M.sweepMode == "mute" and not M.sigAt then
-          -- peak-based verdicts need signal: hold the sweep until some
-          -- instance peaks (the watch phase feeds M.sigAt too), 30 s cap
-          if not M.sigWait then
-            M.sigWait = tick + 1500
-            log("mi probe: SetMute sweep holds for audio -- PLAY something on the metered tracks (up to 30 s)")
-          end
-          if tick % 25 == 0 then
-            local p = miread()
-            if p then
-              for i = 0, 15 do
-                if (p[5 + i * 5] or 0) > 50000 then M.sigAt = tick end
-              end
-            end
-          end
-          if tick >= (M.sigWait or 0) then
-            M.sigAt = tick
-            log("mi probe: no audio for 30 s -- sweep runs anyway, verdicts may all stay 'ticking'")
-          end
-        elseif M.swWait == nil then
-          -- "before" snapshot, then take the track out of the chain
-          local p = miread()
-          M.swBefore = {}
-          if p then
-            for i = 0, 15 do
-              local id = p[3 + i * 5]
-              if type(id) == "number" and id > 0 then
-                M.swBefore[id] = { b = p[4 + i * 5] or 0, pk = (p[5 + i * 5] or 0) / 1e6 }
-              end
-            end
-          end
-          local ok = false
-          if M.sweepMode == "insert" then
-            M.swTempName = false
-            if (M.setInsKind == "nm2" or M.setInsKind == "nm3")
-              and #((M.trkName and M.trkName(M.swT)) or "") == 0 then
-              M.swTempName = true                 -- name-based API: give this
-              if M.setTrkName then M.setTrkName(M.swT, "OX16 t" .. (M.swT + 1)) end
-            end
-            local okX, errX = pcall(M.setIns, M.swT, false)
-            ok = okX
-            if not okX then log("mi probe: setIns(" .. M.swT .. ",false) failed: " .. tostring(errX)) end
-          else
-            local tobj
-            pcall(function() tobj = mpc.tracks.normalTracks and mpc.tracks.normalTracks[M.swT] end)
-            M.swMute = nil
-            if type(tobj) == "table" then
-              local okM, m0 = callm(tobj, "GetMute")
-              if okM then M.swMute = m0 end
-              ok = callm(tobj, "SetMute", true)
-            end
-            if not ok then log("mi probe: SetMute(" .. M.swT .. ") failed") end
-          end
-          if ok then
-            M.swWait = 25                 -- 500 ms measurement window
-          else
-            if M.swTempName and M.setTrkName then M.setTrkName(M.swT, "") end
-            M.swT = M.swT + 1
-            if M.swT > 15 then M.phase = "scan" end
-          end
-        elseif M.swWait > 0 then
-          M.swWait = M.swWait - 1
-          if M.swWait == 0 then
-            M.swWait = nil
-            local p = miread()
-            local parts = {}
-            if p then
-              for i = 0, 15 do
-                local id = p[3 + i * 5]
-                if type(id) == "number" and id > 0 then
-                  local b = p[4 + i * 5] or 0
-                  local pk = (p[5 + i * 5] or 0) / 1e6
-                  local bf = M.swBefore[id]
-                  local d = bf and (b - bf.b) or -1
-                  local verdict
-                  if bf and d <= 20 then
-                    -- d0 = full stop; small d = the host trickles the
-                    -- bypassed chain (device: d4 per 500 ms vs ~190
-                    -- healthy). An idle/stopped sequence looks the same,
-                    -- hence the "keep PLAYING" rule and the other ids as
-                    -- the baseline in the same log line.
-                    verdict = "FROZEN(d" .. d .. ")"
-                  elseif bf and bf.pk > 0.05 and pk <= 0.01 then
-                    verdict = "SILENCED"                  -- still processing, but no signal reaches it
-                  else
-                    verdict = "ticking"
-                  end
-                  if verdict ~= "ticking" and M.assign then
-                    -- 3 args required: the bridge validates top-func ==
-                    -- 16*(3+1) and refuses (nil,nil,nil, the 12.12. d5 run)
-                    -- with fewer arg slots than result slots.
-                    local _, s1, s2, s3 = pcall(M.assign, id, M.swT, 0)
-                    parts[#parts + 1] = string.format("id%d %s b=%d pk%.2f assign(%d)->%s,%s,%s",
-                      id, verdict, b, pk, M.swT, tostring(s1), tostring(s2), tostring(s3))
-                  else
-                    parts[#parts + 1] = string.format("id%d %s d%d pk%.2f", id, verdict, d, pk)
-                  end
-                end
-              end
-            end
-            log("mi probe: track " .. (M.swT + 1) .. ": " .. (#parts > 0 and table.concat(parts, " | ") or "no instance"))
-            if M.sweepMode == "insert" then
-              pcall(M.setIns, M.swT, true)
-              if M.swTempName and M.setTrkName then M.setTrkName(M.swT, "") end
-            else
-              pcall(function()
-                local tobj = mpc.tracks.normalTracks and mpc.tracks.normalTracks[M.swT]
-                if type(tobj) == "table" then callm(tobj, "SetMute", M.swMute == true) end
-              end)
-            end
-            M.swT = M.swT + 1
-            if M.swT > 15 then
-              M.phase = "scan"
-              log("mi probe: sweep done; preset scan next" .. (M.setCur and "" or " (SKIPPED: no working SetCurrentTrack form)"))
-            end
-          end
-        end
-      elseif M.phase == "scan" then
-        M.phase = "done"
-        if not M.setCur or not M.preset then
-          log("mi probe: preset scan skipped (" .. (M.setCur and "no preset reader" or "no working SetCurrentTrack form") .. ")")
-        else
-          for i = 0, 15 do
-            local tn = (M.trkName and M.trkName(i)) or ""
-            local tempN = #tn == 0
-            if tempN and M.setTrkName then M.setTrkName(i, "OX16 t" .. (i + 1)) end
-            local okS = pcall(M.setCur, i)
-            local pn = okS and M.preset() or "SWITCH ERR"
-            if tempN and M.setTrkName then M.setTrkName(i, "") end
-            log(string.format("mi probe: track %d [%s] preset=%q", i + 1, tn ~= "" and tn or ("t" .. (i + 1)), tostring(pn)))
-          end
-          if M.homeName and M.TT then
-            pcall(function() return M.TT.SetCurrentTrack(M.homeName) end)
-          end
-        end
-        log("mi probe: FINISHED (registry watch continues below the VU status lines)")
-      end
-    end
-    -- TRACK METER (v1.7.0): per-track VU on VOL A via the "OXIE16 Meter" VST2
-    -- insert (tools/meterinsert), the production pay-off of the probe above.
-    -- The plugin feeds a shared registry (id, blocks, peak x1e6 = max since
-    -- the last read, assigned track slot); this block
-    --   * reads it every tick (the same in-place bridge contract as
-    --     meter.so: 82 integer args ARE the result slots; a frame refusal
-    --     hands the args back verbatim, p[1] = 0 = wrong magic),
-    --   * AUTO-SYNC: an instance with slot -1 is unmapped. When one appears
-    --     AND audio flowed through any instance in the last 10 s, a
-    --     16-window insert-bypass sweep runs (the probe's device-proven
-    --     method: SetInsertEnabled(name, slot, false) dries process() from
-    --     ~220 to <=20 blocks per 500 ms) and confirms each id with
-    --     oxie16_meter_assign(id, track, 0) -- the third arg is a MANDATORY
-    --     placeholder: results are the arg slots, 2 args = frame refusal =
-    --     nil,nil,nil. The meter is a passthrough, so
-    --     bypassing IT is inaudible -- but the sweep toggles insert slots
-    --     0..3 blindly, so any OTHER insert effect on a swept track blips
-    --     for 500 ms, once per project load (the mapping lives in the
-    --     plugin's RAM registry and does not survive a reload; a
-    --     setProgram-based variant could make it durable, tools/meterinsert).
-    --   * sends per-track VU as CC 9 on the track's channel while the E16
-    --     shows VOL A (page 13), with the VOL B ring scale (v1.6.1: -60 dB
-    --     floor, 0 dBFS = the full ring) and clip flash (CC 96..98). The
-    --     insert peak is PRE-fader: the effective level folds in the track's
-    --     Volume via faderGain (the MPC fader law: dB = 40 log10(v) + 6,
-    --     gain ~ 2*v*v) from the page-independent fader cache (refreshed
-    --     twice a second); clip arms POST-fader; a Mute reads 0 (cached
-    --     twice a second).
-    --   * MASTER TRACKS (v1.7.0): the sweep extends to submixes (sweep
-    --     index 16..23 = VOL B cells 0..7) and returns (24..27 = cells
-    --     8..11) IFF the name-based SetInsertEnabled form round-trips on a
-    --     submix/return too (only normalTracks are device-proven; a
-    --     refusal leaves the VOL B cells 0-11 dark, nothing degrades).
-    --     Master tracks are never temp-named -- an unnamed one is skipped.
-    --     The assign slot IS the sweep index; on VOL B the outputs (cells
-    --     12-15) keep their master meter.so pair VU, submixes/returns get
-    --     their insert VU, one clip bitmap for both sources.
-    -- A window only assigns when EXACTLY ONE unmapped id froze AND it was
-    -- healthy before the bypass (>= 50 blocks in the previous 500 ms) -- an
-    -- idle track's inserts freeze anyway and must never win a mapping. No
-    -- registry, no assign export or no validated SetInsertEnabled form just
-    -- means no track VU; nothing else degrades. Keep the sequence playing
-    -- while inserting meters: an idle track cannot be mapped, it stays
-    -- unmapped (and the sweep keeps retrying, 5 rounds then quiet) until it
-    -- makes sound.
+    -- TRACK METER: the VST insert publishes instance IDs and peaks in a shared
+    -- registry. Lazy Cmd10 follows the host's own track objects, matches the track
+    -- name against the current MPC track list, then stores the resulting
+    -- instance -> track-slot relation with oxie16_meter_assign. Mapping never
+    -- changes insert enable, mute or track-name state. Name changes are checked
+    -- twice a second so moves/renames update the slot assignment. The VU path
+    -- below remains pre-fader and sends CC 9 on VOL A (normal tracks) or VOL B
+    -- (submixes/returns); output masters keep their existing meter.so path.
     local T = S.tmi or {}
     S.tmi = T
     if not T.prepped then
       T.prepped = true
-      -- T.seenAt (V127 frozen-insert diagnosis) MUST be in this tuple: the
-      -- new-id write indexes it unguarded, and an uninitialized table threw
-      -- a one-shot "timer error: attempt to index a nil value (field
-      -- 'seenAt')" per fresh instance on the device --
-      -- skipping the burst debounce and the re-arm for that generation.
-      -- T.advAt (V131 instant verdict) likewise.
-      T.seen, T.b, T.h, T.dh, T.seenAt, T.advAt = {}, {}, {}, {}, {}, {}
-      T.sig, T.chgSet = {}, {}                       -- V162: colour|name signature per normal track, slots whose track changed
+      T.b, T.ids, T.lastSlot = {}, {}, {}
+      T.slotNames = {}
       local TT = (type(mpc) == "table" and type(mpc.tracks) == "table") and mpc.tracks or {}
       T.TT = TT
       T.objName = function(t)
@@ -2730,12 +2224,31 @@ function S.HandleTimer()
       T.trkName = function(i)
         return T.objName(TT.normalTracks and TT.normalTracks[i])
       end
-      T.setTrkName = function(i, n)
-        local t = TT.normalTracks and TT.normalTracks[i]
-        if type(t) ~= "table" then return false end
-        local ok = callm(t, "SetName", n)
-        if not ok then pcall(function() TT.normalTracks[i].Name = n end) end
-        return ok
+      T.nameHash = function(name)
+        local a, b = 2166136261, 5381
+        for i = 1, #name do
+          local c = string.byte(name, i)
+          a = ((a ~ c) * 16777619) & 0xffffffff
+          b = (b * 33 + c) & 0xffffffff
+        end
+        return a, b
+      end
+      -- Lazy cmd-10 name map: load only when an unmapped instance or track-layout change needs it.
+      T.loadNameMap = function()
+        if T.nameMap then return T.nameMap end
+        local paths = {
+          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+          "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
+        }
+        for _, pth in ipairs(paths) do
+          local ok, f = pcall(package.loadlib, pth, "oxie16_meter_vst")
+          if ok and type(f) == "function" then
+            T.nameMap = f
+            return f
+          end
+        end
+        return nil
       end
     end
     if not T.read and tick % 50 == 0 then
@@ -2777,7 +2290,7 @@ function S.HandleTimer()
         T.zeroDue = nil
         for k = 0, 15 do
           cc(k, 9, 0)
-          tpc[k], pc[k], spc[k] = nil, nil, nil
+          TVU.tpc[k], pc[k], TVU.spc[k] = nil, nil, nil
         end
       end
       -- FADER-POSITION CACHE: refreshed twice a
@@ -2790,48 +2303,13 @@ function S.HandleTimer()
             return T.TT.normalTracks[i] and T.TT.normalTracks[i].Volume and T.TT.normalTracks[i].Volume.value
           end)
           local ex = (ok and type(v) == "number") and true or false
-          tvol[i] = ex and v or nil
-          -- NEW-TRACK HINT, V129 rework (small-project device test:
-          -- track 2 was CREATED and still no hint fired --
-          -- "(27 of 28)" instead of "(1 of 28)"): the old Volume-existence
-          -- marker was dead code on the device, which hands ALL 16
-          -- normal-track slots a valid Volume, empty ones included, so a
-          -- false->true flip never happened. The live marker is the
-          -- COLOUR: empty slots read #000000 (boot log) and a track gets
-          -- its colour the moment it is created (device-verified).
-          -- tcol starts nil: the first pass just records the layout; a
-          -- 0 -> colour flip marks a JUST-ADDED track -- a fresh meter
-          -- instance almost surely went there.
-          local okc, cv = pcall(function()
-            local tr = T.TT.normalTracks and T.TT.normalTracks[i]
-            return tr and tr.Colour and tr.Colour.value
-          end)
-          cv = (okc and type(cv) == "number") and cv or nil
-          if cv and cv ~= 0 and tcol[i] == 0 then
-            T.newTrk = T.newTrk or {}
-            T.newTrk[#T.newTrk + 1] = i
-          end
-          if cv then tcol[i] = cv end
-          -- V162 RE-VERIFY: the host does not tell the plugin that a track moved, was deleted or renamed, so a change
-          -- of colour/name at a slot is the only signal. Collected here, processed below once the registry is read.
-          if cv ~= nil then
-            local nmv = T.trkName(i)
-            if nmv ~= nil then                         -- a failed read is never a change
-              local sg = tostring(cv) .. "|" .. nmv
-              if T.sig[i] ~= nil and T.sig[i] ~= sg then T.chgSet[i] = true; T.sigLast = tick end
-              T.sig[i] = sg
-            end
-          end
-          if cv == nil and not T.colNo then
-            T.colNo = true
-            log("track meter: normalTracks Colour probe unavailable -- the new-track hint stays off (regular candidate pass)")
-          end
+          TVU.tvol[i] = ex and v or nil
         end
         pcall(resolveB)
         for i = 0, 11 do
           local o = (i < 8 and SUBS[i + 1]) or RETS[i - 7]
           local ok, v = pcall(function() return o and o.Volume and o.Volume.value end)
-          smvol[i] = (ok and type(v) == "number") and v or nil
+          TVU.smvol[i] = (ok and type(v) == "number") and v or nil
         end
       end
       local okR, pr = pcall(function()
@@ -2843,537 +2321,193 @@ function S.HandleTimer()
         log("track meter: registry unavailable (" .. tostring(pr) .. ") -- no track VU")
       end
       if p then
-        local unmapped, unmappedIds, msMap = 0, {}, {}
+        local unmapped, msMap, slotById = 0, {}, {}
         for i = 0, 15 do
           local id = p[3 + i * 5]
           if type(id) == "number" and id > 0 then
             local b = p[4 + i * 5] or 0
             local pk = (p[5 + i * 5] or 0) / 1e6
-            local s = p[6 + i * 5] or -1
+            local slot = p[6 + i * 5] or -1
             local db = b - (T.b[id] or b)
             T.b[id] = b
-            -- V131: last tick at which THIS instance's blocks advanced --
-            -- the instant-verdict freshness witness (see the snap below)
-            if db > 0 then T.advAt[id] = tick end
-            -- health baseline: the blocks advance over the last <=500 ms,
-            -- sampled on the 25-tick grid (the window-open guard reads it)
-            local dh = b - (T.h[id] or b)
-            if tick % 25 == 0 then T.h[id] = b end
-            -- V128 (field case "takes very long"): arm the gate on
-            -- BLOCKS ADVANCING (dh >= 50) too, not only on a peak -- an
-            -- insert processes silence, so a silent-but-ENABLED track can
-            -- be swept and mapped right at load: the VU then shows life
-            -- the moment the track plays instead of after a whole sweep.
-            -- The verdict needs healthy (dh >= 50) anyway, so this admits
-            -- no round that could not produce a valid verdict. Frozen
-            -- instances (disabled insert) still arm nothing and keep the
-            -- PLAY advice / the frozen-insert diagnosis.
-            if pk > 0.05 or dh >= 50 then T.sigAt = tick end
-            if s >= 0 and s <= 27 then
-              msMap[s] = true                -- occupancy for the candidate sweep (see round start)
-              -- mapped: smoothing like the master meter (attack instant,
-              -- release ~120 ms); frozen blocks = stale: decay only. The
-              -- slot IS the sweep index: 0..15 = normalTracks (VOL A cell =
-              -- the track), 16..23 = submixes (VOL B cell 0..7), 24..27 =
-              -- returns (VOL B cell 8..11); tclip is indexed by slot.
+            slotById[id] = slot
+            if slot >= 0 and T.lastSlot[id] ~= slot then
+              T.lastSlot[id] = slot
+              log(string.format("track meter: instance %d already holds track slot %d (preset or earlier run)", id, slot + 1))
+            end
+            if not T.ids[id] and slot < 0 then T.mapDirty, T.mapRetry, T.mapAttempts = true, 0, 0 end
+            T.ids[id] = true
+            if slot >= 0 and slot <= 27 then
+              msMap[slot] = true
+              -- Mapped: attack immediately, release smoothly. Frozen blocks mean stale peak.
               local x = (db > 0) and pk or 0
-              if s <= 15 then
-                tpv[s] = math.max(x, (tpv[s] or 0) * 0.94)
+              if slot <= 15 then
+                TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
               else
-                spv[s - 16] = math.max(x, (spv[s - 16] or 0) * 0.94)
+                TVU.spv[slot - 16] = math.max(x, (TVU.spv[slot - 16] or 0) * 0.94)
               end
-              -- CLIP arms POST-fader (pre-fader
-              -- arming flashed at full-scale samples even with the fader
-              -- far down -- the channel output was nowhere near
-              -- clipping). Unknown fader -> assume unity (fail-loud).
-              local fv = (s <= 15) and tvol[s] or smvol[s - 16]
-              if x * faderGain(fv or 1) >= CFG.clipAt then tclip[s] = tick end
+              local fv = (slot <= 15) and TVU.tvol[slot] or TVU.smvol[slot - 16]
+              if x * faderGain(fv or 1) >= CFG.clipAt then TVU.tclip[slot] = tick end
             else
               unmapped = unmapped + 1
-              unmappedIds[#unmappedIds + 1] = id
-              T.dh[id] = dh
             end
           end
         end
         T.ms = msMap
-        -- V162 RE-VERIFY: ~1 s after the last change (a drag produces many), un-map every instance whose slot changed
-        -- and give the sweep those slots as its first guess. Never during a sweep round or a stem recording.
-        if next(T.chgSet) ~= nil and tick - (T.sigLast or tick) >= 50 and T.w == nil and not (S.stem and S.stem.active) then
-          local hint, n = {}, 0
-          for sl in pairs(T.chgSet) do hint[#hint + 1] = sl end
-          table.sort(hint)
-          for k = 0, 15 do
-            local rid = p[3 + k * 5]
-            local rs = p[6 + k * 5] or -1
-            if type(rid) == "number" and rid > 0 and rs >= 0 and rs <= 15 and T.chgSet[rs] then
-              if pcall(T.assign, rid, -1, 0) then
-                n = n + 1
-                tpv[rs], tpc[rs], tclip[rs] = nil, nil, nil        -- no stale VU on the old slot
-                if connected and cur == 13 then cc(rs, 9, 0) end
-                log(string.format("track meter: track %d changed (colour/name) -- instance %d un-mapped, re-checking", rs + 1, rid))
-              end
-            end
-          end
-          T.chgSet = {}
-          if n > 0 then
-            T.newTrk = hint
-            T.off, T.rounds, T.cool, T.waitLogged, T.frzLogged, T.forceFull = nil, 0, 0, nil, nil, nil
-          end
-        end
-        -- a NEW unmapped id re-arms the machine: round budget and give-up
-        -- state are per-id-generation, a fresh insert always gets 5 rounds.
-        -- Never mid-sweep: a new instance appearing while a round runs
-        -- must not reset the running round's counter (the "round 0"
-        -- journal lesson); the next round picks it up.
-        for _, id in ipairs(unmappedIds) do
-          if not T.seen[id] then
-            T.seen[id] = true
-            T.seenAt[id] = tick               -- V127: ages the frozen-insert diagnosis (a fresh id needs ~1 s for its first dh sample)
-            -- LOAD DEBOUNCE bookkeeping: a BURST of new ids
-            -- (2+ within 8 s = the project is still loading its inserts)
-            -- defers the round until ~3 s after the LAST arrival, so the
-            -- sweep runs once over a stable registry instead of interleaving
-            -- with VST initialisation (each track then blips exactly once).
-            -- A single fresh insert (the hot path) keeps its instant round.
-            if tick - (T.lastNew or -999999) <= 400 then
-              T.newCnt = (T.newCnt or 0) + 1
+
+        -- Lazy Cmd10 mapping: the native bridge follows the host's own objects
+        -- (track -> mixer owner -> inserts -> this plugin) and returns the track
+        -- name per instance. Match it against the current MPC track list, then
+        -- persist id -> track slot in the meter registry. Nothing is changed.
+        local names, sigParts = {}, {}
+        if tick % 25 == 0 then
+          for slot = 0, 27 do
+            local name
+            if slot <= 15 then
+              name = T.trkName(slot)
             else
-              T.newCnt = 1
+              local obj = (slot < 24 and SUBS[slot - 15]) or RETS[slot - 23]
+              name = T.objName(obj)
             end
-            T.lastNew = tick
-            if (T.newCnt or 0) == 2 then
-              log("track meter: instance burst -- project loading? the sweep waits ~3 s after the last new instance")
-            end
-            if (T.off or (T.rounds or 0) > 0) and T.w == nil then
-              T.off, T.rounds, T.cool, T.waitLogged, T.frzLogged = nil, 0, 0, nil, nil
-            end
+            name = (type(name) == "string") and name or ""
+            names[slot] = name
+            sigParts[#sigParts + 1] = tostring(#name) .. ":" .. name
           end
+          local sig = table.concat(sigParts, "|")
+          if sig ~= T.nameSig then
+            if T.nameSig ~= nil then T.clearNameMappings = true end
+            T.nameSig, T.slotNames, T.mapDirty, T.mapRetry, T.mapAttempts = sig, names, true, 0, 0
+          end
+          T.slotNamesReady = true
         end
-        if T.w then
-          local function roundEnd()
-            T.w, T.wEnd, T.snap, T.temp = nil, nil, nil, nil
-            local still = math.max(0, unmapped - (T.mappedThis or 0))
-            if still > 0 then
-              T.cool = tick + 750
-              -- a round that mapped NOTHING while candidates were filtered
-              -- means the leftover instance hides on an already-occupied
-              -- (or unprobed) track: the next round sweeps everything.
-              -- V130 EXCEPT the health miss: the candidate FROZE -- the
-              -- sweep was right, only the fresh instance lacked its dh
-              -- baseline; the candidate pass is retried fast, not full.
-              if (T.mappedThis or 0) == 0 and not T.hMiss then T.forceFull = true
-              else T.forceFull = nil end
-              -- V127 (field case): a FULL round swept every slot
-              -- 0..wMax and mapped nothing, yet every unmapped instance
-              -- PLAYS (dh >= 50: its blocks advance, so its hosting slot
-              -- WOULD have frozen -- the freeze test is signal-independent).
-              -- That is final: the instance sits on no displayable slot --
-              -- bank A covers tracks 1-16, 16..27 are submix/return; the
-              -- usual case is a meter insert on track 17+. Retrying 4 more
-              -- rounds would only blip every insert for nothing.
-              if T.fullRound and #unmappedIds > 0 then
-                local allPlay = true
-                for _, id in ipairs(unmappedIds) do
-                  if (T.dh[id] or 0) < 50 then allPlay = false break end
-                end
-                if allPlay then
-                  T.off = true
-                  log("track meter: full sweep froze nothing while the unmapped instance(s) PLAY" ..
-                  "-- they sit outside the swept 28 slots: a track beyond 16, an Output master (never swept; bank B shows submixes/returns), " ..
-                  "or an unnamed track whose bypass refused (see the temp-name/SetName lines above) -- relocate the insert to a track 1-16, a submix or a return")
-                  T.fullRound = nil
-                  return
-                end
-              end
-              if (T.rounds or 0) >= 5 then
-                T.off = true
-                log("track meter: auto-sync gave up after 5 rounds (the metered tracks never played?) -- toggle the insert for a new id and retry")
-              elseif T.hMiss then
-                -- V130 (field case "track 1 took forever"): the round
-                -- verdict skipped a FROZEN candidate only because the fresh
-                -- instance had no health baseline yet (dh >= 50 needs ~1 s
-                -- of blocks) -- not a sweep failure: retry in ~1 s.
-                T.cool = tick + 50
-                log("track meter: round " .. tostring(T.rounds) .. " mapped " .. tostring(T.mappedThis) .. ", " .. still .. " left -- the fresh instance needed its health baseline, retry in ~1 s")
-                T.hMiss = nil
-              else
-                log("track meter: round " .. tostring(T.rounds) .. " mapped " .. tostring(T.mappedThis) .. ", " .. still .. " left -- retry in 15 s, PLAY the metered tracks")
-              end
-            else
-              T.rounds, T.cool, T.hMiss = 0, 0, nil
-              if (T.mappedThis or 0) > 0 then log("track meter: all instances mapped") end
+
+        if p[2] > 0 and T.slotNamesReady and tick >= (T.mapRetry or 0)
+          and (T.mapDirty or unmapped > 0)
+          and not (S.stem and S.stem.active) then
+          local nameMap = T.loadNameMap()
+          if not nameMap then
+            if not T.nameMapMissingLogged then
+              T.nameMapMissingLogged = true
+              log("track meter: Cmd10 name-map export unavailable -- no automatic track mapping")
             end
-          end
-          local function advanceWin()             -- close the window: re-enable, temp-name restore, next candidate (or round end)
-            local wslot = (T.cand and T.cand[T.w + 1]) or T.w
-            if wslot <= 15 then
-              T.setIns(wslot, true)
-            elseif type(T.setInsM) == "function" then
-              T.setInsM(wslot - 16, true)
+            T.mapRetry = tick + 500
+          elseif not T.assign then
+            if not T.assignMissingLogged then
+              T.assignMissingLogged = true
+              log("track meter: assign export unavailable -- cannot persist the Cmd10 mapping")
             end
-            if T.temp then T.setTrkName(wslot, "") end
-            T.w, T.wEnd, T.snap, T.temp, T.tempWait = T.w + 1, nil, nil, nil, nil
-            if T.w >= #T.cand then roundEnd() end
-          end
-          if T.wEnd == nil then
-            if unmapped == 0 then
-              roundEnd()                             -- nothing left to map: stop sweeping
-            elseif tick % 5 == 0 then
-              -- FAST SWEEP: the registry
-              -- read above runs EVERY tick, so the old 25-tick lockstep
-              -- wasted 400 ms per candidate. Windows now open on a 5-tick
-              -- grid and last 200 ms; the verdict threshold (delta <= 20)
-              -- still splits cleanly (device: ~44 blocks/100 ms running vs
-              -- ~4/500 ms bypassed -- an instant freeze, V123-proven).
-              T.snap = {}
-              for _, id in ipairs(unmappedIds) do
-                -- V131 FRESH WITNESS: a young instance (no %25 dh sample
-                -- yet, so snap.healthy is false) that ALREADY processed
-                -- blocks (b > 0) and was STILL advancing within the last
-                -- 500 ms freezes ONLY because this window's bypass stopped
-                -- it -- the host runs enabled insert chains even on silent
-                -- tracks (device-verified), so nothing else freezes a
-                -- processing instance. The verdict below assigns it
-                -- immediately instead of burning a whole round + the 1 s
-                -- retry on the missing health baseline (field case:
-                -- insert on a live track, 9 s until mapped).
-                T.snap[id] = { b = T.b[id] or 0, healthy = (T.dh[id] or 0) >= 50,
-                  fresh = (tick - (T.seenAt[id] or 0)) <= 100
-                    and (T.b[id] or 0) > 0
-                    and (tick - ((T.advAt or {})[id] or 0)) <= 25 }
-              end
-              -- the bypass form is NAME-based: an unnamed NORMAL track
-              -- gets a temporary name, restored when the window closes.
-              -- Master tracks (submixes 16..23, returns 24..27) are never
-              -- temp-named: SetName is unproven there and a stuck rename
-              -- would be visible in the project; an unnamed master track
-              -- is simply skipped.
-              -- V129 (small-project device test): the meter insert on
-              -- the freshly created UNNAMED track 2 played (healthy blocks),
-              -- two full sweeps froze nothing and the give-up fired --
-              -- yet the insert sat on a bank-A track. The V127 flow renamed
-              -- and bypassed in the SAME tick: if SetName silently fails
-              -- (an unvalidated form) setIns refuses, okX goes false and
-              -- the slot was skipped in 0 ms WITHOUT any log -- invisible.
-              -- Now: rename first, bypass a full grid step later (the
-              -- rename gets >= 100 ms to commit), VERIFY the name stuck
-              -- and LOG every refusal. The temp-name lines are the first
-              -- thing to read in the journal when a meter will not map.
-              local wslot = (T.cand and T.cand[T.w + 1]) or T.w
-              local okX = false
-              local skipMsg = nil
-              if wslot <= 15 then
-                local nm = T.trkName(wslot) or ""
-                if #nm == 0 then
-                  if T.temp == nil then
-                    T.temp = "OX16 t" .. (wslot + 1)
-                    T.setTrkName(wslot, T.temp)
-                    T.tempWait = tick + 3
-                    if not T.tempLogged then
-                      T.tempLogged = true
-                      log("track meter: temp-named track " .. (wslot + 1) .. " for the bypass window (unnamed track)")
-                    end
-                  elseif (T.trkName(wslot) or "") ~= T.temp then
-                    T.setTrkName(wslot, "")
-                    T.temp, T.tempWait = nil, nil
-                    if not T.tempFailLogged then
-                      -- V130: deduped per round -- an empty project has 14
-                      -- unnamed slots and V129 logged one line per slot.
-                      T.tempFailLogged = true
-                      log("track meter: SetName did not stick on track " .. (wslot + 1)
-                        .. " -- the temp-name bypass cannot reach unnamed slots (empty slots are normal); further unnamed slots skipped silently this round")
-                    end
-                    T.w = T.w + 1
-                    if T.w >= #T.cand then roundEnd() end
-                  else
-                    okX = T.setIns(wslot, false)
-                    if not okX then skipMsg = "track meter: bypass refused on track " .. (wslot + 1) .. " -- slot skipped" end
-                  end
-                else
-                  okX = T.setIns(wslot, false)
-                  if not okX then skipMsg = "track meter: bypass refused on track " .. (wslot + 1) .. " -- slot skipped" end
-                end
-              else
-                okX = (type(T.setInsM) == "function") and T.setInsM(wslot - 16, false) or false
-                if not okX then skipMsg = "track meter: bypass refused on master slot " .. (wslot - 15) .. " -- slot skipped" end
-              end
-              if skipMsg then
-                log(skipMsg)
-                if T.temp then T.setTrkName(wslot, "") end
-                T.temp, T.tempWait = nil, nil
-                T.w = T.w + 1
-                if T.w >= #T.cand then roundEnd() end
-              elseif okX then
-                T.wEnd = tick + 10
-              end
-            end
-          elseif tick >= T.wEnd then
-            -- verdict: blocks delta over the window; d<=20 = FROZEN
-            -- (device: ~220 healthy vs ~4 bypassed per 500 ms)
-            local wslot = (T.cand and T.cand[T.w + 1]) or T.w
-            local frozen = {}
-            for _, id in ipairs(unmappedIds) do
-              local sn = T.snap[id]
-              if sn and (T.b[id] or 0) - sn.b <= 20 then frozen[#frozen + 1] = id end
-            end
-            -- V131: healthy OR fresh (see the snap): the health gate only
-            -- guards against idle-track freezes, and idle ENABLED tracks
-            -- do not freeze on this device (they process silence) -- a
-            -- frozen instance that was advancing 500 ms ago is hosted HERE.
-            if #frozen == 1 and (T.snap[frozen[1]].healthy or T.snap[frozen[1]].fresh) then
-              local id = frozen[1]
-              local okA, st = pcall(T.assign, id, wslot, 0)
-              if okA and st == 1 then
-                T.mappedThis = (T.mappedThis or 0) + 1
-                local lbl
-                if wslot <= 15 then lbl = "track " .. (wslot + 1)
-                elseif wslot <= 23 then lbl = "submix " .. (wslot - 15)
-                else lbl = "return " .. (wslot - 23) end
-                log("track meter: instance " .. id .. " = " .. lbl)
-              else
-                log("track meter: assign(" .. id .. "," .. wslot .. ",0) -> " .. tostring(st) .. " -- not mapped, retried")
-              end
-            elseif #frozen > 1 then
-              log("track meter: sweep slot " .. wslot .. ": " .. #frozen .. " instances froze -- ambiguous, skipped")
-            elseif #frozen == 1 then
-              -- V130: frozen but NOT healthy -- the instance is FRESH (no
-              -- dh baseline yet: an insert added to a live track starts
-              -- processing in the same second as the round). Flag it: the
-              -- roundEnd fast retry then takes ~1 s instead of 15.
-              T.hMiss = true
-            end
-            advanceWin()
+            T.mapRetry = tick + 500
           else
-            -- EARLY SKIP: a candidate
-            -- hosting NO unmapped meter instance proves it in 100 ms -- every
-            -- unmapped instance's blocks still advance (delta > 8; a frozen
-            -- counter never advances). Full 200 ms only on suspicion: any
-            -- instance stalling, or one without a snap (appeared mid-window),
-            -- keeps the window to the regular verdict whose frozen/healthy/
-            -- exactly-one rules are unchanged -- this only shortens the
-            -- candidates that CANNOT hold the instance. The probe cannot tell
-            -- a Recorder from a meter, so dense-insert projects still list
-            -- ~19 candidates, but they now fall through in 100 ms each.
-            if T.wEnd - tick <= 5 then
-              local allAdv = #unmappedIds > 0
-              for _, id in ipairs(unmappedIds) do
-                local sn = T.snap[id]
-                if not sn or (T.b[id] or 0) - sn.b <= 8 then allAdv = false break end
-              end
-              if allAdv then advanceWin() end
-            end
-          end
-        elseif unmapped > 0 and not T.off and not (S.stem and S.stem.active) then
-          if not T.assign then
-            T.off = true
-            log("track meter: plugin has no assign export -- rebuild/deploy tools/meterinsert")
-          elseif T.sigAt and tick - T.sigAt < 500 and (T.cool or 0) <= tick
-            and ((T.newCnt or 0) < 2 or tick - (T.lastNew or 0) >= 150) then
-            -- the second clause is the LOAD DEBOUNCE (see the re-arm block):
-            -- during a burst the round waits for ~3 s of registry stability
-            if T.setIns == nil then
-              -- validate the nm3 form once, Get round-trip gate (the ONLY
-              -- trustworthy validation: silently-accepted calls do nothing)
-              local vi, vn = 0, nil
-              for i = 0, 15 do
-                local nm = T.trkName(i)
-                if nm and #nm > 0 then vi, vn = i, nm break end
-              end
-              local tempd = false
-              if not vn then
-                tempd = true
-                T.setTrkName(0, "OX16 t1")
-                vn = T.trkName(0) or ""
-              end
-              local okD = pcall(T.TT.SetInsertEnabled, vn, 0, false)
-              local okG1, g1 = pcall(T.TT.GetInsertEnabled, vn, 0)
-              local okE = pcall(T.TT.SetInsertEnabled, vn, 0, true)
-              local okG2, g2 = pcall(T.TT.GetInsertEnabled, vn, 0)
-              if tempd then T.setTrkName(0, "") end
-              if okD and okE and okG1 and okG2 and g1 == false and g2 == true then
-                T.setIns = function(t, en)
-                  -- the meter can sit in ANY of the 4 insert slots: toggle
-                  -- all four, each pcall-guarded (only the validated form
-                  -- is real, the others throw harmlessly)
-                  local nm2 = T.trkName(t) or ""
-                  if #nm2 == 0 then return false end
-                  local o = true
-                  for s2 = 0, 3 do
-                    if not pcall(T.TT.SetInsertEnabled, nm2, s2, en) then o = false end
-                  end
-                  return o
-                end
-                log("track meter: SetInsertEnabled(name,slot,en) validated on track " .. (vi + 1))
-              else
-                T.setIns = false
+            local ok0, count, id0, h10, h20, valid0 = pcall(nameMap, 10, 0, 0, 0, 0)
+            local rows = {}
+            local pending = ok0 and count == -1      -- the native scan runs in the background
+            local complete = ok0 and type(count) == "number" and count >= 0 and count <= 32
+            if complete and count > 0 then rows[1] = { id0, h10, h20, valid0 } end
+            if complete then
+              for page = 1, count - 1 do
+                local okp, ncount, id, h1, h2, valid = pcall(nameMap, 10, page, 0, 0, 0)
+                if not okp or ncount ~= count then complete = false break end
+                rows[page + 1] = { id, h1, h2, valid }
               end
             end
-            if T.setIns then
-              -- master (submix/return) bypass form: validated once,
-              -- lazily, on the first named submix/return. The flat
-              -- name-based API is only device-proven for normalTracks,
-              -- so a refusal here just caps the sweep at 16 tracks and
-              -- leaves the VOL B cells 0-11 dark -- nothing degrades.
-              if T.setInsM == nil then
-                pcall(resolveB)
-                local mn
-                for j = 0, 11 do
-                  local o = (j < 8 and SUBS[j + 1]) or RETS[j - 7]
-                  local nm2 = T.objName(o)
-                  if nm2 and #nm2 > 0 then mn = nm2 break end
+            if complete then
+              local byName = {}
+              for slot = 0, 27 do
+                local name = (T.slotNames and T.slotNames[slot]) or ""
+                if name ~= "" then
+                  local h1, h2 = T.nameHash(name)
+                  local key = tostring(h1) .. ":" .. tostring(h2)
+                  if byName[key] == nil then byName[key] = slot
+                  else byName[key] = false end -- duplicate track names are deliberately not guessed
                 end
-                if mn then
-                  local okD = pcall(T.TT.SetInsertEnabled, mn, 0, false)
-                  local okG1, g1 = pcall(T.TT.GetInsertEnabled, mn, 0)
-                  local okE = pcall(T.TT.SetInsertEnabled, mn, 0, true)
-                  local okG2, g2 = pcall(T.TT.GetInsertEnabled, mn, 0)
-                  if okD and okE and okG1 and okG2 and g1 == false and g2 == true then
-                    T.setInsM = function(mj, en)
-                      local o = (mj < 8 and SUBS[mj + 1]) or RETS[mj - 7]
-                      local nm2 = T.objName(o) or ""
-                      if #nm2 == 0 then return false end
-                      local o2 = true
-                      for s2 = 0, 3 do
-                        if not pcall(T.TT.SetInsertEnabled, nm2, s2, en) then o2 = false end
-                      end
-                      return o2
-                    end
-                    log("track meter: SetInsertEnabled validated on master track " .. mn .. " -- submix/return VU enabled")
-                  else
-                    T.setInsM = false               -- the form itself failed: definitive, do not re-probe the master track every round
-                    log("track meter: no working master (submix/return) bypass form -- VOL B cells 0-11 stay dark")
+              end
+              if T.clearNameMappings then
+                for _, row in ipairs(rows) do
+                  local id = row[1]
+                  if type(id) == "number" and id > 0 and (slotById[id] or -1) >= 0 then
+                    local okA, status = pcall(T.assign, id, -1, 0)
+                    if okA and status == 1 then slotById[id] = -1 end
                   end
-                else
-                  -- latch false only once the resolve settled (bDone); on
-                  -- the cold-start race setInsM stays nil so the next
-                  -- round revalidates after the late project load and the
-                  -- sweep then widens to 28
-                  if bDone then
-                    T.setInsM = false
-                    log("track meter: no named submix/return found -- VOL B cells 0-11 stay dark")
+                end
+                T.clearNameMappings = nil
+              end
+              local labeled, nameMatches = 0, 0
+              -- one row per (instance, track): a program shared by several tracks
+              -- yields several rows, the lowest matching slot wins
+              local ids, desiredById = {}, {}
+              for _, row in ipairs(rows) do
+                local id, h1, h2, valid = row[1], row[2], row[3], row[4]
+                if type(id) == "number" and id > 0 and valid == 1 then
+                  ids[id] = true
+                  local desired = byName[tostring(h1) .. ":" .. tostring(h2)]
+                  if desired and (not desiredById[id] or desired < desiredById[id]) then
+                    desiredById[id] = desired
                   end
                 end
               end
-              T.wMax = (type(T.setInsM) == "function") and 27 or 15
-              -- CANDIDATE WINDOWS: a round only opens
-              -- windows that can host an UNMAPPED instance: slots with a
-              -- mapped instance are skipped (T.ms from the registry scan)
-              -- and so are named tracks hosting no insert at all, probed
-              -- via the set(true)+Get round-trip (the only trustworthy
-              -- form; the write itself is what every swept window does
-              -- anyway). One new insert -> ONE 500 ms window instead of
-              -- up to 28. forceFull (a round that mapped nothing) or a
-              -- project without submix resolution falls back to the full
-              -- sweep, so nothing the old full sweep found is lost.
-              T.cand = {}
-              T.fullRound = (T.forceFull ~= nil)    -- V127: was THIS round a full sweep? (roundEnd checks it)
-              if not T.forceFull then
-                local oc = T.ms or {}
-                local function insThere(nm)
-                  for s2 = 0, 3 do
-                    if pcall(T.TT.SetInsertEnabled, nm, s2, true) then
-                      local okG, g = pcall(T.TT.GetInsertEnabled, nm, s2)
-                      if okG and g == true then return true end
+              for id in pairs(ids) do
+                labeled = labeled + 1
+                local desired = desiredById[id]
+                local current = slotById[id] or -1
+                if desired then
+                  nameMatches = nameMatches + 1
+                  if current ~= desired then
+                    local okA, status = pcall(T.assign, id, desired, 0)
+                    if okA and status == 1 then
+                      slotById[id] = desired
+                      T.lastSlot[id] = desired
+                      log("track meter: instance " .. id .. " = track slot " .. (desired + 1) .. " (host track link)")
                     end
                   end
-                  return false
+                elseif current >= 0 then
+                  -- Missing/duplicate current names are not a safe slot guess:
+                  -- clear any previous slot rather than leave a stale VU behind.
+                  local okA, status = pcall(T.assign, id, -1, 0)
+                  if okA and status == 1 then slotById[id] = -1 end
                 end
-                -- NEW-TRACK HINT: the fader cache watches which
-                -- normal-track slots fill; a fresh instance almost surely
-                -- landed on a JUST-ADDED track -- sweep ONLY those. A wrong
-                -- guess costs one round (it maps nothing and forceFull sweeps
-                -- everything next); a right guess skips the whole candidate
-                -- pass. Consumed here either way.
-                local hint = T.newTrk
-                T.newTrk = nil
-                if hint then
-                  for _, h in ipairs(hint) do
-                    if h <= T.wMax and not oc[h] then
-                      local hn = T.trkName(h) or ""
-                      if #hn == 0 or insThere(hn) then T.cand[#T.cand + 1] = h end
-                    end
-                  end  -- (hint empty: the regular candidate pass ran)
-                end
-                if #T.cand == 0 then
-                for w2 = 0, T.wMax do
-                  if not oc[w2] then
-                    local cand2 = true      -- conservative: unnamed/unprobed stays a candidate (a failing bypass form skips it in 0 ms)
-                    if w2 <= 15 then
-                      local nm2 = T.trkName(w2) or ""
-                      if #nm2 > 0 then cand2 = insThere(nm2) end
-                    elseif type(T.setInsM) == "function" then
-                      local o2 = (w2 < 24 and SUBS[w2 - 15]) or RETS[w2 - 23]
-                      local nm2 = (o2 and T.objName(o2)) or ""
-                      if #nm2 > 0 then cand2 = insThere(nm2) end
-                    end
-                    if cand2 then T.cand[#T.cand + 1] = w2 end
-                  end
-                end
-                end                                -- (hint empty: the regular candidate pass ran)
               end
-              if #T.cand == 0 then
-                for w2 = 0, T.wMax do T.cand[#T.cand + 1] = w2 end
-                T.fullRound = true                    -- the fallback sweeps everything: counts as full
+              unmapped = 0
+              for _, slot in pairs(slotById) do if slot < 0 then unmapped = unmapped + 1 end end
+              T.mapDirty = false
+              T.mapAttempts = (T.mapAttempts or 0) + 1
+              local retry = unmapped > 0 and (T.mapAttempts == 1 and 250 or 1500) or 500
+              T.mapRetry = tick + retry
+              if unmapped > 0 then
+                log(string.format("track meter: Cmd10 rows=%d linked=%d name-matches=%d; unmapped=%d, retry in %.0f s",
+                  count, labeled, nameMatches, unmapped, retry * CFG.timerMs / 1000))
               end
-              T.rounds = (T.rounds or 0) + 1
-              T.mappedThis = 0
-              T.w = 0
-              T.waitLogged = nil
-              T.tempLogged = nil
-              T.tempFailLogged, T.hMiss = nil, nil
-              local rl = #T.cand .. " of " .. (T.wMax + 1) .. " x 200 ms insert bypass"
-              log("track meter: auto-sync round " .. T.rounds .. " (" .. rl .. "; any other insert on a swept track blips briefly)")
+            elseif pending then
+              T.mapRetry = tick + 10
             else
-              T.off = true
-              log("track meter: no working SetInsertEnabled form -- no auto-sync (manual preset mapping, see tools/meterinsert)")
-            end
-          elseif not T.waitLogged and tick % 125 == 0 then
-            T.waitLogged = true
-            log("track meter: unmapped instance(s) -- PLAY the metered tracks to trigger the auto-sync")
-          end
-          -- V127 (field case "no metering at all"): an unmapped
-          -- instance whose blocks do NOT advance (dh < 20 vs ~220 healthy
-          -- per 500 ms) sits behind a DISABLED insert slot -- a bypassed
-          -- insert passes dry audio but stops processing (the same freeze
-          -- the sweep verdict rides on), so playing can never wake it and
-          -- the instance-peak signal gate above can never fire: the sync
-          -- would wait forever. Silent but ENABLED tracks process silence,
-          -- their blocks advance -- the PLAY advice stays right for them.
-          if T.waitLogged and not T.frzLogged and tick % 125 == 0 then
-            local frz, alive = 0, 0
-            for _, id in ipairs(unmappedIds) do
-              if (T.dh[id] or 0) < 20 and tick - ((T.seenAt or {})[id] or 0) >= 75 then frz = frz + 1
-              else alive = alive + 1 end
-            end
-            if frz > 0 and alive == 0 then
-              T.frzLogged = true
-              log("track meter: the unmapped instance(s) process no audio blocks" ..
-              "-- the meter insert slot is probably DISABLED (dry audio still flows; e.g. the project was saved during a sweep blip)" ..
-              "-- enable the insert on the metered track, then PLAY")
+              T.mapRetry = tick + 100
+              if not T.nameMapErrorLogged then
+                T.nameMapErrorLogged = true
+                log("track meter: Cmd10 name-map call failed -- will retry")
+              end
             end
           end
         end
         -- VU out, part 2: VOL B cells 0-11 = submixes/returns via meter
         -- INSERTS (slots 16..27; the outputs on cells 12-15 stay with the
         -- master meter above, meter.so pairs). The effective level folds
-        -- in faderGain (the MPC fader law) from the smvol cache.
+        -- in faderGain (the MPC fader law) from the TVU.smvol cache.
         if CFG.meterVU and connected and cur == 14 and tick % 25 ~= 0 then
           if tick % 25 == 1 then
             for i = 0, 11 do
               local mv = getv(prop(i, "Mute"))
-              smut[i] = (mv == true or mv == 1) or nil
+              TVU.smut[i] = (mv == true or mv == 1) or nil
             end
           end
           local cand = {}
           for k = 0, 11 do
-            if spv[k] ~= nil then
+            if TVU.spv[k] ~= nil then
               local x = 0
-              if not smut[k] then
-                local g = faderGain(smvol[k] or 1)
-                x = math.max(0, math.min(127, math.floor((dbfs(spv[k] * g) + 60) / 60 * 127 + 0.5)))
+              if not TVU.smut[k] then
+                local g = faderGain(TVU.smvol[k] or 1)
+                x = math.max(0, math.min(127, math.floor((dbfs(TVU.spv[k] * g) + 60) / 60 * 127 + 0.5)))
               end
-              if x ~= spc[k] then
-                cand[#cand + 1] = { k, x, math.abs(x - (spc[k] or 0)) }
+              if x ~= TVU.spc[k] then
+                cand[#cand + 1] = { k, x, math.abs(x - (TVU.spc[k] or 0)) }
               end
             end
           end
@@ -3382,7 +2516,7 @@ function S.HandleTimer()
           end
           for n = 1, math.min(#cand, 12) do
             cc(cand[n][1], 9, cand[n][2])
-            spc[cand[n][1]] = cand[n][2]
+            TVU.spc[cand[n][1]] = cand[n][2]
           end
         end
         -- VU out: VOL A only (page 13), same contract as the master meter:
@@ -3390,27 +2524,27 @@ function S.HandleTimer()
         -- 25-tick resync ticks spared, clip bitmap change-triggered with a
         -- 10-tick heal. The effective level is the PRE-fader insert peak
         -- times faderGain (the MPC fader law) from the page-independent
-        -- tvol cache; a track without a mapped meter instance keeps its
+        -- TVU.tvol cache; a track without a mapped meter instance keeps its
         -- plain value arc.
         if CFG.meterVU and connected and cur == 13 and tick % 25 ~= 0 then
           if tick % 25 == 1 then
             for i = 0, 15 do
               local mv = getv(prop(i, "Mute"))
-              tmut[i] = (mv == true or mv == 1) or nil
+              TVU.tmut[i] = (mv == true or mv == 1) or nil
             end
           end
           local cand, fb = {}, 0
           for k = 0, 15 do
-            if tpv[k] ~= nil then
+            if TVU.tpv[k] ~= nil then
               local x = 0
-              if not tmut[k] then
-                local g = faderGain(tvol[k] or 1)
-                x = math.max(0, math.min(127, math.floor((dbfs(tpv[k] * g) + 60) / 60 * 127 + 0.5)))
+              if not TVU.tmut[k] then
+                local g = faderGain(TVU.tvol[k] or 1)
+                x = math.max(0, math.min(127, math.floor((dbfs(TVU.tpv[k] * g) + 60) / 60 * 127 + 0.5)))
               end
-              if x ~= tpc[k] then
-                cand[#cand + 1] = { k, x, math.abs(x - (tpc[k] or 0)) }
+              if x ~= TVU.tpc[k] then
+                cand[#cand + 1] = { k, x, math.abs(x - (TVU.tpc[k] or 0)) }
               end
-              if tick - (tclip[k] or -1000) < 25 then fb = fb | (1 << k) end
+              if tick - (TVU.tclip[k] or -1000) < 25 then fb = fb | (1 << k) end
             end
           end
           if #cand > 1 then
@@ -3418,7 +2552,7 @@ function S.HandleTimer()
           end
           for n = 1, math.min(#cand, 16) do
             cc(cand[n][1], 9, cand[n][2])
-            tpc[cand[n][1]] = cand[n][2]
+            TVU.tpc[cand[n][1]] = cand[n][2]
           end
           if fb ~= tlastFb or (fb > 0 and tick - tfbAt >= 10) then
             tlastFb, tfbAt = fb, tick
@@ -3430,24 +2564,18 @@ function S.HandleTimer()
         if tick % 250 == 0 and (p[2] or 0) > 0 then
           local mappedN, loudest, ldb = 0, -1, -60.0
           for k = 0, 15 do
-            if tpv[k] ~= nil then
+            if TVU.tpv[k] ~= nil then
               mappedN = mappedN + 1
-              local d = dbfs(tpv[k])
+              local d = dbfs(TVU.tpv[k])
               if d > ldb then loudest, ldb = k, d end
             end
           end
           local smN = 0
           for k = 0, 11 do
-            if spv[k] ~= nil then smN = smN + 1 end
+            if TVU.spv[k] ~= nil then smN = smN + 1 end
           end
-          local sw = ""
-          if T.w then
-            local wslot = (T.cand and T.cand[T.w + 1]) or T.w
-            if wslot <= 15 then sw = " sweeping t" .. (wslot + 1)
-            else sw = " sweeping m" .. (wslot - 15) end
-          end
-          log(string.format("track meter: instances=%d mapped=%d+%d unmapped=%d%s loudest=t%d %.1f dB pre-fader",
-            p[2] or 0, mappedN, smN, unmapped, sw, loudest + 1, ldb))
+          log(string.format("track meter: instances=%d mapped=%d+%d unmapped=%d loudest=t%d %.1f dB pre-fader",
+            p[2] or 0, mappedN, smN, unmapped, loudest + 1, ldb))
         end
       end
     end
@@ -3522,10 +2650,8 @@ function S.OnLoad(...)
       .. " v1.5.0 Q-page mode sync via the Sidekick add-in;"
       .. " v1.6.0 VOL B VU rings via CC 9 + meter.so;"
       .. " v1.6.1 dBFS scale + clip flash;"
-      .. " v1.7.0 VOL A track VU + VOL B submix/return VU via the OXIE16 Meter insert: registry read + auto-sync bypass sweep;"
-      .. " V129 unnamed-track bypass: verified temp-name with a commit beat, skip reasons logged, colour-based new-track hint;"
-      .. " V130 fresh-instance fast retry, once-per-round SetName-fail log;"
-      .. " V131 instant verdict for fresh processing instances -- map in the first window; "
+      .. " v1.7.0 VOL A track VU + VOL B submix/return VU via OXIE16 Meter: registry read + lazy Cmd10 track mapping;"
+      .. " non-invasive track assignment from the host track objects (no bypass/mute/temporary rename); "
       .. " V132 L17 duplicate detector on RAW names, not the 4-char cell label;"
       .. " V144 = V143 + raw encoder-event tap (V144 diag: lines, CC 94/95 on ch 15); V150 = + scene version marker (CC 96 on ch 15, value 45);"
       .. " V150 = raw tap moved to CC 9 on the encoder's own channel + marker 48 -- FAILED: CC 9 on ch 0..14 never arrived either; the launcher forwards only CC 10/11 per encoder channel and CC 96/99/100 on ch 15;"

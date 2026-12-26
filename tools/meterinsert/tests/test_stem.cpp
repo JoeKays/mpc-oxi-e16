@@ -7,7 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #define MPC_EXPORT
-#include "oxie16_stem.h"
+#include "../src/oxie16_stem.h"
 
 static constexpr int N = 10, T = 5, FR = 128, RATE = 44100;
 static std::atomic<int> g_cycle{0}, g_arrive{0}, g_gen{0}, g_run{1};
@@ -19,7 +19,7 @@ static void barrier()                                    // simple sense-reversi
 }
 static bool skipped(int inst, int c)
 {
-    if (inst == 3 && c >= 1000 && c < 1088) return true;       // 88-cycle bypass (like the sweep seen in the capture)
+    if (inst == 3 && c >= 1000 && c < 1088) return true;       // simulate a manually bypassed insert
     if (inst == 7 && c == 1200) return true;                   // single skipped cycle
     if (inst == 9 && c >= 2050) return true;                   // bypassed for good: forced-stop path
     if (inst == 6 && c >= 2400 && c < 2402) return true;       // skipped around the stop

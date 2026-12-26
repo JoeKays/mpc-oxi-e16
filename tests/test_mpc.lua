@@ -900,4 +900,65 @@ H.test("a 14-bit pair on the Q page never writes: both halves are consumed by th
   H.eq(q.setvs, nil, "no SetValue: the 14-bit path must not fire on the Q page")
 end)
 
+H.test("track meter maps instances lazily by unique Cmd10 name and follows track moves without bypass", function()
+  local m = M.new{}
+  local trackName = "LushBassGit"
+  m.tracks[3].Name.value = trackName
+  local mappedSlot, cmdCalls, bypassCalls, blocks = -1, 0, 0, 0
+  m.env.mpc.tracks.SetInsertEnabled = function() bypassCalls = bypassCalls + 1 error("insert bypass must never run") end
+  local function nameHashes(name)
+    local a, b = 2166136261, 5381
+    for i = 1, #name do
+      local c = string.byte(name, i)
+      a = ((a ~ c) * 16777619) & 0xffffffff
+      b = (b * 33 + c) & 0xffffffff
+    end
+    return a, b
+  end
+  local function readRegistry()
+    blocks = blocks + 1
+    local values = { 0x4F584D31, 1, 701, blocks, 750000, mappedSlot, 0 }
+    for _ = 1, 15 do
+      for _, value in ipairs({ 0, 0, 0, -1, 0 }) do values[#values + 1] = value end
+    end
+    return table.unpack(values, 1, 82)
+  end
+  local function assign(id, slot)
+    if id ~= 701 then return 0, id, slot end
+    mappedSlot = slot
+    return 1, id, slot
+  end
+  local function nameMap(_, page)
+    cmdCalls = cmdCalls + 1
+    local h1, h2 = nameHashes(trackName)
+    if page == 0 and cmdCalls <= 2 then return -1, 0, 0, 0, 0 end -- background scan still running
+    if page == 0 then return 1, 701, h1, h2, 1 end
+    return 1, 0, 0, 0, 0
+  end
+  local oldLoadlib = package.loadlib
+  local ok, err = pcall(function()
+    package.loadlib = function(_, symbol)
+      if symbol == "oxie16_meter_read" then return readRegistry end
+      if symbol == "oxie16_meter_assign" then return assign end
+      if symbol == "oxie16_meter_vst" then return nameMap end
+      return nil, "mock export unavailable"
+    end
+    m.loadscript(LUA_MPC)
+    m.onload()
+    m.ticks(80) -- library load, scan start and two polls
+    H.eq(mappedSlot, 3, "track name maps to zero-based normal-track slot 3")
+    H.eq(cmdCalls, 3, "polled until the background scan delivered, then stopped")
+    m.ticks(100)
+    H.eq(cmdCalls, 3, "mapped idle state does not rescan the host")
+    m.tracks[3].Name.value = "Moved away"
+    m.tracks[7].Name.value = trackName
+    m.ticks(25) -- track-list signature changed; refresh and move the ID mapping
+    H.eq(mappedSlot, 7, "the instance follows its renamed/reordered track")
+    H.eq(cmdCalls, 4, "one lazy refresh after the track-list change")
+    H.eq(bypassCalls, 0, "name mapping never toggles insert bypass")
+  end)
+  package.loadlib = oldLoadlib
+  if not ok then error(err) end
+end)
+
 H.run()

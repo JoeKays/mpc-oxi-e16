@@ -50,92 +50,66 @@ proven `out_nums(...) ? 16 : 0`):
     -- 82 int slots: [1]=magic 0x4F584D31, [2]=instance count, then per
     -- instance (16 max): id, blocks, peak x1e6 (max since last read),
     -- assigned track slot (-1 unknown), reserved.
-    -- "blocks" frozen while the host bypasses the instance = the auto-sync
-    -- side channel; "peak" is max(|L|,|R|) since the previous read.
+    -- "blocks" counts process() calls (manual host bypass may stop them);
+    -- "peak" is max(|L|,|R|) since the previous read.
 
     local as = package.loadlib(..., "oxie16_meter_assign")
     -- (id, track, 0) -> (status, id, track); status 1 = assigned. The third
-    -- arg is a mandatory placeholder: results are the arg slots, so the
-    -- frame check needs 3 arg slots; with 2 args the call is refused
-    -- (empty result set, the 12.12.2026 d5 probe lesson).
+    -- arg is a mandatory placeholder: results replace the three argument slots.
 
-## Automatic track mapping (auto-sync)
+    local vst = package.loadlib(..., "oxie16_meter_vst")
+    -- Cmd10: vst(10, page, 0, 0, 0) -> (rows, id, nameHash1, nameHash2, valid).
+    -- page 0 starts a background scan and reports rows = -1 until it is done;
+    -- pages 1..rows-1 read the same result. The hashes are FNV-1a and DJB2,
+    -- each 32-bit over the full track name.
 
-The plugin itself cannot learn its track (the VST2 host passes no track
-context), but the Lua side can map instances to tracks **without any user
-ritual and without audible artefacts**:
+## Automatic track mapping
 
-1. Read the registry: N instances with distinct `id`s.
-2. For each candidate track i: `mpc.tracks.SetInsertEnabled(name_i, false)` —
-   the flat `mpc.tracks` functions take the track **name**, not an index
-   (open-mpc COMMUNITY C13; the binding throws the offending argument when
-   handed a number — the source of the earlier `error(0)`/`error(false)`
-   probe results). The host bypasses that track's inserts itself (the plugin
-   answers "cannot handle bypass", so the host stops calling its `process()`).
-3. Wait ~500 ms, read the registry again: the instance whose `blocks`
-   counter froze (FROZEN = process() stops) or whose peak collapsed while
-   its blocks kept ticking (SILENCED = still processing, no signal) is on
-   track i. Restore `SetInsertEnabled(name_i, true)`.
-4. Confirm with `oxie16_meter_assign(id, i, 0)`; cache the mapping.
+The standard VST2 API passes no track context to an insert, so the bridge
+follows the host's own objects (read-only): track -> program -> insert list ->
+this plugin. The offsets are listed in `src/oxie16_trackmap.h`. The Lua
+controller matches the returned track name against the current normal-track,
+submix and return names and stores the slot with
+`oxie16_meter_assign(id, slot, 0)`.
 
-If no `SetInsertEnabled` form validates, the probe falls back to a
-`SetMute` sweep (peak-based: it holds for audio, 30 s cap). Unnamed tracks
-get a temporary name (`SetName` works on the track objects) while a
-name-based call addresses them.
+* No insert is bypassed or muted, no track is renamed, no audio is needed.
+* The scan runs on a low-priority thread, only while an instance is unmapped or
+  after a change of the track names. The MPC UI does not wait for it.
+* Track names must be unique. If several tracks share one program, the first
+  matching slot is used.
+* Slots are 0-15 normal tracks, 16-23 submixes and 24-27 returns. The outputs
+  keep the existing pair meter.
+* Proven on an MPC Live III (MPC 3.x) with drum tracks, a submix and a return.
+  Other track types and firmware versions are untested. If an instance stays
+  unmapped, `/data/tmp/oxie16-map.txt` shows how far the scan got.
 
 ## Manual fallback: the "Meter N" preset marker
 
 No MPC Lua API needed at all: select the preset **"Meter N"** on the
 instance inserted in track N. The plugin polls its program index every
 block and writes `slot = N-1` into the registry row itself — the `s` field
-of `oxie16_meter_read` (visible as `s4` in the probe status lines) then
-carries the track index. Program 0 ("OXIE16 Meter", the neutral default)
+of `oxie16_meter_read` then carries the track index. Program 0 ("OXIE16 Meter", the neutral default)
 never writes the slot. The program index also rides in the plugin chunk
 (`saveExtraState`), so the marker survives a project reload even if the
 host does not re-send `effSetProgram`.
 
-## Device probe (one deploy, answers everything)
-
-The mixer script carries a one-shot probe for the open device questions:
-set `miProbe = true` in `src/OXIE16.lua` (CFG block), deploy the script pair
-and watch `journalctl -u acvs | grep "mi probe"`. It loads the plugin .so
-(candidate paths: `VST2 Plugins` on the internal drive, extend as needed),
-reads the registry every 500 ms, then 15 s after the first instance appears:
-a SetInsertEnabled sweep over all 16 tracks (200 ms bypass each, reports
-which instance's `blocks` froze + `oxie16_meter_assign` round-trip), then
-the preset-name scan (visibly flickers the track selection). Insert the
-plugin on 1-2 tracks and keep audio running during the sweep. The answers
-(this answers: shared globals, bypass-freeze, signatures, preset scan) go
-into Nachtrag/Knowledge and then the VOL A production integration follows.
-The probe is device-green since 12.12.2026 (10:44 run: FROZEN verdicts,
-`assign(0)->1,1,0`, `s0` round-trip) and OFF by default now.
-
 ## Production (mixer v1.7.0)
 
-The mixer script's TRACK METER block does all of this itself now, with
-`miProbe = false`:
+The mixer script's TRACK METER block does all of this:
 
-* Registry read every tick; a mapped instance feeds its track's VOL A VU
-  (CC 9, dBFS ring scale, clip flash), folded with the track's Volume
-  property (the insert peak is pre-fader) and zeroed on Mute.
-* An instance with `slot == -1` triggers the auto-sync: after any instance
-  peak, a 16 x 500 ms bypass sweep maps each id (guards: exactly ONE id
-  frozen per window AND >= 50 blocks in the previous 500 ms -- an idle
-  track freezes its inserts anyway and must never win a mapping), then
-  `oxie16_meter_assign(id, track, 0)`.
-* The slot IS the sweep index: 0..15 = normalTracks (VOL A cells), 16..23
-  = submixes and 24..27 = returns (VOL B cells 0..11). The master part
-  only activates when the name-based `SetInsertEnabled` round-trips on a
-  submix/return too (only normalTracks are device-proven; a refusal just
-  leaves those cells dark). Master tracks are never temp-named.
-* Page-switch ghost clear: CC 9 values live in the E16
-  page-independently, so the script zeroes all 16 on every switch
-  involving a VOL page (otherwise a VOL A track VU keeps burning on the
-  VOL B cell that shares its channel -- the 10:54 field finding).
-* The mapping lives in the plugin's RAM registry: expect one sync sweep per
-  project load while the metered tracks play. The "Meter N" preset marker
-  above is the manual escape hatch (and the only durable one, via the
-  plugin chunk) if the sweep ever can't run.
+* Registry read every tick; a mapped instance feeds its VOL A track VU (CC 9,
+  dBFS ring scale, clip flash), folded with the track's Volume property and
+  zeroed on Mute.
+* Lazy Cmd10 mapping: each instance is assigned to the slot of the track the
+  host has it on. Name and layout changes trigger a refresh, so moves and
+  renames update the mapping without touching the project.
+* VOL B cells 0-11 show submix/return inserts (slots 16-27); the output pairs
+  on cells 12-15 keep their existing master meter.so values.
+* Page-switch ghost clear: CC 9 values live page-independently in the E16, so
+  the script zeroes them on switches involving a VOL page and lets the active
+  meter re-drive its cells.
+* The mapping lives in the plugin's RAM registry. The "Meter N" preset marker
+  above remains the manual escape hatch and survives a project reload.
 
 ## Install
 

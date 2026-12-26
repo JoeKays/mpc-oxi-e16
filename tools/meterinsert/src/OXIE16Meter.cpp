@@ -19,12 +19,10 @@
 //     share the mapping). The registry is read from the MPC Lua device script
 //     through package.loadlib on this same file (oxie16_meter_* exports), so
 //     the data never touches the filesystem or MIDI.
-//   * Automatic track mapping ("auto-sync"): the Lua side briefly disables a
-//     track's inserts (mpc.tracks.SetInsertEnabled). The host bypasses the
-//     track's insert plugins itself, which stops their process() calls - the
-//     frozen `blocks` counter is the side channel. The Lua sweep watches which
-//     instance froze and assigns that track index. No parameter ritual, no
-//     audible artefact (host bypass is a clean pass-through of the insert).
+//   * Automatic track mapping is non-invasive: the Lua script lazily asks
+//     Cmd10 to follow the host's own objects from each track to this plugin
+//     (oxie16_trackmap.h), then stores the matching track slot with the
+//     assign export. Insert enable/mute state and track names are never changed.
 //   * Presets double as a manual fallback slot marker: selecting the
 //     program "Meter N" on the instance in track N makes the instance write
 //     slot = N-1 into the registry itself (polled from currentProgram() in
@@ -90,9 +88,13 @@ MeterRec* meter_register()
 
 }   // namespace
 
-#include "oxie16_vstdiag.h"
-#include "oxie16_stem.h"
-static_assert(stem::kMax == kMaxMeterInstances, "stem instance count");
+#ifdef __linux__
+  // Track mapping + stem recorder are device (Linux) features. Their
+  // headers use Linux syscalls and are excluded from the Windows native build.
+  #include "oxie16_trackmap.h"
+  #include "oxie16_stem.h"
+  static_assert(stem::kMax == kMaxMeterInstances, "stem instance count");
+#endif
 
 
 // ---------------------------------------------------------------------------
@@ -130,7 +132,9 @@ public:
     {
         if (m_rec != nullptr)
         {
+#ifdef __linux__
             stem::on_destroy((int)(m_rec - g_meter));
+#endif
             m_rec->slot.store(-1, std::memory_order_relaxed);
             m_rec->id.store(0, std::memory_order_relaxed);   // free the registry slot
             m_rec = nullptr;
@@ -145,6 +149,7 @@ public:
         {
             m_rec->blocks.fetch_add(1, std::memory_order_relaxed);
             
+#ifdef __linux__
             const int sidx = (int)(m_rec - g_meter);
             const int64_t sep = stem::epoch_enter(sidx);          // IMMER, auch im Leerlauf: haelt die Zykluszaehlung aktuell
             if (stem::g_inst[sidx].state.load(std::memory_order_relaxed) != stem::IDLE)
@@ -152,6 +157,7 @@ public:
                                 ctx.numInputs > 0 ? ctx.inputs[0] : nullptr,
                                 ctx.numInputs > 1 ? ctx.inputs[1] : nullptr,
                                 ctx.numFrames, ctx.sampleRate);
+#endif
             
 
 
@@ -225,7 +231,11 @@ public:
     }
 };
 
-OXIE16_VSTDIAG_ENTRY(OXIE16Meter)
+#ifdef __linux__
+OXIE16_TRACKMAP_ENTRY(OXIE16Meter)
+#else
+MPC_PLUGIN_ENTRY(OXIE16Meter)
+#endif
 
 // ---------------------------------------------------------------------------
 // Lua bridge: in-place integer result slots, the meter.c/oxie16bridge.c
@@ -340,13 +350,15 @@ static bool lxReadInt(unsigned char*, int, int64_t*) { return false; }
 }   // namespace
 
 
-#define OXIE16_STEM_EXPORT
-#include "oxie16_stem.h"
-#undef OXIE16_STEM_EXPORT
+#ifdef __linux__
+  #define OXIE16_STEM_EXPORT
+  #include "oxie16_stem.h"
+  #undef OXIE16_STEM_EXPORT
 
-#define OXIE16_VSTDIAG_EXPORT
-#include "oxie16_vstdiag.h"
-#undef OXIE16_VSTDIAG_EXPORT
+  #define OXIE16_TRACKMAP_EXPORT
+  #include "oxie16_trackmap.h"
+  #undef OXIE16_TRACKMAP_EXPORT
+#endif
 
 
 extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
@@ -390,8 +402,8 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
 
 extern "C" MPC_EXPORT int oxie16_meter_assign(void* L)
 {
-    // (id, track, placeholder) -> (status, id, track): the Lua sweep writes
-    // the learned mapping after an auto-sync. status: 1 = assigned, 0 =
+    // (id, track, placeholder) -> (status, id, track): Lua writes the
+    // Cmd10 name-matched instance -> track-slot relation. status: 1 = assigned, 0 =
     // unknown id, -1 = bad call. The caller MUST pass a third dummy integer:
     // results are the arg slots, so lxFrame needs as many arg slots as
     // results; with 2 args it refuses the call (returns 0, caller sees

@@ -17,8 +17,8 @@
 //     each instance begins at its first block with epoch >= start_ep, so all
 //     files start in the same cycle.
 //   * stop: same idea with stop_ep.
-//   * gaps: an instance that is skipped by the host (bypassed insert, e.g. the
-//     Lua auto-sync sweep) or whose block was dropped (ring full) shows an epoch
+//   * gaps: an instance that is skipped by the host (for example, a manually
+//     bypassed insert) or whose block was dropped (ring full) shows an epoch
 //     jump; the producer then records a GAP (frames to insert, position in the
 //     ring) and the writer emits that many zero frames at the right place, so
 //     all files keep the same timeline and the same length.

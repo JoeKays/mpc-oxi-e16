@@ -38,20 +38,18 @@ folder on a drive, with a USB stick or the MPC's own file browser.
    on each further track — one click each. The API has no way to load
    an FX rack or add an insert from a script, so this preset is as
    automatic as it gets.
-2. PLAY the metered tracks: the script maps each insert to its track
-   by itself (the auto-sync sweeps with a brief insert bypass; any
-   other insert on a swept track blips briefly once per sync round).
-   A fresh instance maps in the first window, ~0.5 s after it
-   processes audio. Nothing to click, nothing to name.
+2. The script finds the track of each insert by itself within a few
+   seconds (read-only; no bypass, mute or rename, no playback needed).
+   Track names must be unique.
 3. Verify: `journalctl -u acvs | grep "track meter"` shows
-   `registry loaded` and one `instance <id> = track <n>` line per
-   insert.
+   `registry loaded` and one `instance <id> = track slot <n>` line per
+   matched insert.
 
 The manual escape hatch: select the preset **"Meter N"** on the
 instance in track N (1-based). The plugin then claims its slot itself
 — that marker also survives a project reload. Output masters have no
 insert VU by design (their pairs are already metered by the v1.4.0
-ALSA tap); the script says so if it ever can't finish a sweep.
+ALSA tap).
 
 ## Uninstall
 

@@ -280,12 +280,10 @@ automated: the MPC's Lua API can save an FX rack but has no function
 to LOAD one or to add an insert, so the per-track load stays this one
 click in the UI.
 
-Each inserted instance maps itself to its track automatically (the
-auto-sync: a brief insert bypass per candidate while the script learns
-which instance belongs to which track; any other insert on a swept
-track blips briefly once per sync round). A fresh instance maps in
-the first window, ~0.5 s after it processes audio. Nothing to name,
-nothing to click. The manual escape hatch: select the preset
+Each inserted instance finds its track by itself within a few seconds. The
+lookup is read-only: it does not bypass or mute inserts, rename tracks or
+need playback. Track names must be unique. The manual escape hatch: select
+the preset
 **"Meter N"** on the instance in track N (1-based) and the plugin
 claims its slot itself, surviving a project reload. Output masters
 have no insert VU by design — their pairs are already metered by the
