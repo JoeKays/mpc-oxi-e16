@@ -48,7 +48,7 @@
 
 namespace stem {
 
-constexpr int      kMax       = 16;          // == kMaxMeterInstances
+constexpr int      kMax       = 32;          // == kMaxMeterInstances
 constexpr unsigned kChunk     = FLAC_BS;     // writer granularity, frames
 constexpr int      kGapSlots  = 64;
 

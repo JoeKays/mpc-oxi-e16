@@ -56,7 +56,7 @@
 
 namespace {
 
-constexpr int kMaxMeterInstances = 16;
+constexpr int kMaxMeterInstances = 32;
 constexpr int64_t kMeterMagic = 0x4F584D31;    // "OXM1" (read slot 0)
 
 struct MeterRec
