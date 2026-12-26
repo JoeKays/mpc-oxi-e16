@@ -555,7 +555,10 @@ inline int start(const Target* t, int64_t mask, int fmt)
     if (fmt < 0 || fmt > 2) return E_FMT;
     const char* d = getenv("OXIE16_STEM_DIR");
     if (d && *d) snprintf(g_dir, sizeof g_dir, "%s", d);
-    mkdir(g_dir, 0755);
+    { char tmp[256]; snprintf(tmp, sizeof tmp, "%s", g_dir);
+      for (char* p = tmp + 1; *p; ++p)
+          if (*p == '/') { *p = '\0'; mkdir(tmp, 0755); *p = '/'; }
+      mkdir(tmp, 0755); }
     if (access(g_dir, W_OK) != 0) return E_FILE;
     read_names();
 
@@ -594,6 +597,10 @@ inline int start(const Target* t, int64_t mask, int fmt)
         s.last_block_ns.store(mono_ns());
         s.fmt = fmt;
         label_for(s.label, sizeof s.label, chosen[k], t[chosen[k]].slot, t[chosen[k]].id);
+        // deduplicate: if another chosen instance has the same label, append the instance index
+        for (int j = 0; j < k; ++j)
+            if (strcmp(g_inst[chosen[j]].label, s.label) == 0)
+                { size_t L = strlen(s.label); snprintf(s.label + L, sizeof s.label - L, "_%d", chosen[k]); break; }
         snprintf(s.stamp, sizeof s.stamp, "%s", stamp);
         s.stop_ep.store(INT64_MAX);
     }

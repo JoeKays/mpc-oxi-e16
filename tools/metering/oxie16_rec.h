@@ -355,7 +355,10 @@ static int rec_start(int64_t p0, int64_t p1)
 
     const char *dir = getenv("OXIE16_REC_DIR");
     if (!dir || !*dir) dir = "/nvme/MPC Documents/Recordings";
-    mkdir(dir, 0755);
+    { char tmp[320]; snprintf(tmp, sizeof tmp, "%s", dir);
+      for (char *p = tmp + 1; *p; ++p)
+          if (*p == '/') { *p = '\0'; mkdir(tmp, 0755); *p = '/'; }
+      mkdir(tmp, 0755); }
     rec_read_names(r, dir);
 
     time_t t = time(NULL);
