@@ -147,9 +147,11 @@ local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
-local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {} -- Q page: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
+local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {}
+local pushAt = {}                             -- tick when each encoder was pressed (long press detection) -- Q page: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
 for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
+
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
   qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
 end
@@ -211,7 +213,7 @@ local function mdim(c) return c * DIM * ZDIM // 100 end -- the marker level (ZDI
 local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
 local vu = {}                             -- MASTER METER: VU 0..127 per channel, from CC 9 on the wire;
-local recording = false                   -- true while the MPC is recording (CC 15 on ch 15)
+local recBits = 0                         -- recording indicator bits: bit0 = master, bit1 = stem (CC 15 on ch 15)
                                            -- declared BEFORE paintRing (which draws the meter bar from it):
                                            -- a local under the function would resolve to a nil GLOBAL there
 
@@ -267,35 +269,46 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   -- is reading then, and a turned knob must not hide its echo. v1.7.0: VOL A
   -- too (per-track VU via the OXIE16 Meter insert); VOL B cells 12-15 keep
   -- the master pair VU, cells 0-11 the submix/return insert VU.
+  local isVol = (pg == P_VOL or pg == PVOLB)
   local mtr = nil
-  if (pg == PVOLB or pg == P_VOL) and not f and own[i] == 0 and (vu[i] or 0) > 0 then
-    mtr = math.min(16, ((vu[i] or 0) * 16 + 126) // 127)
-    if mtr < 1 then mtr = 1 end
+  if isVol and not f and own[i] == 0 and (vu[i] or 0) > 0 then
+    mtr = math.max(1, math.min(16, ((vu[i] or 0) * 16 + 126) // 127))
     a, z, mk = 1, mtr, false
   end
-  -- the bar LEDs 1-10 show the track's OWN colour UNCHANGED
-  -- (a yellow track's bar stays yellow); when the track itself is yellow,
-  -- the SCALE's yellow zone (11-13) reads ORANGE instead, so bar and scale
-  -- stay apart; red 14-16 always stays
-  local msy = mtr and (r > 150 and g > 150 and b < 80)
-  for led = 1, 16 do
-    if led >= a and led <= z or led >= a + 16 and led <= z + 16 then
-      if mtr then
+  if isVol and not f then
+    for led = 1, 16 do ring.set(p, led, 0, 0, 0) end
+    ring.set(p, 1, dim(r), dim(g), dim(b))
+    ring.set(p, 16, dim(r), dim(g), dim(b))
+    if mtr then
+      local msy = r > 150 and g > 150 and b < 80
+      for led = 1, mtr do
         local mr, mg, mb
         if led >= 14 then mr, mg, mb = 255, 0, 0
         elseif led >= 11 then
           if msy then mr, mg, mb = 255, 128, 0 else mr, mg, mb = 255, 255, 0 end
         else mr, mg, mb = r, g, b end
         ring.set(p, led, dim(mr), dim(mg), dim(mb))
-      elseif mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
-      else ring.set(p, led, dim(r), dim(g), dim(b)) end
-    else
-      ring.set(p, led, 0, 0, 0)
+      end
     end
-  end
-  if mtr then
     local vled = math.max(1, math.min(16, math.floor(v[pg][i] * 16 / FULL + 0.5)))
     ring.set(p, vled, dim(255), dim(255), dim(255))
+  else
+    local msy = mtr and (r > 150 and g > 150 and b < 80)
+    for led = 1, 16 do
+      if led >= a and led <= z or led >= a + 16 and led <= z + 16 then
+        if mtr then
+          local mr, mg, mb
+          if led >= 14 then mr, mg, mb = 255, 0, 0
+          elseif led >= 11 then
+            if msy then mr, mg, mb = 255, 128, 0 else mr, mg, mb = 255, 255, 0 end
+          else mr, mg, mb = r, g, b end
+          ring.set(p, led, dim(mr), dim(mg), dim(mb))
+        elseif mk then ring.set(p, led, mdim(r), mdim(g), mdim(b))
+        else ring.set(p, led, dim(r), dim(g), dim(b)) end
+      else
+        ring.set(p, led, 0, 0, 0)
+      end
+    end
   end
   ring.show()
 end
@@ -382,7 +395,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
   -- arrived and valfull was never set (the title always fell back to the
   -- 4-char cut). Its own guard, BEFORE the d1 >= 96 block, because 81..93 < 96
   if ch == 15 and d1 == 15 then
-    recording = (d2 or 0) > 0
+    recBits = d2 or 0
     shown = nil
     return
   end
@@ -582,6 +595,7 @@ function controller.onEncoderPress(e)
   if e.id > 16 and e.id <= 32 then
     local i = FLIP[e.id - 16]   -- v1.4.6: the press id is the knob's e.id, counted top-down
     held[i] = true
+    pushAt[i] = tk
     qpt[i] = false  -- v1.4.5: armed on EVERY page now (a held turn below marks it a fine adjust instead)
   end
 end
@@ -599,8 +613,10 @@ function controller.onEncoderRelease(e)
     -- MPC decides by page what it does. A held turn was a FINE adjust,
     -- not a press: qpt suppresses it here too.
     if not qpt[i] then
-      sendCC(15, 127, i - 1)   -- CC 127: the press (the MPC decides by page what it does)
+      local long = pushAt[i] and (tk - pushAt[i]) >= 25
+      sendCC(15, long and 126 or 127, i - 1)
     end
+    pushAt[i] = nil
   end
 end
 
@@ -697,7 +713,10 @@ local function upd()
     -- receive counter. No build-marker prefix: the title row is prime
     -- space, and the build shows in the CI and in the behavior alone.
     s = s or (alive > 150 and ("NO MPC " .. r) or (PNAME[pg] .. " " .. r))
-    if recording then s = "REC " .. s end
+    if recBits > 0 then
+      local ri = (recBits & 3) == 3 and "TM " or (recBits & 2) > 0 and "T " or "M "
+      s = ri .. s
+    end
     if s ~= shown then
       if setTitleSafe(s) then shown = s end
       title = nil

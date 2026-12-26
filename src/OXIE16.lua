@@ -101,7 +101,8 @@ local CCPRESS = 127              -- E16 -> MPC: an encoder push (value = encoder
                                  -- SND pages = toggle the send 0 <-> 100% (v1.4.8)
 
 local CCHYB = 4                  -- MPC -> E16 (v1.5.1): per channel, 1 = this VOL A cell mirrors its srcPage slot (PROJECT 2 since V157)
-local CCREC = 15                 -- MPC -> E16 (ch 15): 1 = recording active, 0 = idle
+local CCREC = 15                 -- MPC -> E16 (ch 15): recording bitfield (bit0 = master, bit1 = stem)
+local CCLPRESS = 126             -- E16 -> MPC (ch 15): long press (encoder index 0..15)
 
 -- v1.5.1 VOL A mirror (V142): modular config seed. The free cells of HYBRID.page mirror the
 -- Q-Link slots of HYBRID.srcPage at the same encoder position. This block is where the
@@ -413,6 +414,13 @@ local function cc(ch, num, val)
   if not m then sentFail = sentFail + 1 return end
   local ok = callm(m, "SendMIDICC", ch, num, val, CFG.port)     -- verified signature: (channel, cc, value, outputIndex)
   if ok then sent = sent + 1 else sentFail = sentFail + 1 end
+end
+
+local function sendRecState()
+  local bits = 0
+  if S.rec and S.rec.active then bits = bits | 1 end
+  if S.stem and S.stem.active then bits = bits | 2 end
+  cc(15, CCREC, bits)
 end
 
 local function sendVal(ch, x)                        -- 14-bit value as a CC pair, lo last
@@ -1831,7 +1839,6 @@ function S.recCall(cmd, a, b)
   end
   return r
 end
-local dblPress = {}                                   -- double-press state per output cell: tick of last press
 function S.recToggle(k)                              -- encoder press on VOL B output cell k (12..15)
   local R = S.rec
   if popupOpen() then return end
@@ -1843,7 +1850,7 @@ function S.recToggle(k)                              -- encoder press on VOL B o
     if s[1] == 1 and (R.pair == nil or R.pair == pr) then
       log(string.format("recorder: STOP requested (pair %d)", pr))
       S.recCall(2, 0, 0)
-      cc(15, CCREC, 0)
+      sendRecState()
     else
       log("recorder: busy (state " .. tostring(s[1]) .. ") -- press the recording output to stop it")
     end
@@ -1855,7 +1862,7 @@ function S.recToggle(k)                              -- encoder press on VOL B o
     R.active, R.cell, R.pair = true, k, pr
     log(string.format("recorder: STARTED output %d (pair %d = device channels %d/%d)", k - 11, pr, pr * 2, pr * 2 + 1))
     sendName(k, "REC ")
-    cc(15, CCREC, 1)
+    sendRecState()
   else
     log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
   end
@@ -1868,7 +1875,7 @@ function S.recPoll()                                 -- twice a second: notice t
   if r[1] == 0 then
     local k = R.cell
     R.active, R.cell, R.pair = false, nil, nil
-    cc(15, CCREC, 0)
+    sendRecState()
     log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
       r[5] ~= 0 and (" (" .. tostring(R.errs[r[5]] or "?") .. ")") or ""))
     if connected and cur == 14 and k then sendName(k, mutd[k] and "MUTE" or names[k] or "    ") end
@@ -1950,29 +1957,24 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           -- bindings survive (the page never left VOL A on this side)
           if cur == HYBRID.page then for i = 0, 15 do hyb[i] = nil end end
           refresh()
-          if S.rec and S.rec.active then cc(15, CCREC, 1) end
+          sendRecState()
           log("E16 connected, page " .. cur)
         end
         return
       elseif ccnum == CCPRESS then
-        -- v1.5.1: a hybrid cell presses like a Q cell (applyMute dies by itself:
-        -- a free cell has no track behind it)
         if isQ(cur) or (cur == HYBRID.page and hyb[value]) then applyToggle(value) end
-        local d = pgd(cur)              -- v1.4.5/8: the press acts on the value pages too
+        local d = pgd(cur)
         if d.prop == "Pan" then applyCenter(value)
-        elseif d.prop == "Volume" then
-          if d.master and value == 11 then S.stemToggle()
-          elseif d.master and value >= 12 and METERPAIR[value + 1] then
-            if tick - (dblPress[value] or -100) < 20 then
-              dblPress[value] = nil
-              applyMute(value)       -- undo the first press's mute
-              S.recToggle(value)
-            else
-              dblPress[value] = tick
-              applyMute(value)
-            end
-          else applyMute(value) end
+        elseif d.prop == "Volume" then applyMute(value)
         elseif d.prop and d.prop:sub(1, 4) == "Send" then applySendToggle(value) end
+        return
+      elseif ccnum == CCLPRESS then
+        local d = pgd(cur)
+        if d.prop == "Volume" then
+          if d.master and value == 11 then S.stemToggle()
+          elseif d.master and value >= 12 and METERPAIR[value + 1] then S.recToggle(value)
+          end
+        end
         return
       end
     end
@@ -2036,6 +2038,7 @@ function S.stemToggle()
     if not r then return end
     if r[1] == 1 or r[1] == 2 then
       R.active = true
+      sendRecState()
       log(string.format("stems: STARTED (%s), all mapped instances begin in the same host cycle",
         R.fmt == 0 and "float32 WAV" or (R.fmt == 1 and "24-bit WAV" or "24-bit FLAC")))
     else
@@ -2044,6 +2047,7 @@ function S.stemToggle()
   elseif s[1] == 1 or s[1] == 2 then
     log("stems: STOP requested")
     S.stemCall(2, 0, 0)
+    sendRecState()
   else
     log("stems: busy (finalising), state " .. tostring(s[1]))
   end
@@ -2055,6 +2059,7 @@ function S.stemPoll()                                 -- twice a second: report 
   if not r then return end
   if r[1] == 0 then
     R.active = false
+    sendRecState()
     log(string.format("stems: FINISHED %d s, %d KiB, %d silence frames inserted (host skips/dropped blocks), err=%d%s",
       r[3], r[4], r[5], r[6], r[6] ~= 0 and (" (" .. tostring(R.errs[r[6]] or "?") .. ")") or ""))
   elseif tick % 250 == 7 then
@@ -2600,7 +2605,8 @@ function S.OnLoad(...)
     for num = CCVF, CCVF + 12 do                  -- the full Q-Link value text stream
       callm(m, "AddCCToScript", 15, num)
     end
-    callm(m, "AddCCToScript", 15, CCPRESS)       -- the encoder push (boolean toggle)
+    callm(m, "AddCCToScript", 15, CCPRESS)
+    callm(m, "AddCCToScript", 15, CCLPRESS)       -- the encoder push (boolean toggle)
   end
   if S.timer then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and

@@ -51,13 +51,13 @@ H.test("OnLoad registers exactly the protocol CC set", function()
   local n = 0
   for _ in pairs(set) do n = n + 1 end
   -- channels 0..15: name/text/value/colour CCs; channel 15: control CCs
-  H.eq(n, 16 * 13 + 5 + 13 + 13 + 1, "registered CC count")
+  H.eq(n, 16 * 13 + 5 + 13 + 13 + 1 + 1, "registered CC count")
   for ch = 0, 15 do
     for _, num in ipairs({ 0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14 }) do
       H.eq(set[ch .. ":" .. num], true, "missing registration " .. ch .. ":" .. num)
     end
   end
-  for _, num in ipairs({ 96, 97, 98, 99, 100, 127 }) do
+  for _, num in ipairs({ 96, 97, 98, 99, 100, 126, 127 }) do
     H.eq(set["15:" .. num], true, "missing control registration 15:" .. num)
   end
   for num = 101, 113 do
@@ -66,7 +66,7 @@ H.test("OnLoad registers exactly the protocol CC set", function()
   for num = 81, 93 do
     H.eq(set["15:" .. num], true, "missing value-stream registration 15:" .. num)
   end
-  for num = 114, 126 do
+  for num = 114, 125 do
     H.eq(set["15:" .. num], nil, "the channel-mode range must not be registered 15:" .. num)
   end
   H.eq(m.timerms, 20, "timer rate")
@@ -75,7 +75,7 @@ end)
 H.test("heartbeat connect pushes the boot-page (VOL) state exactly", function()
   local m = fresh()
   m.connect()
-  H.eq(#m.out, 144, "16 tracks x (2 value + 4 name + 3 colour)")
+  H.eq(#m.out, 145, "16 tracks x (2 value + 4 name + 3 colour) + 1 recState")
   local exp = {
     { 0, 10, 64 }, { 0, 11, 0 },            -- 0.5 -> 8192
     { 0, 0, 84 }, { 0, 1, 114 }, { 0, 2, 107 }, { 0, 3, 65 },    -- "TrkA": E1 (bottom-left) shows track 1
