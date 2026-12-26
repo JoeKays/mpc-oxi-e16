@@ -98,9 +98,11 @@ inline std::atomic<uint64_t> g_epoch{0};       // epoch << 16 | seen-mask
 inline std::atomic<int>    g_err{0};
 inline std::atomic<int>    g_writer{0};        // writer thread alive
 #ifndef OXIE16_STEM_DEFAULT_DIR
-#define OXIE16_STEM_DEFAULT_DIR "/data/tmp"      // override at build time (-DOXIE16_STEM_DEFAULT_DIR=\"/nvme/stems\") or per process with the env OXIE16_STEM_DIR
+#define OXIE16_STEM_DEFAULT_DIR "/nvme/MPC Documents/Recordings"
 #endif
 inline char                g_dir[256] = OXIE16_STEM_DEFAULT_DIR;
+inline char                g_project[128] = {0};
+inline char                g_slotname[28][64] = {{0}};
 inline flac_work           g_flw;
 
 // --------------------------------------------------------------------- epochs
@@ -274,7 +276,10 @@ inline void sink_header(Inst& s, uint64_t frames, bool sync)
 inline bool sink_open(Inst& s)
 {
     const char* ext = s.fmt == F_FLAC ? "flac" : "wav";
-    snprintf(s.path, sizeof s.path, "%s/stem_%s_%s.%s", g_dir, s.stamp, s.label, ext);
+    if (g_project[0])
+        snprintf(s.path, sizeof s.path, "%s/%s_%s_%s.%s", g_dir, s.stamp, g_project, s.label, ext);
+    else
+        snprintf(s.path, sizeof s.path, "%s/%s_%s.%s", g_dir, s.stamp, s.label, ext);
     s.fd = open(s.path, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (s.fd < 0) return false;
     s.fl_frameno = 0; s.fl_min = ~0u; s.fl_max = 0; s.accn = 0;
@@ -474,11 +479,54 @@ inline void* writer_main(void*)
 }
 
 // ----------------------------------------------------------------- control thread
-struct Target { bool live; int64_t slot; int64_t id; };      // filled by the caller from the registry
+struct Target { bool live; int64_t slot; int64_t id; };
+
+inline void sanitize(char* s)
+{
+    for (char* p = s; *p; ++p)
+        if (*p == '/' || *p == '\\' || *p == ':' || *p == '*' ||
+            *p == '?' || *p == '"'  || *p == '<' || *p == '>' || *p == '|')
+            *p = '_';
+    size_t len = strlen(s);
+    while (len > 0 && s[len - 1] == ' ') s[--len] = '\0';
+}
+
+inline void read_names()
+{
+    g_project[0] = '\0';
+    for (int i = 0; i < 28; ++i) g_slotname[i][0] = '\0';
+    char path[300];
+    snprintf(path, sizeof path, "%s/.oxie16_names", g_dir);
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, (int)sizeof line, f))
+    {
+        char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
+        nl = strchr(line, '\r'); if (nl) *nl = '\0';
+        if (strncmp(line, "project=", 8) == 0)
+        {
+            snprintf(g_project, sizeof g_project, "%s", line + 8);
+            sanitize(g_project);
+        }
+        else
+        {
+            int slot = -1; char name[64] = {0};
+            if (sscanf(line, "%d=%63[^\n]", &slot, name) == 2 && slot >= 0 && slot < 28)
+            {
+                sanitize(name);
+                snprintf(g_slotname[slot], sizeof g_slotname[slot], "%s", name);
+            }
+        }
+    }
+    fclose(f);
+}
 
 inline void label_for(char* out, size_t n, int idx, int64_t slot, int64_t id)
 {
-    if (slot >= 0 && slot <= 15)       snprintf(out, n, "trk%02d", (int)slot + 1);
+    if (slot >= 0 && slot < 28 && g_slotname[slot][0])
+        snprintf(out, n, "%s", g_slotname[slot]);
+    else if (slot >= 0 && slot <= 15)       snprintf(out, n, "trk%02d", (int)slot + 1);
     else if (slot >= 16 && slot <= 23) snprintf(out, n, "sub%d", (int)slot - 15);
     else if (slot >= 24 && slot <= 27) snprintf(out, n, "ret%d", (int)slot - 23);
     else                               snprintf(out, n, "inst%lld", (long long)id);
@@ -506,6 +554,7 @@ inline int start(const Target* t, int64_t mask, int fmt)
     if (d && *d) snprintf(g_dir, sizeof g_dir, "%s", d);
     mkdir(g_dir, 0755);
     if (access(g_dir, W_OK) != 0) return E_FILE;
+    read_names();
 
     const double secs = 8.0;                        // ring length; rate assumed <= 96 kHz
     int chosen[kMax], nc = 0;

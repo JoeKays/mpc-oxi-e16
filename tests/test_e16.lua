@@ -45,19 +45,20 @@ end
 
 -- ------------------------------------------------------------------- rings
 
-H.test("VOL-page zero: 1 marker LED each side of the bottom seam", function()
+H.test("VOL-page zero: track-colour anchors + white position LED at the bottom", function()
   local m = fresh()
   m.setvalue(0, 0)
-  H.eq(litstr(m, 1), "1,16", "the zero marker")
-  H.triple(led(m, 1, 1), { 0, 25, 5 }, "marker at ZDIM 10 = the arc level (form-only distinction), DEFCOL 0,255,51: 51//10 = 5")
-  H.triple(led(m, 1, 16), { 0, 25, 5 }, "marker on the other side")
+  H.eq(litstr(m, 1), "1,16", "track-colour anchors at 1 and 16, white position LED at 1")
+  H.triple(led(m, 1, 1), { 25, 25, 25 }, "LED 1: white position LED (overwrites track colour)")
+  H.triple(led(m, 1, 16), { 0, 25, 5 }, "LED 16: track colour anchor")
 end)
 
-H.test("VOL-page value 455: the first LED above the dead zone", function()
+H.test("VOL-page value 455: white position LED at 1, track-colour anchors", function()
   local m = fresh()
   m.setvalue(0, 455)
-  H.eq(litstr(m, 1), "1", "one step up from zero lights LED 1")
-  H.triple(led(m, 1, 1), { 0, 25, 5 }, "full arc brightness (dim), not marker")
+  H.eq(litstr(m, 1), "1,16", "position LED at 1, anchor at 16")
+  H.triple(led(m, 1, 1), { 25, 25, 25 }, "white position LED at LED 1")
+  H.triple(led(m, 1, 16), { 0, 25, 5 }, "track colour anchor")
 end)
 
 H.test("PAN is bipolar at the top seam (Builds Y-Y3)", function()
@@ -89,11 +90,9 @@ H.test("overload flash: the whole ring red, 30 ticks", function()
   m.ticks(29)
   H.triple(led(m, 1, 8), { 25, 0, 0 }, "still flashing at tick 29")
   m.ticks(2)
-  -- the VOL-page zero marker sits at LEDs 1 and 16 (the bottom seam), NOT at 8
-  -- (that is the PAN centre) -- the first draft checked 8 and failed
-  H.triple(led(m, 1, 1), { 0, 25, 5 }, "back to the zero marker when the flash ends")
-  H.triple(led(m, 1, 16), { 0, 25, 5 }, "the marker on the other side of the seam")
-  H.triple(led(m, 1, 8), { 0, 0, 0 }, "and LED 8 dark again: only the marker is lit")
+  H.triple(led(m, 1, 1), { 25, 25, 25 }, "back to white position LED at 1 when flash ends")
+  H.triple(led(m, 1, 16), { 0, 25, 5 }, "track-colour anchor at 16")
+  H.triple(led(m, 1, 8), { 0, 0, 0 }, "and LED 8 dark again")
 end)
 
 H.test("unassigned Q-Link stays completely dark", function()

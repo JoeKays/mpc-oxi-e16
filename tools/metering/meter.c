@@ -486,6 +486,7 @@ static void dbg(const char *fmt, ...)
     dbg_raw(b, (size_t)n);
 }
 
+#include "oxie16_flac.h"
 #include "oxie16_rec.h"
 
 #define OPEN_COMMON(flags)                                            \

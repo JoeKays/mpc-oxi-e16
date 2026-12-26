@@ -1476,13 +1476,27 @@ local function readNames()
   return changed
 end
 
--- RECORDER TEST (v1.7.1): VOL B, encoder press on an OUTPUT cell (12..15 = Out 1/2 .. 7/8,
--- device pairs 0..3) starts/stops oxie16_rec on that pair (24-bit WAV, see meter.so).
--- All state lives in S.rec (no new top-level locals: this file is close to Lua's 200-local limit).
+-- RECORDER (v1.7.1 → v1.8): VOL B long press on an OUTPUT cell (12..15) records ALL
+-- output pairs as FLAC. Long press on cell 11 records per-track stems (also FLAC).
+-- All state lives in S.rec / S.stem (no new top-level locals: 200-local limit).
 S.rec = S.rec or { active = false, cell = nil, pair = nil, fn = nil, miss = false }
+
+local REC_DIR = "/nvme/MPC Documents/Recordings"
+local function writeNamesFile()
+  pcall(function()
+    os.execute("mkdir -p '" .. REC_DIR .. "'")
+    local f = io.open(REC_DIR .. "/.oxie16_names", "w")
+    if not f then return end
+    for i = 0, 15 do
+      local r = getv(prop(i, "Name"))
+      if r and r ~= "" then f:write(i .. "=" .. tostring(r):sub(1, 60) .. "\n") end
+    end
+    f:close()
+  end)
+end
 function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
   local r = S.rec
-  if r.active and r.cell == i and cur == 14 then return "REC " end
+  if r.active and i >= 12 and cur == 14 then return "REC " end
   return nil
 end
 
@@ -1839,29 +1853,28 @@ function S.recCall(cmd, a, b)
   end
   return r
 end
-function S.recToggle(k)                              -- encoder press on VOL B output cell k (12..15)
+function S.recToggle(k)                              -- long press on VOL B output cell: record ALL outputs as FLAC
   local R = S.rec
   if popupOpen() then return end
-  local pr = METERPAIR[k + 1]
-  if not pr then return end
   local s = S.recCall(0, 0, 0)
   if not s then return end
   if s[1] ~= 0 then
-    if s[1] == 1 and (R.pair == nil or R.pair == pr) then
-      log(string.format("recorder: STOP requested (pair %d)", pr))
+    if s[1] == 1 then
+      log("recorder: STOP requested (all outputs)")
       S.recCall(2, 0, 0)
       sendRecState()
     else
-      log("recorder: busy (state " .. tostring(s[1]) .. ") -- press the recording output to stop it")
+      log("recorder: busy (state " .. tostring(s[1]) .. ")")
     end
     return
   end
-  local r = S.recCall(1, pr, -1)
+  writeNamesFile()
+  local r = S.recCall(1, 0, -1)
   if not r then return end
   if r[1] == 1 then
-    R.active, R.cell, R.pair = true, k, pr
-    log(string.format("recorder: STARTED output %d (pair %d = device channels %d/%d)", k - 11, pr, pr * 2, pr * 2 + 1))
-    sendName(k, "REC ")
+    R.active, R.cell, R.pair = true, k, nil
+    log("recorder: STARTED all output pairs as FLAC")
+    for i = 12, 15 do if connected and cur == 14 then sendName(i, "REC ") end end
     sendRecState()
   else
     log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
@@ -1878,7 +1891,9 @@ function S.recPoll()                                 -- twice a second: notice t
     sendRecState()
     log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
       r[5] ~= 0 and (" (" .. tostring(R.errs[r[5]] or "?") .. ")") or ""))
-    if connected and cur == 14 and k then sendName(k, mutd[k] and "MUTE" or names[k] or "    ") end
+    if connected and cur == 14 then
+      for i = 12, 15 do sendName(i, mutd[i] and "MUTE" or names[i] or "    ") end
+    end
   elseif tick % 250 == 7 then
     log(string.format("recorder: running %d s, %d KiB, %d dropped frames", r[2], r[3], r[4]))
   end
@@ -2007,7 +2022,7 @@ end
 
 -- STEM RECORDER (insert side): control from OXIE16.lua. Paste before "function S.HandleTimer()".
 -- fmt: 0 = float32 WAV (no clipping above 0 dBFS, recommended for pre-fader stems), 1 = 24-bit WAV, 2 = 24-bit FLAC
-S.stem = S.stem or { active = false, fmt = 0, fn = nil }
+S.stem = S.stem or { active = false, fmt = 2, fn = nil }
 S.stem.errs = { [1] = "no mapped meter instance", [2] = "cannot write to the target folder", [3] = "out of memory",
   [4] = "thread start failed", [5] = "write error (disk full?)", [6] = "busy (still finalising)", [7] = "bad format" }
 function S.stemCall(cmd, mask, fmt)
@@ -2034,6 +2049,7 @@ function S.stemToggle()
   local s = S.stemCall(0, 0, 0)
   if not s then return end
   if s[1] == 0 then
+    writeNamesFile()
     local r = S.stemCall(1, 0, R.fmt)
     if not r then return end
     if r[1] == 1 or r[1] == 2 then
