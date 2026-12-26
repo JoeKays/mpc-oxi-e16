@@ -109,13 +109,13 @@ fi
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "5/$STEPS OXIE16 Meter VST2 insert -> /nvme/VST2 Plugins/"
     VSTPKG="$PKG/meter-insert/JoeKays - VST - OXIE16 Meter"
-    VSTDST="/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter"
+    VSTDST="/nvme/VST2 Plugins"
     if [ -d "$VSTPKG" ]; then
-        mkdir -p "$VSTDST/VST"
-        if cp -r "$VSTPKG/"* "$VSTDST/"; then
-            ok "OXIE16 Meter VST2 plugin copied to $VSTDST"
+        rm -rf "$VSTDST/JoeKays - VST - OXIE16 Meter"
+        if cp -r "$VSTPKG" "$VSTDST/"; then
+            ok "OXIE16 Meter VST2 plugin copied to $VSTDST/"
         else
-            fail "could not copy the VST2 plugin to $VSTDST"
+            fail "could not copy the VST2 plugin to $VSTDST/"
         fi
     else
         fail "pkg/meter-insert/JoeKays - VST - OXIE16 Meter/ missing"
