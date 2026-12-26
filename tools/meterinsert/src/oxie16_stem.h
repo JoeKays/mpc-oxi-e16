@@ -102,7 +102,8 @@ inline std::atomic<int>    g_writer{0};        // writer thread alive
 #endif
 inline char                g_dir[256] = OXIE16_STEM_DEFAULT_DIR;
 inline char                g_project[128] = {0};
-inline char                g_slotname[28][64] = {{0}};
+constexpr int              kMaxSlots = 140;   // 128 normal + 8 submix + 4 return
+inline char                g_slotname[kMaxSlots][64] = {{0}};
 inline flac_work           g_flw;
 
 // --------------------------------------------------------------------- epochs
@@ -111,11 +112,11 @@ inline int64_t epoch_enter(int idx)
     const uint64_t bit = 1ull << idx;
     uint64_t cur = g_epoch.load(std::memory_order_relaxed), nw;
     do {
-        nw = (cur & bit) ? ((((cur >> 16) + 1) << 16) | bit) : (cur | bit);
+        nw = (cur & bit) ? ((((cur >> 32) + 1) << 32) | bit) : (cur | bit);
     } while (!g_epoch.compare_exchange_weak(cur, nw));
-    return (int64_t)(nw >> 16);
+    return (int64_t)(nw >> 32);
 }
-inline int64_t epoch_now() { return (int64_t)(g_epoch.load() >> 16); }
+inline int64_t epoch_now() { return (int64_t)(g_epoch.load() >> 32); }
 
 inline int64_t mono_ns()
 {
@@ -494,7 +495,7 @@ inline void sanitize(char* s)
 inline void read_names()
 {
     g_project[0] = '\0';
-    for (int i = 0; i < 28; ++i) g_slotname[i][0] = '\0';
+    for (int i = 0; i < kMaxSlots; ++i) g_slotname[i][0] = '\0';
     char path[300];
     snprintf(path, sizeof path, "%s/.oxie16_names", g_dir);
     FILE* f = fopen(path, "r");
@@ -512,7 +513,7 @@ inline void read_names()
         else
         {
             int slot = -1; char name[64] = {0};
-            if (sscanf(line, "%d=%63[^\n]", &slot, name) == 2 && slot >= 0 && slot < 28)
+            if (sscanf(line, "%d=%63[^\n]", &slot, name) == 2 && slot >= 0 && slot < kMaxSlots)
             {
                 sanitize(name);
                 snprintf(g_slotname[slot], sizeof g_slotname[slot], "%s", name);
@@ -525,11 +526,11 @@ inline void read_names()
 inline void label_for(char* out, size_t n, int idx, int64_t slot, int64_t id)
 {
     char prefix[24];
-    if (slot >= 0 && slot <= 15)       snprintf(prefix, sizeof prefix, "trk%02d", (int)slot + 1);
-    else if (slot >= 16 && slot <= 23) snprintf(prefix, sizeof prefix, "sub%d", (int)slot - 15);
-    else if (slot >= 24 && slot <= 27) snprintf(prefix, sizeof prefix, "ret%d", (int)slot - 23);
+    if (slot >= 0 && slot < 128)       snprintf(prefix, sizeof prefix, "trk%02d", (int)slot + 1);
+    else if (slot >= 128 && slot < 136) snprintf(prefix, sizeof prefix, "sub%d", (int)slot - 127);
+    else if (slot >= 136 && slot < 140) snprintf(prefix, sizeof prefix, "ret%d", (int)slot - 135);
     else                               snprintf(prefix, sizeof prefix, "inst%lld", (long long)id);
-    if (slot >= 0 && slot < 28 && g_slotname[slot][0])
+    if (slot >= 0 && slot < kMaxSlots && g_slotname[slot][0])
         snprintf(out, n, "%s_%s", prefix, g_slotname[slot]);
     else
         snprintf(out, n, "%s", prefix);

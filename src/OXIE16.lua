@@ -1488,26 +1488,31 @@ local function trkName(t)
   return ok and getv(p) or nil
 end
 local function writeNamesFile()
+  local wrote = 0
   pcall(function()
     os.execute("mkdir -p '" .. REC_DIR .. "'")
     local f = io.open(REC_DIR .. "/.oxie16_names", "w")
-    if not f then return end
-    for i = 0, 15 do
+    if not f then log("writeNamesFile: cannot open " .. REC_DIR .. "/.oxie16_names"); return end
+    local nt = 0
+    pcall(function() nt = mpc.tracks.normalTracks.GetCount and mpc.tracks.normalTracks.GetCount() or 0 end)
+    if type(nt) ~= "number" or nt <= 0 then nt = 128 end
+    for i = 0, nt - 1 do
       local ok, t = pcall(function() return mpc.tracks.normalTracks[i] end)
       local n = ok and trkName(t)
-      if type(n) == "string" and n ~= "" then f:write(i .. "=" .. n:sub(1, 60) .. "\n") end
+      if type(n) == "string" and n ~= "" then f:write(i .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
     end
     resolveB()
     for i = 1, 8 do
       local n = trkName(SUBS[i])
-      if type(n) == "string" and n ~= "" then f:write((i + 15) .. "=" .. n:sub(1, 60) .. "\n") end
+      if type(n) == "string" and n ~= "" then f:write((127 + i) .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
     end
     for i = 1, 4 do
       local n = trkName(RETS[i])
-      if type(n) == "string" and n ~= "" then f:write((i + 23) .. "=" .. n:sub(1, 60) .. "\n") end
+      if type(n) == "string" and n ~= "" then f:write((135 + i) .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
     end
     f:close()
   end)
+  if wrote > 0 then log("writeNamesFile: " .. wrote .. " names written") end
 end
 function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
   local r = S.rec
@@ -1892,7 +1897,7 @@ function S.recToggle(k)                              -- long press on VOL B outp
   if r[1] == 1 then
     R.active, R.cell, R.pair = true, k, nil
     log("recorder: STARTED all output pairs as FLAC")
-    for i = 12, 15 do if connected and cur == 14 then sendName(i, "REC ") end end
+    for i = 12, 15 do if connected and cur == 14 then sendName(i, S.recLabel(i) or "REC ") end end
     sendRecState()
   else
     log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
@@ -2184,7 +2189,7 @@ function S.HandleTimer()
               -- v1.7.0: a submix/return insert clip (pre-fader, at/above
               -- CFG.clipAt) arms VOL B cell k the same way -- one bitmap,
               -- one sender, both sources
-              if k <= 11 and TVU.spv[k] ~= nil and tick - (TVU.tclip[k + 16] or -1000) < 25 then fb = fb | (1 << k) end
+              if k <= 11 and TVU.spv[k] ~= nil and tick - (TVU.tclip[k + 128] or -1000) < 25 then fb = fb | (1 << k) end
             end
             if #cand > 1 then                        -- biggest change first: the eye follows the loudest bus
               table.sort(cand, function(a, b) return a[3] > b[3] end)
@@ -2351,20 +2356,19 @@ function S.HandleTimer()
             end
             if not T.ids[id] and slot < 0 then T.mapDirty, T.mapRetry, T.mapAttempts = true, 0, 0 end
             T.ids[id] = true
-            if slot >= 0 and slot <= 27 then
-              msMap[slot] = true
-              -- Mapped: attack immediately, release smoothly. Frozen blocks mean stale peak.
-              local x = (db > 0) and pk or 0
-              if slot <= 15 then
-                TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
-              else
-                TVU.spv[slot - 16] = math.max(x, (TVU.spv[slot - 16] or 0) * 0.94)
-              end
-              local fv = (slot <= 15) and TVU.tvol[slot] or TVU.smvol[slot - 16]
+            msMap[slot] = true
+            local x = (db > 0) and pk or 0
+            if slot >= 0 and slot <= 15 then
+              TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
+              local fv = TVU.tvol[slot]
               if x * faderGain(fv or 1) >= CFG.clipAt then TVU.tclip[slot] = tick end
-            else
-              unmapped = unmapped + 1
+            elseif slot >= 128 and slot <= 139 then
+              local si = slot - 128
+              TVU.spv[si] = math.max(x, (TVU.spv[si] or 0) * 0.94)
+              local fv = TVU.smvol[si]
+              if x * faderGain(fv or 1) >= CFG.clipAt then TVU.tclip[slot] = tick end
             end
+            if slot < 0 then unmapped = unmapped + 1 end
           end
         end
         T.ms = msMap
@@ -2375,16 +2379,27 @@ function S.HandleTimer()
         -- persist id -> track slot in the meter registry. Nothing is changed.
         local names, sigParts = {}, {}
         if tick % 25 == 0 then
-          for slot = 0, 27 do
-            local name
-            if slot <= 15 then
-              name = T.trkName(slot)
-            else
-              local obj = (slot < 24 and SUBS[slot - 15]) or RETS[slot - 23]
-              name = T.objName(obj)
-            end
+          local nt = 0
+          pcall(function() nt = mpc.tracks.normalTracks.GetCount and mpc.tracks.normalTracks.GetCount() or 0 end)
+          if type(nt) ~= "number" or nt <= 0 then nt = 16 end
+          if nt > 128 then nt = 128 end
+          for slot = 0, nt - 1 do
+            local name = T.trkName(slot)
             name = (type(name) == "string") and name or ""
             names[slot] = name
+            sigParts[#sigParts + 1] = tostring(#name) .. ":" .. name
+          end
+          resolveB()
+          for i = 1, 8 do
+            local name = T.objName(SUBS[i])
+            name = (type(name) == "string") and name or ""
+            names[127 + i] = name
+            sigParts[#sigParts + 1] = tostring(#name) .. ":" .. name
+          end
+          for i = 1, 4 do
+            local name = T.objName(RETS[i])
+            name = (type(name) == "string") and name or ""
+            names[135 + i] = name
             sigParts[#sigParts + 1] = tostring(#name) .. ":" .. name
           end
           local sig = table.concat(sigParts, "|")
@@ -2426,9 +2441,8 @@ function S.HandleTimer()
             end
             if complete then
               local byName = {}
-              for slot = 0, 27 do
-                local name = (T.slotNames and T.slotNames[slot]) or ""
-                if name ~= "" then
+              for slot, name in pairs(T.slotNames or {}) do
+                if type(name) == "string" and name ~= "" then
                   local h1, h2 = T.nameHash(name)
                   local key = tostring(h1) .. ":" .. tostring(h2)
                   if byName[key] == nil then byName[key] = slot
@@ -2502,7 +2516,7 @@ function S.HandleTimer()
           end
         end
         -- VU out, part 2: VOL B cells 0-11 = submixes/returns via meter
-        -- INSERTS (slots 16..27; the outputs on cells 12-15 stay with the
+        -- INSERTS (slots 128..139; the outputs on cells 12-15 stay with the
         -- master meter above, meter.so pairs). The effective level folds
         -- in faderGain (the MPC fader law) from the TVU.smvol cache.
         if CFG.meterVU and connected and cur == 14 and tick % 25 ~= 0 then
