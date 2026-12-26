@@ -54,9 +54,11 @@
 // Shared instance registry (one .so image, all instances, one Lua reader)
 // ---------------------------------------------------------------------------
 
+std::atomic<int> g_reg_ok{0}, g_reg_fail{0};
+
 namespace {
 
-constexpr int kMaxMeterInstances = 32;
+constexpr int kMaxMeterInstances = 48;
 constexpr int64_t kMeterMagic = 0x4F584D31;    // "OXM1" (read slot 0)
 
 struct MeterRec
@@ -80,10 +82,12 @@ MeterRec* meter_register()
             r.blocks.store(0, std::memory_order_relaxed);
             r.peak.store(0, std::memory_order_relaxed);
             r.slot.store(-1, std::memory_order_relaxed);
+            g_reg_ok.fetch_add(1);
             return &r;
         }
     }
-    return nullptr;    // more than kMaxMeterInstances instances: this one just doesn't meter
+    g_reg_fail.fetch_add(1);
+    return nullptr;
 }
 
 }   // namespace

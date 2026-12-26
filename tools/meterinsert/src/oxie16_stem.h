@@ -48,7 +48,7 @@
 
 namespace stem {
 
-constexpr int      kMax       = 32;          // == kMaxMeterInstances
+constexpr int      kMax       = 48;          // == kMaxMeterInstances
 constexpr unsigned kChunk     = FLAC_BS;     // writer granularity, frames
 constexpr int      kGapSlots  = 64;
 
@@ -94,7 +94,7 @@ struct Inst
 };
 
 inline Inst                g_inst[kMax];
-inline std::atomic<uint64_t> g_epoch{0};       // epoch << 16 | seen-mask
+inline std::atomic<uint64_t> g_epoch{0};       // epoch << kMax | seen-mask (kMax bits)
 inline std::atomic<int>    g_err{0};
 inline std::atomic<int>    g_writer{0};        // writer thread alive
 #ifndef OXIE16_STEM_DEFAULT_DIR
@@ -107,16 +107,17 @@ inline char                g_slotname[kMaxSlots][64] = {{0}};
 inline flac_work           g_flw;
 
 // --------------------------------------------------------------------- epochs
+static_assert(kMax <= 48, "epoch seen-mask needs kMax <= 48 to fit in 64 bits with a 16-bit counter");
 inline int64_t epoch_enter(int idx)
 {
     const uint64_t bit = 1ull << idx;
     uint64_t cur = g_epoch.load(std::memory_order_relaxed), nw;
     do {
-        nw = (cur & bit) ? ((((cur >> 32) + 1) << 32) | bit) : (cur | bit);
+        nw = (cur & bit) ? ((((cur >> kMax) + 1) << kMax) | bit) : (cur | bit);
     } while (!g_epoch.compare_exchange_weak(cur, nw));
-    return (int64_t)(nw >> 32);
+    return (int64_t)(nw >> kMax);
 }
-inline int64_t epoch_now() { return (int64_t)(g_epoch.load() >> 32); }
+inline int64_t epoch_now() { return (int64_t)(g_epoch.load() >> kMax); }
 
 inline int64_t mono_ns()
 {

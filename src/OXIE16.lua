@@ -2310,7 +2310,7 @@ function S.HandleTimer()
         end
       end
       local okR, pr = pcall(function()
-        return { T.read(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0) }
+        return { T.read(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0) }
       end)
       local p = (okR and type(pr) == "table" and pr[1] == 0x4F584D31) and pr or nil
       if not p and not T.badLogged and tick % 125 == 0 then
@@ -2319,7 +2319,7 @@ function S.HandleTimer()
       end
       if p then
         local unmapped, msMap, slotById = 0, {}, {}
-        for i = 0, 31 do
+        for i = 0, 47 do
           local id = p[3 + i * 5]
           if type(id) == "number" and id > 0 then
             local b = p[4 + i * 5] or 0
@@ -2408,7 +2408,7 @@ function S.HandleTimer()
             local ok0, count, id0, h10, h20, valid0 = pcall(nameMap, 10, 0, 0, 0, 0)
             local rows = {}
             local pending = ok0 and count == -1      -- the native scan runs in the background
-            local complete = ok0 and type(count) == "number" and count >= 0 and count <= 32
+            local complete = ok0 and type(count) == "number" and count >= 0 and count <= 48
             if complete and count > 0 then rows[1] = { id0, h10, h20, valid0 } end
             if complete then
               for page = 1, count - 1 do

@@ -40,11 +40,13 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 
+extern std::atomic<int> g_reg_ok, g_reg_fail;
+
 namespace trackmap {
 
 // ---- live instances: AEffect -> registry id ----------------------------------------------------------
 struct Live { std::atomic<uint64_t> aeff{0}; std::atomic<int64_t> id{0}; };
-inline Live g_live[32];
+inline Live g_live[48];
 inline AEffectDispatcherProc g_real = nullptr;
 
 inline void add(AEffect* e, int64_t id)
@@ -72,7 +74,7 @@ constexpr uint64_t kNameOff = 0x58, kTrackX = 0x178, kXOwner = 0xa0, kTrackProgr
 constexpr uint64_t kSlotVec = 0xc0, kPluginOff = 0xd0, kProgramInserts = 0xa30;
 constexpr uint64_t kWindow = 0x1800;                    // how far behind an owner its Inserts* may lie
 constexpr size_t kChunk = 1u << 18;
-constexpr int kMaxRows = 32;                            // the Lua side rejects more
+constexpr int kMaxRows = 48;                            // the Lua side rejects more
 
 // a bad pointer fails the syscall instead of crashing the host
 inline bool vstPeek(void* dst, const void* src, size_t n)
@@ -362,9 +364,9 @@ inline void collect(std::vector<Row>& rows)
     if (f)
     {
         fprintf(f, "instances=%zu trackObjects=%zu insertsObjects=%zu used=%zu namedTracks=%zu vtables=%zu/%zu"
-                   " live=%d noresvd=%d noid=%d\n",
+                   " live=%d noresvd=%d noid=%d reg_ok=%d reg_fail=%d\n",
                 inst.size(), tracks.size(), inserts.size(), held.size(), named, vtTrack.size(), vtInserts.size(),
-                live_total, live_noresvd, live_noid);
+                live_total, live_noresvd, live_noid, g_reg_ok.load(), g_reg_fail.load());
         fclose(f);
     }
 }
