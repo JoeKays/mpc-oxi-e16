@@ -2,8 +2,10 @@
 
 A pass-through peak-meter insert effect, built on the official
 [MPC Plugin SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk)
-(MIT). Insert it on any MPC track you want metered in the OXIE16 mixer; every
-instance registers its peaks in a shared registry inside the plugin library,
+(MIT). Insert it on **slot 4** (the fourth insert from the top) of any MPC track you
+want metered in the OXIE16 mixer; the automatic mapping reads exactly that
+slot. Every instance registers its peaks in a shared registry inside the plugin
+library,
 and the MPC-side device script (`src/OXIE16.lua` in the main repo) reads them
 once per tick via `package.loadlib` — the same in-process route as
 `tools/metering/meter.so`. No filesystem, no MIDI, no state on disk.

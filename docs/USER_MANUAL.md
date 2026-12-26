@@ -270,15 +270,19 @@ Volume fader and shows silence on Mute; an insert clip at full
 scale flashes the ring like any other meter (an internal-track
 clip, distinct from the output-pair clip).
 
+**The plugin must be on insert slot 4** (the fourth insert from the
+top). The automatic track-mapping reads exactly that slot; a different
+position will leave the instance unmapped.
+
 **The comfortable way to put it on many tracks: build the FX rack
-once, save it as a preset.** Insert OXIE16 Meter on one track, then
-save that track's FX rack as a preset (the MPC's own *Save Track FX
-Rack*). Load that preset on every further track you want metered —
-submixes and returns take it exactly the same way — and the meter
-insert travels with your project saves. That is as far as it can be
-automated: the MPC's Lua API can save an FX rack but has no function
-to LOAD one or to add an insert, so the per-track load stays this one
-click in the UI.
+once, save it as a preset.** Insert OXIE16 Meter on slot 4 of one
+track, then save that track's FX rack as a preset (the MPC's own
+*Save Track FX Rack*). Load that preset on every further track you
+want metered — submixes and returns take it exactly the same way — and
+the meter insert travels with your project saves. That is as far as
+it can be automated: the MPC's Lua API can save an FX rack but has no
+function to LOAD one or to add an insert, so the per-track load stays
+this one click in the UI.
 
 Each inserted instance finds its track by itself within a few seconds. The
 lookup is read-only: it does not bypass or mute inserts, rename tracks or

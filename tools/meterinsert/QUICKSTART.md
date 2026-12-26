@@ -30,14 +30,16 @@ folder on a drive, with a USB stick or the MPC's own file browser.
 
 ## Then, in the MPC UI
 
-1. Open a track's insert FX slots and add **OXIE16 Meter** to every
-   track you want metered (submixes and returns too — their inserts
-   work the same). For more than a couple of tracks, build it once:
-   add the insert on one track and SAVE that track's FX rack as a
-   preset (the MPC's own *Save Track FX Rack*), then load that preset
-   on each further track — one click each. The API has no way to load
-   an FX rack or add an insert from a script, so this preset is as
-   automatic as it gets.
+1. Open a track's insert FX slots and add **OXIE16 Meter** to **slot 4**
+   (the fourth insert from the top) on every track you want metered
+   (submixes and returns too — their inserts work the same). The
+   automatic mapping reads exactly slot 4; a different position will
+   leave the instance unmapped. For more than a couple of tracks, build
+   it once: add the insert on slot 4 of one track and SAVE that track's
+   FX rack as a preset (the MPC's own *Save Track FX Rack*), then load
+   that preset on each further track — one click each. The API has no
+   way to load an FX rack or add an insert from a script, so this
+   preset is as automatic as it gets.
 2. The script finds the track of each insert by itself within a few
    seconds (read-only; no bypass, mute or rename, no playback needed).
    Track names must be unique.
