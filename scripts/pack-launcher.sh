@@ -20,9 +20,13 @@
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
-PKG=release/launcher/pkg
-rm -rf "$PKG"
-mkdir -p "$PKG"
+LAUNCHER=release/launcher
+rm -rf "$LAUNCHER"
+mkdir -p "$LAUNCHER/pkg"
+PKG="$LAUNCHER/pkg"
+
+# copy the versioned launcher templates
+cp scripts/launcher/launch.sh scripts/launcher/launcher.json scripts/launcher/README.md "$LAUNCHER/"
 
 err=0
 need() { [ -f "$1" ] || { echo "pack-launcher: MISSING $1" >&2; err=1; }; }
