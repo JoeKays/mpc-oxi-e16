@@ -211,6 +211,7 @@ local function mdim(c) return c * DIM * ZDIM // 100 end -- the marker level (ZDI
 local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
 local vu = {}                             -- MASTER METER: VU 0..127 per channel, from CC 9 on the wire;
+local recording = false                   -- true while the MPC is recording (CC 15 on ch 15)
                                            -- declared BEFORE paintRing (which draws the meter bar from it):
                                            -- a local under the function would resolve to a nil GLOBAL there
 
@@ -291,6 +292,10 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
     else
       ring.set(p, led, 0, 0, 0)
     end
+  end
+  if mtr then
+    local vled = math.max(1, math.min(16, math.floor(v[pg][i] * 16 / FULL + 0.5)))
+    ring.set(p, vled, dim(255), dim(255), dim(255))
   end
   ring.show()
 end
@@ -376,6 +381,11 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
   -- swallows them before the script sees them, so the terminator CC 126 never
   -- arrived and valfull was never set (the title always fell back to the
   -- 4-char cut). Its own guard, BEFORE the d1 >= 96 block, because 81..93 < 96
+  if ch == 15 and d1 == 15 then
+    recording = (d2 or 0) > 0
+    shown = nil
+    return
+  end
   if ch == 15 and d1 >= 81 and d1 <= 93 then
     if d1 == 81 then
       vfi, vfx = (d2 or 0) & 15, ""
@@ -687,6 +697,7 @@ local function upd()
     -- receive counter. No build-marker prefix: the title row is prime
     -- space, and the build shows in the CI and in the behavior alone.
     s = s or (alive > 150 and ("NO MPC " .. r) or (PNAME[pg] .. " " .. r))
+    if recording then s = "REC " .. s end
     if s ~= shown then
       if setTitleSafe(s) then shown = s end
       title = nil
