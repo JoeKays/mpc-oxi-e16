@@ -117,7 +117,7 @@ local function isq(p) return p == QPAGE or p == P1 or p == P2 or p == PTRK end  
 -- the flag drops (a track took the cell). Volume has priority; the mirror
 -- returns by itself when the cell frees up again.
 local hyb = {}                            -- per channel (1..16): the MPC flagged this VOL A cell a PROJECT 1 mirror
-local pg = 1                              -- THE V155 FIX: declared BEFORE qc (was line ~155, after qc's definition) -- qc's body closed over the GLOBAL pg (always nil), so qc(i) returned false on EVERY page, every Q-page turn fell into the mixer path (v[pg][i] += d*GAIN -> absolute +455/detent floods on CC 10/11, which the MPC's native CC-11 binding reads as -57 deltas). This reorder is the hybrid-mode regression; v1.5.0 (V119) had the declaration before qc and was smooth.
+local pg = 1                              -- must precede qc: qc's closure reads pg
 local function qc(i)                      -- the cell behaves like a Q cell: on a Q page always, on VOL A when flagged
   if isq(pg) then return true end
   return pg == P_VOL and hyb[i] == true
@@ -148,7 +148,7 @@ for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
 local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {}
-local pushAt = {}                             -- tick when each encoder was pressed (long press detection) -- Q page: target names, value text, turns waiting to be sent (whole units), the 1/36-unit accumulator, turned-while-held
+local pushAt = {}                             -- tick when each encoder was pressed (long press detection)
 for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
 
@@ -751,7 +751,7 @@ end
 -- repaints and tells the MPC the page it sees.
 local function enterPage(p)                         -- the stay path: paint the page, tell the MPC
   if pg == P_VOL and p ~= P_VOL then              -- v1.5.1: leaving VOL A: the hybrid flags are this
-    for i = 1, N do hyb[i] = nil end             -- page's state; the MPC re-flags on its next VOL A pass. Cleared HERE, not via a wire flag: the page-switch burst must stay at its pre-hybrid size (the E16 drops burst tails)
+    for i = 1, N do hyb[i] = nil end             -- MPC re-flags on its next VOL A pass
   end
   pg = p
   for i = 1, N do flash[i], show[i] = 0, 0 end

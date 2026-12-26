@@ -38,10 +38,10 @@ local CFG = {
   -- are proven safe (QWATCH baselines all 16 slots inside it), and the
   -- native Q-Link knobs write these parameters in exactly this state.
   noPopup = { [""] = true, ["No Popup"] = true, ["Insert Effect Parameter Edit"] = true },
-  hybFollowActive = false, -- V159: false = VOL A always demands HYBRID.srcPage (PROJECT 2). 
-  -- true = NO demand at all: the VOL A free cells mirror whatever Q-Link page is currently active 
+  hybFollowActive = false, -- V159: false = VOL A always demands HYBRID.srcPage (PROJECT 2).
+  -- true = NO demand at all: the VOL A free cells mirror whatever Q-Link page is currently active
   -- (Screen = idle cells until a Q page is touched)
-  hybSkipRedundantMode = false, -- V161: the V160 demand-skip optimization (12->13 and 13->12 send no redundant mode). 
+  hybSkipRedundantMode = false, -- V161: the V160 demand-skip optimization (12->13 and 13->12 send no redundant mode).
   -- DEFAULT OFF = V159 behaviour (always send): the field reported a MIDI-learn regression on V160; flip this back to true only after that is understood
   colMap = {},            -- exact overrides: [0xRRGGBB track colour] = [0xRRGGBB sent to the E16]
   debug = true,           -- log the first 12 pan/send writes with what the MPC reports back
@@ -1481,17 +1481,7 @@ end
 -- All state lives in S.rec / S.stem (no new top-level locals: 200-local limit).
 S.rec = S.rec or { active = false, cell = nil, pair = nil, fn = nil, miss = false }
 
-local REC_DIR = "/nvme/MPC Documents/Recordings"
-local function trkName(t)
-  if not t then return nil end
-  local ok, p = pcall(function() return t.Name end)
-  return ok and getv(p) or nil
-end
-local function writeNamesFile()
-  -- Track names are populated by the C-side: when oxie16_meter_assign(id, slot)
-  -- is called, the assign handler copies the full track name from the host walk
-  -- into g_slotname[slot]. No file I/O needed (the MPC Lua sandbox has no io/os).
-end
+
 function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
   local r = S.rec
   if r.active and i >= 12 and cur == 14 then
@@ -1887,7 +1877,6 @@ function S.recPoll()                                 -- twice a second: notice t
   local r = S.recCall(0, 0, 0)
   if not r then return end
   if r[1] == 0 then
-    local k = R.cell
     R.active, R.cell, R.pair = false, nil, nil
     sendRecState()
     log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
@@ -2088,7 +2077,7 @@ function S.HandleTimer()
   tick = tick + 1
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
   if tick % 250 == 0 then pcall(projectTick) end
-  if tick % 25 == 7 then pcall(S.recPoll); pcall(S.stemPoll) end                  -- recorder test: end-of-recording watcher               -- V159: project-ready gate + reload detection (re-arms the VOL A demand on a project switch)
+  if tick % 25 == 7 then pcall(S.recPoll); pcall(S.stemPoll) end
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
     if CFG.debug and nsweepAt > -1000 and tick - nsweepAt > 50 then
@@ -2310,7 +2299,11 @@ function S.HandleTimer()
         end
       end
       local okR, pr = pcall(function()
-        return { T.read(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0) }
+        return { T.read(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, -- luacheck: ignore 631
+          0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+          0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+          0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+          0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0) }
       end)
       local p = (okR and type(pr) == "table" and pr[1] == 0x4F584D31) and pr or nil
       if not p and not T.badLogged and tick % 125 == 0 then
