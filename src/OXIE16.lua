@@ -1859,7 +1859,6 @@ function S.recToggle(k)                              -- long press on VOL B outp
     end
     return
   end
-  writeNamesFile()
   local r = S.recCall(1, 0, -1)
   if not r then return end
   if r[1] == 1 then
@@ -2039,7 +2038,6 @@ function S.stemToggle()
   local s = S.stemCall(0, 0, 0)
   if not s then return end
   if s[1] == 0 then
-    writeNamesFile()
     local r = S.stemCall(1, 0, R.fmt)
     if not r then return end
     if r[1] == 1 or r[1] == 2 then
