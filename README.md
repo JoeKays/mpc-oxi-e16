@@ -64,7 +64,33 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 
 ## Installation
 
-No building, no signing: every GitHub **release** is a single archive,
+### One-tap install (MPC 3.11+, recommended)
+
+The release includes a **Launcher** package (`OXIE16Setup/`) that installs
+everything from the MPC touchscreen — no SSH, no terminal:
+
+1. Enable Enhancements: Preferences > Enhancements > **Enable Enhancements**.
+2. Copy the `OXIE16Setup` folder to `Launchers/OXIE16Setup/` on a USB drive
+   or the MPC's internal drive.
+3. Open the mode menu, go to the page after the last mode page, and press
+   **OXI E16 Setup**. Save your project first — the installer restarts MPC.
+4. Put the E16 in disk mode and copy `e16mixer.lua` into its `/scripts`
+   folder, then eject and start it from the e16-launcher menu.
+5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
+   within ~320 ms.
+
+The launcher installs the controller script, all three LD_PRELOAD add-ins
+(Sidekick, Meter, Mode Bridge), the OXIE16 Meter VST2 insert plugin, and
+the addin-restore patch. After every power cycle the MPC **restarts once
+automatically** (the display goes dark for a few seconds): the addin-restore
+patch detects missing LD_PRELOAD registrations and rewrites them. This is
+expected and unavoidable on the MPC Live III's read-only root filesystem.
+
+Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
+
+### Manual install (all firmware versions)
+
+Every GitHub **release** is a single archive,
 `oxie16-vX.Y.Z.zip`. Its root holds the three ready-to-install
 files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
 the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
