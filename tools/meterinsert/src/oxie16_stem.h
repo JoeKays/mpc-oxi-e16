@@ -498,36 +498,8 @@ inline void sanitize_copy(char* dst, size_t n, const char* src)
     sanitize(dst);
 }
 
-inline void read_names()
-{
-    g_project[0] = '\0';
-    for (int i = 0; i < kMaxSlots; ++i) g_slotname[i][0] = '\0';
-    char path[300];
-    snprintf(path, sizeof path, "%s/.oxie16_names", g_dir);
-    FILE* f = fopen(path, "r");
-    if (!f) return;
-    char line[256];
-    while (fgets(line, (int)sizeof line, f))
-    {
-        char* nl = strchr(line, '\n'); if (nl) *nl = '\0';
-        nl = strchr(line, '\r'); if (nl) *nl = '\0';
-        if (strncmp(line, "project=", 8) == 0)
-        {
-            snprintf(g_project, sizeof g_project, "%s", line + 8);
-            sanitize(g_project);
-        }
-        else
-        {
-            int slot = -1; char name[64] = {0};
-            if (sscanf(line, "%d=%63[^\n]", &slot, name) == 2 && slot >= 0 && slot < kMaxSlots)
-            {
-                sanitize(name);
-                snprintf(g_slotname[slot], sizeof g_slotname[slot], "%s", name);
-            }
-        }
-    }
-    fclose(f);
-}
+// g_slotname is populated by oxie16_meter_assign() from the C-side host walk.
+// g_project is currently unused (the MPC Lua sandbox has no project-name API).
 
 inline void label_for(char* out, size_t n, int idx, int64_t slot, int64_t id)
 {
@@ -567,7 +539,6 @@ inline int start(const Target* t, int64_t mask, int fmt)
           if (*p == '/') { *p = '\0'; mkdir(tmp, 0755); *p = '/'; }
       mkdir(tmp, 0755); }
     if (access(g_dir, W_OK) != 0) return E_FILE;
-    read_names();
 
     const double secs = 8.0;                        // ring length; rate assumed <= 96 kHz
     int chosen[kMax], nc = 0;

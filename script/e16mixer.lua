@@ -617,9 +617,8 @@ function controller.onEncoderRelease(e)
     -- three spare cells became Q pages), none stays silent. The
     -- MPC decides by page what it does. A held turn was a FINE adjust,
     -- not a press: qpt suppresses it here too.
-    if not qpt[i] then
-      local long = pushAt[i] and (tk - pushAt[i]) >= 25
-      sendCC(15, long and 126 or 127, i - 1)
+    if not qpt[i] and pushAt[i] then
+      sendCC(15, 127, i - 1)
     end
     pushAt[i] = nil
   end
@@ -634,6 +633,9 @@ local function upd()
     if own[i] > 0 then own[i] = own[i] - 1 end
     if show[i] > 0 then show[i] = show[i] - 1; if show[i] == 0 then draw(i) end end
     if flash[i] > 0 then flash[i] = flash[i] - 1; if flash[i] == 0 then draw(i) end end
+    if pushAt[i] and not qpt[i] and (tk - pushAt[i]) == 25 then
+      sendCC(15, 126, i - 1); pushAt[i] = nil
+    end
     if dirty[i] then                           -- one message per encoder per tick, however fast they turn
       dirty[i] = false
       if qc(i) then
