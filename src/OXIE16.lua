@@ -1482,6 +1482,11 @@ end
 S.rec = S.rec or { active = false, cell = nil, pair = nil, fn = nil, miss = false }
 
 local REC_DIR = "/nvme/MPC Documents/Recordings"
+local function trkName(t)
+  if not t then return nil end
+  local ok, p = pcall(function() return t.Name end)
+  return ok and getv(p) or nil
+end
 local function writeNamesFile()
   pcall(function()
     os.execute("mkdir -p '" .. REC_DIR .. "'")
@@ -1489,24 +1494,17 @@ local function writeNamesFile()
     if not f then return end
     for i = 0, 15 do
       local ok, t = pcall(function() return mpc.tracks.normalTracks[i] end)
-      if ok and t then
-        local ok2, n = pcall(function() return t.Name.value end)
-        if ok2 and type(n) == "string" and n ~= "" then
-          f:write(i .. "=" .. tostring(n):sub(1, 60) .. "\n")
-        end
-      end
+      local n = ok and trkName(t)
+      if type(n) == "string" and n ~= "" then f:write(i .. "=" .. n:sub(1, 60) .. "\n") end
     end
-    for i = 0, 7 do
-      if SUBS[i + 1] then
-        local ok, n = pcall(function() return SUBS[i + 1].Name.value end)
-        if ok and type(n) == "string" and n ~= "" then f:write((i + 16) .. "=" .. tostring(n):sub(1, 60) .. "\n") end
-      end
+    resolveB()
+    for i = 1, 8 do
+      local n = trkName(SUBS[i])
+      if type(n) == "string" and n ~= "" then f:write((i + 15) .. "=" .. n:sub(1, 60) .. "\n") end
     end
-    for i = 0, 3 do
-      if RETS[i + 1] then
-        local ok, n = pcall(function() return RETS[i + 1].Name.value end)
-        if ok and type(n) == "string" and n ~= "" then f:write((i + 24) .. "=" .. tostring(n):sub(1, 60) .. "\n") end
-      end
+    for i = 1, 4 do
+      local n = trkName(RETS[i])
+      if type(n) == "string" and n ~= "" then f:write((i + 23) .. "=" .. n:sub(1, 60) .. "\n") end
     end
     f:close()
   end)
