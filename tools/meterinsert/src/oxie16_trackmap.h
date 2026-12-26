@@ -69,7 +69,7 @@ inline VstIntPtr dispatch(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntPtr
 
 // ---- safe access to host memory ----------------------------------------------------------------------
 constexpr uint64_t kNameOff = 0x58, kTrackX = 0x178, kXOwner = 0xa0, kTrackProgram = 0x3f0;
-constexpr uint64_t kSlotVec = 0xc0, kPluginOff = 0xd0;
+constexpr uint64_t kSlotVec = 0xc0, kPluginOff = 0xd0, kProgramInserts = 0xa30;
 constexpr uint64_t kWindow = 0x1800;                    // how far behind an owner its Inserts* may lie
 constexpr size_t kChunk = 1u << 18;
 constexpr int kMaxRows = 32;                            // the Lua side rejects more
@@ -300,14 +300,24 @@ inline void collect(std::vector<Row>& rows)
         if (!h.ids.empty()) held.push_back(h);
     }
 
-    // who owns them: the track's Program (rank 0); X and the track itself only as a fallback
-    struct Cand { uint64_t obj, len; std::string name; int rank; };
-    std::vector<Cand> cands;
+    // Direct pointer following: Program + kProgramInserts -> Inserts*.
+    // Two chains per Track: owner (normal tracks) and strip (submix/return, or fallback).
+    // Rank 0 = owner path, rank 1 = strip path when owner also exists.
+    struct Claim { int rank = 9; std::vector<std::string> names; };
+    std::vector<Claim> claims(held.size());
     size_t named = 0;
-    auto program = [&](uint64_t p, const std::string& name, int rank)
+    auto tryProgram = [&](uint64_t prog, const std::string& name, int rank)
     {
-        const uint64_t n = allocSize(p);
-        cands.push_back({ p, n ? std::min(n, kWindow) : kWindow, name, rank });
+        const uint64_t ins = peek(prog + kProgramInserts);
+        if (!ins) return;
+        for (size_t k = 0; k < held.size(); ++k)
+        {
+            if (ins != held[k].obj) continue;
+            Claim& m = claims[k];
+            if (rank < m.rank) { m.rank = rank; m.names.clear(); }
+            else if (rank > m.rank) continue;
+            if (std::find(m.names.begin(), m.names.end(), name) == m.names.end()) m.names.push_back(name);
+        }
     };
     for (const uint64_t t : tracks)
     {
@@ -316,37 +326,10 @@ inline void collect(std::vector<Row>& rows)
         ++named;
         const uint64_t x = peek(t + kTrackX);
         const uint64_t owner = x && mapped(x) ? peek(x + kXOwner) : 0;
-        // rank 0 = owner path (the track's own Program), rank 1 = strip path
-        // (may be a cross-reference to a submix/routing target); when both
-        // paths compete for the same Inserts object the owner wins
-        if (owner && !(owner & 7) && mapped(owner)) program(owner, name, 0);
+        if (owner && !(owner & 7) && mapped(owner)) tryProgram(owner, name, 0);
         const uint64_t strip = peek(t + kTrackProgram);
         if (strip && strip != owner && !(strip & 7) && mapped(strip) && isProgram(strip))
-            program(strip, name, owner ? 1 : 0);
-        if (const uint64_t n = allocSize(t)) cands.push_back({ t, std::min(n, kWindow), name, 2 });
-        if (x) if (const uint64_t n = allocSize(x)) cands.push_back({ x, std::min(n, kWindow), name, 2 });
-    }
-
-    struct Claim { int rank = 9; uint64_t off = ~0ULL; std::vector<std::string> names; };
-    std::vector<Claim> claims(held.size());
-    for (const Cand& c : cands)
-    {
-        std::vector<uint64_t> words(c.len / 8, 0);
-        for (size_t o = 0; o < words.size() * 8; o += 0x100)       // stop at the first unreadable piece
-            if (!vstPeek(words.data() + o / 8, (const void*)(uintptr_t)(c.obj + o),
-                         std::min<size_t>(0x100, words.size() * 8 - o))) break;
-        for (size_t i = 0; i < words.size(); ++i)
-            for (size_t k = 0; k < held.size(); ++k)
-            {
-                if (words[i] != held[k].obj) continue;
-                Claim& m = claims[k];
-                const uint64_t off = i * 8;
-                // smallest offset wins: a window may reach into the neighbouring object
-                const bool sameField = !m.names.empty() && c.rank == m.rank && off == m.off;
-                if (c.rank < m.rank || (c.rank == m.rank && off < m.off)) { m.rank = c.rank; m.off = off; m.names.clear(); }
-                else if (!sameField) continue;
-                if (std::find(m.names.begin(), m.names.end(), c.name) == m.names.end()) m.names.push_back(c.name);
-            }
+            tryProgram(strip, name, owner ? 1 : 0);
     }
 
     // one row per (instance, track); several tracks can share one Program
@@ -364,8 +347,8 @@ inline void collect(std::vector<Row>& rows)
                 {
                     if ((int)rows.size() < kMaxRows) rows.push_back({ i.id, n });
                     any = true;
-                    if (f) fprintf(f, "id=%lld track='%s' insert=%d offset=0x%llx rank=%d\n", (long long)i.id,
-                                   n.c_str(), h.second + 1, (unsigned long long)claims[k].off, claims[k].rank);
+                    if (f) fprintf(f, "id=%lld track='%s' insert=%d rank=%d\n", (long long)i.id,
+                                   n.c_str(), h.second + 1, claims[k].rank);
                 }
                 if (claims[k].names.empty() && f) fprintf(f, "id=%lld has no owning track\n", (long long)i.id);
             }
