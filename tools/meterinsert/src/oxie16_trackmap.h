@@ -240,12 +240,17 @@ inline void collect(std::vector<Row>& rows)
 
     struct Inst { uint64_t plugin; int64_t id; };
     std::vector<Inst> inst;
+    int live_total = 0, live_noid = 0, live_noresvd = 0;
     for (Live& l : g_live)
     {
         const uint64_t ea = l.aeff.load(std::memory_order_relaxed);
+        if (!ea) continue;
+        ++live_total;
         AEffect e{};
-        if (!ea || !vstPeek(&e, (const void*)(uintptr_t)ea, sizeof e) || !e.resvd2) continue;
-        inst.push_back({ (uint64_t)e.resvd2, l.id.load(std::memory_order_relaxed) });
+        if (!vstPeek(&e, (const void*)(uintptr_t)ea, sizeof e) || !e.resvd2) { ++live_noresvd; continue; }
+        const int64_t lid = l.id.load(std::memory_order_relaxed);
+        if (!lid) ++live_noid;
+        inst.push_back({ (uint64_t)e.resvd2, lid });
     }
 
     // one pass over the heap collects all Track and Inserts objects
@@ -356,8 +361,10 @@ inline void collect(std::vector<Row>& rows)
     }
     if (f)
     {
-        fprintf(f, "instances=%zu trackObjects=%zu insertsObjects=%zu used=%zu namedTracks=%zu vtables=%zu/%zu\n",
-                inst.size(), tracks.size(), inserts.size(), held.size(), named, vtTrack.size(), vtInserts.size());
+        fprintf(f, "instances=%zu trackObjects=%zu insertsObjects=%zu used=%zu namedTracks=%zu vtables=%zu/%zu"
+                   " live=%d noresvd=%d noid=%d\n",
+                inst.size(), tracks.size(), inserts.size(), held.size(), named, vtTrack.size(), vtInserts.size(),
+                live_total, live_noresvd, live_noid);
         fclose(f);
     }
 }
