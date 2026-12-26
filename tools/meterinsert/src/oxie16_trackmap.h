@@ -317,8 +317,11 @@ inline void collect(std::vector<Row>& rows)
         const uint64_t x = peek(t + kTrackX);
         const uint64_t owner = x && mapped(x) ? peek(x + kXOwner) : 0;
         if (owner && !(owner & 7) && mapped(owner)) program(owner, name);
-        const uint64_t strip = peek(t + kTrackProgram);
-        if (strip && strip != owner && !(strip & 7) && mapped(strip) && isProgram(strip)) program(strip, name);
+        else {
+            // submix/return path: only used when the normal-track owner chain is absent
+            const uint64_t strip = peek(t + kTrackProgram);
+            if (strip && !(strip & 7) && mapped(strip) && isProgram(strip)) program(strip, name);
+        }
         if (const uint64_t n = allocSize(t)) cands.push_back({ t, std::min(n, kWindow), name, 1 });
         if (x) if (const uint64_t n = allocSize(x)) cands.push_back({ x, std::min(n, kWindow), name, 1 });
     }
@@ -350,6 +353,7 @@ inline void collect(std::vector<Row>& rows)
     rows.clear();
     for (const Inst& i : inst)
     {
+        if (!i.id) continue;
         bool any = false;
         for (size_t k = 0; k < held.size(); ++k)
             for (const auto& h : held[k].ids)
