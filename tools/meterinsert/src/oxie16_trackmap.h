@@ -304,10 +304,10 @@ inline void collect(std::vector<Row>& rows)
     struct Cand { uint64_t obj, len; std::string name; int rank; };
     std::vector<Cand> cands;
     size_t named = 0;
-    auto program = [&](uint64_t p, const std::string& name)
+    auto program = [&](uint64_t p, const std::string& name, int rank)
     {
         const uint64_t n = allocSize(p);
-        cands.push_back({ p, n ? std::min(n, kWindow) : kWindow, name, 0 });
+        cands.push_back({ p, n ? std::min(n, kWindow) : kWindow, name, rank });
     };
     for (const uint64_t t : tracks)
     {
@@ -316,14 +316,15 @@ inline void collect(std::vector<Row>& rows)
         ++named;
         const uint64_t x = peek(t + kTrackX);
         const uint64_t owner = x && mapped(x) ? peek(x + kXOwner) : 0;
-        if (owner && !(owner & 7) && mapped(owner)) program(owner, name);
-        else {
-            // submix/return path: only used when the normal-track owner chain is absent
-            const uint64_t strip = peek(t + kTrackProgram);
-            if (strip && !(strip & 7) && mapped(strip) && isProgram(strip)) program(strip, name);
-        }
-        if (const uint64_t n = allocSize(t)) cands.push_back({ t, std::min(n, kWindow), name, 1 });
-        if (x) if (const uint64_t n = allocSize(x)) cands.push_back({ x, std::min(n, kWindow), name, 1 });
+        // rank 0 = owner path (the track's own Program), rank 1 = strip path
+        // (may be a cross-reference to a submix/routing target); when both
+        // paths compete for the same Inserts object the owner wins
+        if (owner && !(owner & 7) && mapped(owner)) program(owner, name, 0);
+        const uint64_t strip = peek(t + kTrackProgram);
+        if (strip && strip != owner && !(strip & 7) && mapped(strip) && isProgram(strip))
+            program(strip, name, owner ? 1 : 0);
+        if (const uint64_t n = allocSize(t)) cands.push_back({ t, std::min(n, kWindow), name, 2 });
+        if (x) if (const uint64_t n = allocSize(x)) cands.push_back({ x, std::min(n, kWindow), name, 2 });
     }
 
     struct Claim { int rank = 9; uint64_t off = ~0ULL; std::vector<std::string> names; };
