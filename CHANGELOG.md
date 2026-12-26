@@ -4,8 +4,18 @@
 
 *(Released 26.12.2026. Bundles the internal v1.8.0 line.)*
 
-> Deploy ALL THREE sides: the signed MPC pair `OXIE16.lua` + `OXIE16.ini`,
-> the VST2 plugin `JoeKays - VST - OXIE16 Meter`, and the E16 scene
+> **MPC 3.11+ one-tap install:** copy the `OXIE16Setup` folder from the
+> release zip to `Launchers/OXIE16Setup/` on a USB drive or the internal
+> drive, then press **OXI E16 Setup** in the mode menu (page after the
+> last mode page). This installs everything — controller script, all
+> add-ins, VST plugin, and reboot persistence — in one tap. Save your
+> project first (MPC restarts). The E16 scene still needs Disk Mode.
+> After every power cycle the MPC restarts once automatically (the
+> addin-restore patch detects missing add-ins and rewrites them).
+>
+> **Manual install:** deploy ALL THREE sides: the signed MPC pair
+> `OXIE16.lua` + `OXIE16.ini`, the VST2 plugin
+> `JoeKays - VST - OXIE16 Meter`, and the E16 scene
 > `script/e16mixer.lua`. The meter plugin MUST be on insert slot 4
 > (fourth from top) on every track/submix/return you want metered.
 
