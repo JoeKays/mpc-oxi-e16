@@ -367,6 +367,7 @@ inline void collect(std::vector<Row>& rows)
 // state: 0 idle, 1 scanning, 2 result waiting in `scanned`.
 inline std::atomic<int> state{0};
 inline std::vector<Row> scanned;
+inline std::vector<Row> g_rows;
 
 // the worker must not outlive this .so: pin it in memory once
 inline void pin()
@@ -390,7 +391,6 @@ inline void work()
 // vals: rows, id, hash1, hash2, valid
 inline void read(int page, int64_t* vals)
 {
-    static std::vector<Row> rows;
     vals[1] = vals[2] = vals[3] = vals[4] = 0;
     if (page == 0)
     {
@@ -406,20 +406,28 @@ inline void read(int page, int64_t* vals)
             vals[0] = -1;
             return;
         }
-        rows.swap(scanned);
+        g_rows.swap(scanned);
         state.store(0);
     }
-    const int count = (int)rows.size();
+    const int count = (int)g_rows.size();
     vals[0] = count;
     if (page < 0 || page >= count) return;
     uint32_t a = 2166136261u, b = 5381u;
-    for (unsigned char c : rows[page].name)
+    for (unsigned char c : g_rows[page].name)
     {
         a = (a ^ c) * 16777619u;
         b = b * 33u + c;
     }
-    vals[1] = rows[page].id;
-    if (!rows[page].name.empty()) { vals[2] = a; vals[3] = b; vals[4] = 1; }
+    vals[1] = g_rows[page].id;
+    if (!g_rows[page].name.empty()) { vals[2] = a; vals[3] = b; vals[4] = 1; }
+}
+
+inline const std::string& nameForId(int64_t id)
+{
+    static const std::string empty;
+    for (const Row& r : g_rows)
+        if (r.id == id && !r.name.empty()) return r.name;
+    return empty;
 }
 
 }   // namespace trackmap

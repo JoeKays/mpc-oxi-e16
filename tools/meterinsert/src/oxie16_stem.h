@@ -492,6 +492,12 @@ inline void sanitize(char* s)
     while (len > 0 && s[len - 1] == ' ') s[--len] = '\0';
 }
 
+inline void sanitize_copy(char* dst, size_t n, const char* src)
+{
+    snprintf(dst, n, "%s", src);
+    sanitize(dst);
+}
+
 inline void read_names()
 {
     g_project[0] = '\0';

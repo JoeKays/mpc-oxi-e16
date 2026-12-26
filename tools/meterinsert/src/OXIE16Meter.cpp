@@ -426,6 +426,14 @@ extern "C" MPC_EXPORT int oxie16_meter_assign(void* L)
             {
                 r.slot.store(slot, std::memory_order_relaxed);
                 status = 1;
+#ifdef __linux__
+                if (slot >= 0 && slot < stem::kMaxSlots)
+                {
+                    const std::string& nm = trackmap::nameForId(id);
+                    if (!nm.empty())
+                        stem::sanitize_copy(stem::g_slotname[slot], sizeof stem::g_slotname[slot], nm.c_str());
+                }
+#endif
                 break;
             }
         }

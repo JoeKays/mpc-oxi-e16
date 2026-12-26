@@ -1488,31 +1488,9 @@ local function trkName(t)
   return ok and getv(p) or nil
 end
 local function writeNamesFile()
-  local wrote = 0
-  pcall(function()
-    os.execute("mkdir -p '" .. REC_DIR .. "'")
-    local f = io.open(REC_DIR .. "/.oxie16_names", "w")
-    if not f then log("writeNamesFile: cannot open " .. REC_DIR .. "/.oxie16_names"); return end
-    local nt = 0
-    pcall(function() nt = mpc.tracks.normalTracks.GetCount and mpc.tracks.normalTracks.GetCount() or 0 end)
-    if type(nt) ~= "number" or nt <= 0 then nt = 128 end
-    for i = 0, nt - 1 do
-      local ok, t = pcall(function() return mpc.tracks.normalTracks[i] end)
-      local n = ok and trkName(t)
-      if type(n) == "string" and n ~= "" then f:write(i .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
-    end
-    resolveB()
-    for i = 1, 8 do
-      local n = trkName(SUBS[i])
-      if type(n) == "string" and n ~= "" then f:write((127 + i) .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
-    end
-    for i = 1, 4 do
-      local n = trkName(RETS[i])
-      if type(n) == "string" and n ~= "" then f:write((135 + i) .. "=" .. n:sub(1, 60) .. "\n"); wrote = wrote + 1 end
-    end
-    f:close()
-  end)
-  if wrote > 0 then log("writeNamesFile: " .. wrote .. " names written") end
+  -- Track names are populated by the C-side: when oxie16_meter_assign(id, slot)
+  -- is called, the assign handler copies the full track name from the host walk
+  -- into g_slotname[slot]. No file I/O needed (the MPC Lua sandbox has no io/os).
 end
 function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
   local r = S.rec
