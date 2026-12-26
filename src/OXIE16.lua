@@ -108,7 +108,7 @@ local CCLPRESS = 126             -- E16 -> MPC (ch 15): long press (encoder inde
 -- Q-Link slots of HYBRID.srcPage at the same encoder position. This block is where the
 -- planned .json layout files plug in: which encoder controls what, what is on which page,
 -- Q-Link placement and names, and whether/what free slots on a page get filled.
--- HARD RULES (Jonas, 13.12.2026 field findings):
+-- HARD RULES (13.12.2026 field findings):
 --  (1) Mode commands are sent ONLY inside the page-change handler, once per page entry.
 --      Nothing in this feature ever sends a mode command while a page is shown, so the
 --      MPC's mode-change message can only ever appear at a page switch, never while turning.
@@ -120,7 +120,7 @@ local CCLPRESS = 126             -- E16 -> MPC (ch 15): long press (encoder inde
 --      cleared when the page is left.
 local HYBRID = {
   page    = 13,   -- VOL A
-  srcPage = 12,   -- PROJECT 2 (v1.5.2/V157: was 11 = PROJECT 1; Jonas prefers the P2 slots on VOL A)
+  srcPage = 12,   -- PROJECT 2 (v1.5.2/V157: was 11 = PROJECT 1; P2 slots on VOL A preferred)
 }
 local tick, seen, cur, connected, loaded = 0, 0, 13, false, false  -- boots showing VOLUME A (page 13, the picker's bottom-left cell)
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
