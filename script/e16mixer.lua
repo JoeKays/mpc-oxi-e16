@@ -275,10 +275,13 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
     mtr = math.max(1, math.min(16, ((vu[i] or 0) * 16 + 126) // 127))
     a, z, mk = 1, mtr, false
   end
+  local hasTrack = nm[i]:match("%S") ~= nil
   if isVol and not f then
     for led = 1, 16 do ring.set(p, led, 0, 0, 0) end
-    ring.set(p, 1, dim(r), dim(g), dim(b))
-    ring.set(p, 16, dim(r), dim(g), dim(b))
+    if hasTrack then
+      ring.set(p, 1, dim(r), dim(g), dim(b))
+      ring.set(p, 16, dim(r), dim(g), dim(b))
+    end
     if mtr then
       local msy = r > 150 and g > 150 and b < 80
       for led = 1, mtr do
@@ -290,8 +293,10 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
         ring.set(p, led, dim(mr), dim(mg), dim(mb))
       end
     end
-    local vled = math.max(1, math.min(16, math.floor(v[pg][i] * 16 / FULL + 0.5)))
-    ring.set(p, vled, dim(255), dim(255), dim(255))
+    if hasTrack then
+      local vled = math.max(1, math.min(16, math.floor(v[pg][i] * 16 / FULL + 0.5)))
+      ring.set(p, vled, dim(255), dim(255), dim(255))
+    end
   else
     local msy = mtr and (r > 150 and g > 150 and b < 80)
     for led = 1, 16 do

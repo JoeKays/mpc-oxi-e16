@@ -47,6 +47,7 @@ end
 
 H.test("VOL-page zero: track-colour anchors + white position LED at the bottom", function()
   local m = fresh()
+  m.name(0, "TrkA")
   m.setvalue(0, 0)
   H.eq(litstr(m, 1), "1,16", "track-colour anchors at 1 and 16, white position LED at 1")
   H.triple(led(m, 1, 1), { 25, 25, 25 }, "LED 1: white position LED (overwrites track colour)")
@@ -55,6 +56,7 @@ end)
 
 H.test("VOL-page value 455: white position LED at 1, track-colour anchors", function()
   local m = fresh()
+  m.name(0, "TrkA")
   m.setvalue(0, 455)
   H.eq(litstr(m, 1), "1,16", "position LED at 1, anchor at 16")
   H.triple(led(m, 1, 1), { 25, 25, 25 }, "white position LED at LED 1")
@@ -83,6 +85,7 @@ end)
 
 H.test("overload flash: the whole ring red, 30 ticks", function()
   local m = fresh()
+  m.name(0, "TrkA")
   m.flash(1)
   for led = 1, 16 do
     H.triple(m.led(FLIP[1], led), { 25, 0, 0 }, "LED " .. led .. " red (dim 255)")   -- m.led: the loop var shadows the led() helper

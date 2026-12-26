@@ -524,12 +524,15 @@ inline void read_names()
 
 inline void label_for(char* out, size_t n, int idx, int64_t slot, int64_t id)
 {
+    char prefix[24];
+    if (slot >= 0 && slot <= 15)       snprintf(prefix, sizeof prefix, "trk%02d", (int)slot + 1);
+    else if (slot >= 16 && slot <= 23) snprintf(prefix, sizeof prefix, "sub%d", (int)slot - 15);
+    else if (slot >= 24 && slot <= 27) snprintf(prefix, sizeof prefix, "ret%d", (int)slot - 23);
+    else                               snprintf(prefix, sizeof prefix, "inst%lld", (long long)id);
     if (slot >= 0 && slot < 28 && g_slotname[slot][0])
-        snprintf(out, n, "%s", g_slotname[slot]);
-    else if (slot >= 0 && slot <= 15)       snprintf(out, n, "trk%02d", (int)slot + 1);
-    else if (slot >= 16 && slot <= 23) snprintf(out, n, "sub%d", (int)slot - 15);
-    else if (slot >= 24 && slot <= 27) snprintf(out, n, "ret%d", (int)slot - 23);
-    else                               snprintf(out, n, "inst%lld", (long long)id);
+        snprintf(out, n, "%s_%s", prefix, g_slotname[slot]);
+    else
+        snprintf(out, n, "%s", prefix);
     (void)idx;
 }
 
