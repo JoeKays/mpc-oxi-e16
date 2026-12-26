@@ -440,7 +440,6 @@ for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "lastTog",
   "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend",
   "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg", "qlastp" }) do Q[f] = {} end
 local hyb = {}               -- v1.5.1: per channel 0..15, true = this VOL A cell mirrors its srcPage (PROJECT 2 since V157) Q-Link slot (VOL A only, cleared on page leave)
-local rawTapId = -1           -- V144 diag: encoder id of the last raw-tap CC 94 (paired with CC 95)
 -- Field docs, all per Q-Link (Q.<name>[k], k = 0..15); the native binding
 -- applies every turn, so what remains is READBACK and PUSH state only:
 --   qp/qtxt/qname = the cached positions / value texts / target names
@@ -1547,7 +1546,6 @@ end
 local hybDemanded = false                  -- this VOL A visit already sent its mode demand
 local hybPrevPage = nil                    -- V160: the page we entered VOL A from (nil = boot / after a project reload)
 local hybModeSet = false                   -- V160b: true = the CURRENT mode is srcPage's (set by our demand or a srcPage entry); cleared whenever we send any other mode
-local modeIsSrc = false                      -- bookkeeping: the MPC mode is QMODE[HYBRID.srcPage] (boot = Screen, so false)
 -- V159: project-ready gate + reload detection. The MPC UI cannot accept mode
 -- anchor presses while it is still booting / a project is still loading
 -- (field log 14.12.2026 08:16: the tick-25 demand landed in a booting UI and
@@ -1579,7 +1577,6 @@ local function projectTick()                 -- V159: called every 250 ticks fro
     hybDemanded = false                      -- project (re)loaded: re-arm the VOL A demand
     hybPrevPage = nil                        -- V160: the "came from page 12" guarantee died with the old project
     hybModeSet = false                       -- V160b: and the mode knowledge with it
-    modeIsSrc = false
     log("V159: project (re)loaded (" .. s .. ") -- VOL A demand re-armed")
   end
   projSig = s
@@ -1618,13 +1615,11 @@ local function updateHyb()                     -- VOL A only, twice a second
   -- VOL A visit after the project is ready; the demand is idempotent.
   if not CFG.hybFollowActive and not hybDemanded then
     hybDemanded = true
-    modeIsSrc = true
     if CFG.hybSkipRedundantMode and hybPrevPage == HYBRID.srcPage then
       -- V160: page 12's entry handler ALWAYS sends its mode (HARD RULE), so
       -- entering VOL A straight from it means mode 12 is guaranteed active --
-      -- no redundant re-switch onto the page we are already on. Unlike the
-      -- old modeIsSrc bookkeeping this is safe: it tracks only the IMMEDIATE
-      -- transition and is cleared on boot/project reload.
+      -- no redundant re-switch onto the page we are already on. This tracks
+      -- only the IMMEDIATE transition and is cleared on boot/project reload.
       log("VOL A mirror: already in qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. " (entered from page " .. tostring(HYBRID.srcPage) .. "), demand skipped")
       hybModeSet = true
     else
@@ -1938,15 +1933,11 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
                 hybModeSet = (QMODE[page] == QMODE[HYBRID.srcPage])
               end
               -- v1.5.1: a Q page's switch tells us the mode (VOL A's fast path)
-              modeIsSrc = (page == HYBRID.srcPage)
             end
           end
         end
         return
       elseif ccnum == CCBEAT then
-        if value ~= 1 then   -- V150 diag: raw encoder tap from the scene (value = 64 + d, d clamped to +-62; the heartbeat itself sends 1) -- raw e.increment, before any accumulation/chunking
-          log(string.format("V150 diag: raw encoder event increment=%+d (page %d, tick %d)", value - 64, cur, tick))
-        end
         if not connected then
           connected = true
           -- v1.5.1: a rebooted E16 lost its hybrid flags -- drop ours too, so
@@ -1957,24 +1948,6 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           log("E16 connected, page " .. cur)
         end
         return
-      elseif ccnum == 94 then
-        rawTapId = value                                   -- V150 diag: raw encoder-id tap (paired with CC 95)
-        log(string.format("V150 diag: raw tap CC94 enc=%d (page %d, tick %d)", rawTapId + 1, cur, tick))   -- unconditional: proves CC 94 arrives at all
-      elseif ccnum == 95 then
-        -- V150 diag: the E16 scene's RAW e.increment for the turned encoder, before any
-        -- accumulation/chunking -- this is where a sign alternation would be born
-        local dd = value < 64 and value or value > 64 and value - 128 or 0
-        log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", rawTapId + 1, dd, cur, tick))   -- unconditional
-      elseif ccnum == 97 then
-        rawTapId = value                                   -- V150 diag: raw encoder-id tap (paired with CC 98; CC 97/98 = the flash CCs, proven to pass on ch 15)
-        log(string.format("V150 diag: raw tap CC97 enc=%d (page %d, tick %d)", rawTapId + 1, cur, tick))   -- unconditional: proves CC 97 arrives at all
-      elseif ccnum == 98 then
-        -- V150 diag: the E16 scene's RAW e.increment for the turned encoder, before any accumulation/chunking
-        local dd = value < 64 and value or value > 64 and value - 128 or 0
-        log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", rawTapId + 1, dd, cur, tick))   -- unconditional
-      elseif ccnum == 96 then
-        -- V150 diag: scene version marker, UNCONDITIONAL log -- value 50 proves the V150 scene is executing on the E16 (45 = V145..V148, 48 = V150)
-        log(string.format("V150 diag: SCENE VERSION MARKER value=%d (page %d, tick %d)", value, cur, tick))
       elseif ccnum == CCPRESS then
         -- v1.5.1: a hybrid cell presses like a Q cell (applyMute dies by itself:
         -- a free cell has no track behind it)
@@ -1983,19 +1956,15 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         if d.prop == "Pan" then applyCenter(value)
         elseif d.prop == "Volume" then
           if d.master and value == 11 then S.stemToggle()
-          elseif d.master and value >= 12 and METERPAIR[value + 1] then S.recToggle(value)
-          else applyMute(value) end
+          else
+            applyMute(value)
+            if d.master and value >= 12 and METERPAIR[value + 1] then S.recToggle(value) end
+          end
         elseif d.prop and d.prop:sub(1, 4) == "Send" then applySendToggle(value) end
         return
       end
     end
     if not connected then return end
-    if ccnum == 9 and ch < 15 then
-      -- V150 diag: raw e.increment tap sent by the scene on the encoder's OWN channel (CC 9) -- same channel the turn chunks (CC 10/11) use, and that path is proven to arrive
-      local dd = value < 64 and value or value > 64 and value - 128 or 0
-      log(string.format("V150 diag: raw encoder event enc=%d increment=%+d (page %d, tick %d)", ch + 1, dd, cur, tick))
-      return
-    end
     if (isQ(cur) or (cur == HYBRID.page and hyb[ch])) and (ccnum == CCHI or ccnum == CCLO) then
       -- a bound Q-page turn: the MPC engine already applied it natively, the
       -- software path is gone (v1.1.1) -- only the meter and the ring-follow
@@ -2125,8 +2094,7 @@ function S.HandleTimer()
       elseif ok then
         log("meter: getPairs export missing: " .. tostring(f))
       else
-            log(string.format("recorder: start FAILED raw=%s,%s,%s,%s,%s (before: state %s)",
-      tostring(r[1]), tostring(r[2]), tostring(r[3]), tostring(r[4]), tostring(r[5]), tostring(s[1])))
+        log("meter: getPairs load failed: " .. tostring(f))
       end
     end
     if meterPairs then
@@ -2234,14 +2202,14 @@ function S.HandleTimer()
         return a, b
       end
       -- Lazy cmd-10 name map: load only when an unmapped instance or track-layout change needs it.
+      T.paths = {
+        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+        "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
+        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
+      }
       T.loadNameMap = function()
         if T.nameMap then return T.nameMap end
-        local paths = {
-          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-          "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-          "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
-        }
-        for _, pth in ipairs(paths) do
+        for _, pth in ipairs(T.paths) do
           local ok, f = pcall(package.loadlib, pth, "oxie16_meter_vst")
           if ok and type(f) == "function" then
             T.nameMap = f
@@ -2253,12 +2221,7 @@ function S.HandleTimer()
     end
     if not T.read and tick % 50 == 0 then
       T.pi = (T.pi or 0) + 1
-      local paths = {
-        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-        "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
-      }
-      local pth = paths[T.pi]
+      local pth = T.paths[T.pi]
       if pth then
         local ok, f = pcall(package.loadlib, pth, "oxie16_meter_read")
         if ok and type(f) == "function" then
@@ -2609,18 +2572,15 @@ function S.OnLoad(...)
   local m = S.mappings and S.mappings.script
   -- only registered CCs reach HandleMIDICC: channels 0..15 for CC 0..8, 10, 11
   -- (names, colour, Q page value text, value halves), channel 15 for CC 96..100
-  -- (flash, page, heartbeat). 181 native calls, about half a second at ~2.9 ms each.
+  -- (flash, page, heartbeat) + press + name/value streams.
   if m then
     for ch = 0, 15 do
       for _, num in ipairs({ 0, 1, 2, 3, 5, 6, 7, 8, CCHI, CCLO, CCR0, CCR0 + 1, CCR0 + 2 }) do
         callm(m, "AddCCToScript", ch, num)
       end
     end
-    for _, num in ipairs({ 94, 95, CCFLASH0, CCFLASH0 + 1, CCFLASH0 + 2, CCPAGE, CCBEAT }) do   -- V150: tap CCs FIRST, a full mapping must not drop them
+    for _, num in ipairs({ CCFLASH0, CCFLASH0 + 1, CCFLASH0 + 2, CCPAGE, CCBEAT }) do
       callm(m, "AddCCToScript", 15, num)
-    end
-    for ch = 0, 14 do                          -- V150 diag: raw encoder tap CC 9 on each encoder's own channel (ch 15 excluded: VU rings)
-      callm(m, "AddCCToScript", ch, 9)
     end
     for num = CCNF, CCNF + 12 do                  -- the full Q-Link name stream
       callm(m, "AddCCToScript", 15, num)
@@ -2629,7 +2589,6 @@ function S.OnLoad(...)
       callm(m, "AddCCToScript", 15, num)
     end
     callm(m, "AddCCToScript", 15, CCPRESS)       -- the encoder push (boolean toggle)
-    callm(m, "AddCCToScript", 15, 96)            -- V150 diag: scene version marker from the E16 scene
   end
   if S.timer then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and
@@ -2645,31 +2604,12 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.7.0 V161 (protocol v3, CC only; NATIVE Q-Link binding as the only turn path,"
-      .. " positional colours, uniform 13-CC drips, streams ONLY on an empty wire, pages follow the picker;"
-      .. " v1.5.0 Q-page mode sync via the Sidekick add-in;"
-      .. " v1.6.0 VOL B VU rings via CC 9 + meter.so;"
-      .. " v1.6.1 dBFS scale + clip flash;"
-      .. " v1.7.0 VOL A track VU + VOL B submix/return VU via OXIE16 Meter: registry read + lazy Cmd10 track mapping;"
-      .. " non-invasive track assignment from the host track objects (no bypass/mute/temporary rename); "
-      .. " V132 L17 duplicate detector on RAW names, not the 4-char cell label;"
-      .. " V144 = V143 + raw encoder-event tap (V144 diag: lines, CC 94/95 on ch 15); V150 = + scene version marker (CC 96 on ch 15, value 45);"
-      .. " V150 = raw tap moved to CC 9 on the encoder's own channel + marker 48 -- FAILED: CC 9 on ch 0..14 never arrived either; the launcher forwards only CC 10/11 per encoder channel and CC 96/99/100 on ch 15;"
-      .. " V150 = raw tap on the PROVEN heartbeat CC 100 ch 15 (value = 64 + d, 1 = heartbeat) + scene-side print + marker value 50: free VOL A cells"
-      .. " mirror HYBRID.srcPage Q-Link slots; mode commands ONLY at page entry (Q pages re-assert their"
-      .. " mode unconditionally, so no history leaks into page 16); Q pages never touched by the mirror;"
-      .. " V157 = the actual feature: VOL A free cells mirror PROJECT 2 (srcPage 12, qlink mode 12) -- made"
-      .. " possible by the scene V155 fix (qc closed over the global pg, every Q/hybrid turn misrouted into"
-      .. " the mixer path since the V142-era declaration reorder); scene V156 = diag cleanup);"
-      .. " V158 = the demand fires on EVERY VOL A visit (modeIsSrc bookkeeping unreliable on Screen-boot);"
-      .. " V159 = project-ready gate + reload detection re-arms the demand on a project switch;"
-      .. " CFG.hybFollowActive = mirror the ACTIVE Q-Link page instead of demanding;"
-      .. " V160 = the demand-skip optimization (12->13, 13->12); V161 = it is BEHIND CFG.hybSkipRedundantMode, default OFF, because the field reported a MIDI-learn regression on V160"
-      .. " loaded; waiting for the E16 (heartbeat)")
+  log("mixer v1.7.0 V161 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
+      .. " VOL B VU + track VU via OXIE16 Meter, non-invasive track mapping from host objects)")
 end
 
 function S.OnUnload(...)
   if S.timer then callm(S.timer, "Stop") end
   bindNative(false)                                  -- never leave a binding behind
-  for i = 0, 15 do bindHybCh(i, false) end          -- v1.5.1: and no hybrid cell bindings either
+  for i = 0, 15 do hybOff(i) end
 end
