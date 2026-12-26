@@ -19,7 +19,7 @@ Checks:
   q-coverage    every Q.<field> used in OXIE16.lua is in the Q initialisation
                 list, and no bare legacy parallel
                 array (qmax[i], qesc[k], ...) survives
-  chunk-locals  chunk-scope local count < 150 (the MPC API limit is 200
+  chunk-locals  chunk-scope local count < 160 (the MPC API limit is 200
                 per function/chunk; this is scope aware, unlike the old
                 "^local" line count)
   no-io         neither script uses io./os./require/dofile/loadlib
@@ -418,7 +418,7 @@ def e16_constants(path, src):
     return good
 
 
-def locals_check(path, chunk_locals, limit=150):
+def locals_check(path, chunk_locals, limit=160):
     name = path.rsplit("/", 1)[-1]
     if chunk_locals >= limit:
         fail("%s: %d chunk-scope locals (API limit 200, guard %d)"

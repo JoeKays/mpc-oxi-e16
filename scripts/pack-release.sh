@@ -43,7 +43,9 @@ mkdir -p "$rel/docs"
 cp script/e16mixer.lua "$rel/"
 # the signed MPC pair joins the root when present (maintainer machine);
 # CI packs the repo-only zip that the maintainer's clobber upload replaces
-if [ -f build/OXIE16.lua ] && [ -f build/OXIE16.ini ]; then
+if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
+  cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini "$rel/"
+elif [ -f build/OXIE16.lua ] && [ -f build/OXIE16.ini ]; then
   cp build/OXIE16.lua build/OXIE16.ini "$rel/"
 else
   echo "pack-release: no signed pair in build/ — packing without it (the maintainer's clobber upload completes the zip)" >&2
