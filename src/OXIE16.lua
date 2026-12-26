@@ -2361,8 +2361,10 @@ function S.HandleTimer()
           pcall(function() nt = mpc.tracks.normalTracks.GetCount and mpc.tracks.normalTracks.GetCount() or 0 end)
           if type(nt) ~= "number" or nt <= 0 then nt = 16 end
           if nt > 128 then nt = 128 end
-          for slot = 0, nt - 1 do
-            local name = T.trkName(slot)
+          local base = (T.trkName(0) == nil or T.trkName(0) == "") and 1 or 0
+          for idx = base, base + nt - 1 do
+            local slot = idx - base
+            local name = T.trkName(idx)
             name = (type(name) == "string") and name or ""
             names[slot] = name
             sigParts[#sigParts + 1] = tostring(#name) .. ":" .. name
