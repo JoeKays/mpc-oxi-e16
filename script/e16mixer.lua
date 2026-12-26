@@ -275,7 +275,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
     mtr = math.max(1, math.min(16, ((vu[i] or 0) * 16 + 126) // 127))
     a, z, mk = 1, mtr, false
   end
-  local hasTrack = nm[i]:match("%S") ~= nil
+  local hasTrack = r > 0 or g > 0 or b > 0
   if isVol and not f then
     for led = 1, 16 do ring.set(p, led, 0, 0, 0) end
     if hasTrack then
