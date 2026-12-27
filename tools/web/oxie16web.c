@@ -6,17 +6,23 @@
 // with it; a second copy finds the port taken and leaves.
 //
 //   GET /             the editor (the files of web/, built in by embed.py)
-//   GET /api/info     {"app":"oxie16","api":1}
+//   GET /api/info     {"app":"oxie16","api":2}
 //   GET /api/live     the last picture of the E16, once
+//   GET /api/mapping  mapping.json; its ETag is "<size>:<FNV-1a>", what OXIE16.lua calls its signature
+//   PUT /api/mapping  replaces it (the one before stays as mapping.json.bak). If-Match: only if nobody
+//                     else changed it, If-None-Match: * only if there is none; otherwise 412
+//   POST /api/do      what the reader did in the live view, one per line: "t <encoder 0-15> <detents> <1 = fine>",
+//                     "p <encoder>" press, "h <encoder>" hold, "g <page 1-16>"; goes to OXIE16.lua as <dir>/do
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
 // The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
 // that file is there exactly while somebody looks at the stream.
 //
-// Read only so far. Pages from other places may read the API only if they come
-// from this computer (localhost, or a file opened from disk).
+// Web pages may use the API only if this server sent them or if they come from the
+// reader's own computer (http://localhost).
 //
-//   oxie16web [-p port] [-d dir] [-w webroot] [-f]
+//   oxie16web [-p port] [-d dir] [-m folder] [-w webroot] [-f]
+//     -m  the folder of mapping.json
 //     -w  serve files from a folder instead of the built-in ones (development)
 //     -f  stay in the foreground
 #define _GNU_SOURCE
@@ -44,6 +50,7 @@ struct asset { const char *name, *type; const unsigned char *data; unsigned size
 #define MAXC 24
 #define LIVEMAX 32768
 #define REQMAX 4096
+#define FILEMAX 65536           // what oxie16_read can take
 
 struct client {
 	int fd;                 // -1 = free
@@ -51,13 +58,17 @@ struct client {
 	char req[REQMAX];
 	int have;
 	char origin[128];
+	char *body;             // of a PUT, malloc'd
+	long want, got;
+	int todo;               // the body is for /api/do, not mapping.json
 	char *out;              // what is still to be sent, malloc'd
 	size_t len, off;
 	int closing;            // close once out is empty
 	long long since;        // last sign of life, ms
 };
 static struct client C[MAXC];
-static const char *dir = "/dev/shm/oxie16", *root;
+static const char *dir = "/dev/shm/oxie16", *root, *data = "/nvme/MPC Documents/Devices/OXIE16";
+static char etag[48];           // goes out with the next reply
 static char live[LIVEMAX + 1];
 static int livelen;
 static struct stat livest;
@@ -72,6 +83,7 @@ static long long now(void) {
 static void drop(struct client *c) {
 	close(c->fd);
 	free(c->out);
+	free(c->body);
 	memset(c, 0, sizeof *c);
 	c->fd = -1;
 }
@@ -102,10 +114,13 @@ static void put(struct client *c, const char *head, size_t hn, const void *body,
 }
 
 static void reply(struct client *c, const char *status, const char *type, const void *body, size_t n, int headonly) {
-	char head[700], cors[200] = "";
-	if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);
+	char head[900], cors[400] = "", tag[70] = "";
+	if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\nAccess-Control-Expose-Headers: ETag\r\n"
+		"Access-Control-Allow-Methods: GET, PUT, POST\r\nAccess-Control-Allow-Headers: Content-Type, If-Match, If-None-Match\r\n", c->origin);
+	if (etag[0]) snprintf(tag, sizeof tag, "ETag: %s\r\n", etag);
+	etag[0] = 0;
 	int h = snprintf(head, sizeof head, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-cache\r\n"
-		"X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n", status, type, n, cors);
+		"X-Content-Type-Options: nosniff\r\n%s%sConnection: close\r\n\r\n", status, type, n, cors, tag);
 	c->closing = 1;
 	put(c, head, (size_t)h, body, headonly ? 0 : n);
 }
@@ -177,7 +192,6 @@ static int goodhost(char *h) {
 	return 0;
 }
 static int goodorigin(const char *o) {
-	if (!strcmp(o, "null")) return 1;                     // a page opened from disk
 	const char *ok[] = {"http://localhost", "http://127.0.0.1"};
 	for (int i = 0; i < 2; i++) {
 		size_t k = strlen(ok[i]);
@@ -212,6 +226,107 @@ static void file(struct client *c, const char *name, int headonly) {
 	fail(c, "404 Not Found");
 }
 
+// ---- mapping.json
+static long readmap(char *b) {  // -> size, -1 = no such file; sets etag
+	char name[300];
+	snprintf(name, sizeof name, "%s/mapping.json", data);
+	int fd = open(name, O_RDONLY | O_CLOEXEC);
+	etag[0] = 0;
+	if (fd < 0) return -1;
+	long have = 0;
+	ssize_t n;
+	while (have <= FILEMAX && (n = read(fd, b + have, (size_t)(FILEMAX + 1 - have))) > 0) have += n;
+	close(fd);
+	if (have > FILEMAX) have = FILEMAX;
+	unsigned h = 2166136261u;
+	for (long i = 0; i < have; i++) h = (h ^ (unsigned char)b[i]) * 16777619u;
+	snprintf(etag, sizeof etag, "\"%ld:%u\"", have, h);
+	return have;
+}
+static int writeall(const char *name, const char *b, long n) {
+	int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644), ok = 1;
+	if (fd < 0) return 0;
+	for (long o = 0; ok && o < n;) {
+		ssize_t k = write(fd, b + o, (size_t)(n - o));
+		if (k > 0) o += k; else if (errno != EINTR) ok = 0;
+	}
+	if (fsync(fd)) ok = 0;
+	if (close(fd)) ok = 0;
+	return ok;
+}
+static void store(struct client *c) {
+	static char old[FILEMAX + 1];
+	char match[64], none[8], name[300], tmp[310], bak[310];
+	header(c->req, "If-Match", match, sizeof match);
+	header(c->req, "If-None-Match", none, sizeof none);
+	c->body[c->got] = 0;
+	if (c->body[0] != '{' || (long)strlen(c->body) != c->got || !strstr(c->body, "oxie16-mapping")) { fail(c, "400 Bad Request"); return; }
+	long n = readmap(old);
+	if ((match[0] && strcmp(match, etag)) || (none[0] == '*' && n >= 0)) { fail(c, "412 Precondition Failed"); return; }
+	snprintf(name, sizeof name, "%s/mapping.json", data);
+	snprintf(tmp, sizeof tmp, "%s.new", name);
+	snprintf(bak, sizeof bak, "%s.bak", name);
+	if ((n > 0 && (n != c->got || memcmp(old, c->body, (size_t)n)) && !writeall(bak, old, n)) || !writeall(tmp, c->body, c->got) || rename(tmp, name)) {
+		fprintf(stderr, "[OXIE16] web server: %s not written: %s\n", name, strerror(errno));
+		unlink(tmp);
+		etag[0] = 0;
+		fail(c, "507 Insufficient Storage");
+		return;
+	}
+	readmap(old);
+	reply(c, "200 OK", "text/plain", "saved", 5, 0);
+}
+
+// ---- hands on the MPC: collected here until OXIE16.lua has taken the last ones
+static int turns[2][16], evn;           // [1] = fine
+static signed char ev[8][2];
+static long long left;                  // when <dir>/do was written, 0 = it is taken
+static int clampi(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
+static int todo(void) {                 // 1 = something waits
+	char name[256], tmp[260];
+	signed char r[64] = {0};
+	int any = evn;
+	snprintf(name, sizeof name, "%s/do", dir);
+	if (left && access(name, F_OK)) left = 0;
+	if (left && now() - left > 1000) {  // nobody takes it (no E16 script running): better lost than late
+		unlink(name);
+		memset(turns, 0, sizeof turns);
+		evn = 0;
+		left = 0;
+		return 0;
+	}
+	for (int i = 0; i < 32; i++) any |= turns[i / 16][i % 16];
+	if (left || !any) return left || any;
+	for (int i = 0; i < 32; i++) {
+		int *t = &turns[i / 16][i % 16], x = clampi(*t, -127, 127);
+		r[i] = (signed char)x;
+		*t -= x;
+	}
+	memcpy(r + 32, ev, sizeof ev);
+	memset(ev, 0, sizeof ev);
+	evn = 0;
+	snprintf(tmp, sizeof tmp, "%s.new", name);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) return 0;
+	int ok = write(fd, r, sizeof r) == (ssize_t)sizeof r;
+	close(fd);
+	if (ok && !rename(tmp, name)) left = now();
+	return 1;
+}
+static void act(struct client *c) {
+	c->body[c->got] = 0;
+	for (char *p = c->body; p && *p; p = strchr(p, '\n'), p += p != NULL) {
+		int k = 0, n = 0, fine = 0;
+		char what = 0;
+		int f = sscanf(p, "%c %d %d %d", &what, &k, &n, &fine);
+		if (f < 2 || k < 0 || k > 16) continue;
+		if (what == 't' && f == 4 && k < 16) turns[fine == 1][k] = clampi(turns[fine == 1][k] + clampi(n, -500, 500), -500, 500);
+		else if ((((what == 'p' || what == 'h') && k < 16) || (what == 'g' && k > 0)) && evn < 8) { ev[evn][0] = what; ev[evn++][1] = (signed char)k; }
+	}
+	todo();
+	reply(c, "200 OK", "text/plain", "", 0, 0);
+}
+
 static void request(struct client *c) {
 	char method[8] = "", path[256] = "", host[128], origin[128];
 	if (sscanf(c->req, "%7s %255s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
@@ -219,12 +334,37 @@ static void request(struct client *c) {
 	header(c->req, "Host", host, sizeof host);
 	header(c->req, "Origin", origin, sizeof origin);
 	if (!goodhost(host)) { fail(c, "403 Forbidden"); return; }
-	if (goodorigin(origin)) strcpy(c->origin, origin);
+	int own = 0;
+	if (goodorigin(origin)) { strcpy(c->origin, origin); own = 1; }
+	else if (!origin[0]) own = 1;                             // not a web page of somebody else
+	else if (!strncmp(origin, "http://", 7)) { header(c->req, "Host", host, sizeof host); own = !strcasecmp(origin + 7, host); }
+	if (!strcmp(method, "OPTIONS") && c->origin[0]) { reply(c, "200 OK", "text/plain", "", 0, 0); return; }
+	c->todo = !strcmp(method, "POST") && !strcmp(path, "/api/do");
+	if (c->todo || (!strcmp(method, "PUT") && !strcmp(path, "/api/mapping"))) {
+		char len[24];
+		header(c->req, "Content-Length", len, sizeof len);
+		long n = strtol(len, NULL, 10);
+		if (!own) { fail(c, "403 Forbidden"); return; }
+		if (n <= 0) { fail(c, "411 Length Required"); return; }
+		if (n > (c->todo ? 2000 : FILEMAX)) { fail(c, "413 Content Too Large"); return; }
+		if (!(c->body = malloc((size_t)n + 1))) { fail(c, "500 Internal Server Error"); return; }
+		const char *b = strstr(c->req, "\r\n\r\n") + 4;
+		long k = c->have - (b - c->req);
+		c->want = n;
+		c->got = k > n ? n : k;
+		memcpy(c->body, b, (size_t)c->got);
+		if (c->got == c->want) { if (c->todo) act(c); else store(c); }
+		return;
+	}
 	if (strcmp(method, "GET") && !head) { fail(c, "405 Method Not Allowed"); return; }
 	path[strcspn(path, "?#")] = 0;
 	if (!strcmp(path, "/api/info")) {
-		static const char info[] = "{\"app\":\"oxie16\",\"api\":1}";
+		static const char info[] = "{\"app\":\"oxie16\",\"api\":3}";
 		reply(c, "200 OK", "application/json", info, sizeof info - 1, head);
+	} else if (!strcmp(path, "/api/mapping")) {
+		static char b[FILEMAX + 1];
+		long n = readmap(b);
+		if (n >= 0) reply(c, "200 OK", "application/json", b, (size_t)n, head); else fail(c, "404 Not Found");
 	} else if (!strcmp(path, "/api/live")) {
 		readlive();
 		if (livelen) reply(c, "200 OK", "application/json", live, (size_t)livelen, head); else fail(c, "404 Not Found");
@@ -239,6 +379,13 @@ static void request(struct client *c) {
 
 static void input(struct client *c) {
 	char junk[512];
+	if (c->body && !c->closing) {
+		ssize_t n = recv(c->fd, c->body + c->got, (size_t)(c->want - c->got), MSG_DONTWAIT);
+		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { drop(c); return; }
+		if (n > 0) { c->got += n; c->since = now(); }
+		if (c->got == c->want) { if (c->todo) act(c); else store(c); }
+		return;
+	}
 	ssize_t n = c->stream || c->closing ? recv(c->fd, junk, sizeof junk, MSG_DONTWAIT) : recv(c->fd, c->req + c->have, (size_t)(REQMAX - 1 - c->have), MSG_DONTWAIT);
 	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { drop(c); return; }
 	if (n < 0 || c->stream || c->closing) return;
@@ -259,9 +406,10 @@ static void closefds(void) {    // the MPC app's audio and MIDI devices came alo
 
 int main(int argc, char **argv) {
 	int port = 8616, fg = 0;
-	for (int o; (o = getopt(argc, argv, "p:d:w:f")) != -1;) {
+	for (int o; (o = getopt(argc, argv, "p:d:m:w:f")) != -1;) {
 		if (o == 'p') port = atoi(optarg);
 		else if (o == 'd') dir = optarg;
+		else if (o == 'm') data = optarg;
 		else if (o == 'w') root = optarg;
 		else if (o == 'f') fg = 1;
 		else return 2;
@@ -307,9 +455,12 @@ int main(int argc, char **argv) {
 	if (chdir("/")) {}
 	fprintf(stderr, "[OXIE16] web server: listening on port %d\n", port);
 	for (int i = 0; i < MAXC; i++) C[i].fd = -1;
+	mkdir(dir, 0755);
 	watch(0);
 
 	long long beat = 0;
+	left = now() - 2000;
+	todo();                                                  // one from before is not meant any more
 	for (;;) {
 		struct pollfd p[MAXC + 1] = {{ls, POLLIN, 0}};
 		int who[MAXC + 1], n = 1, streams = 0;
@@ -320,7 +471,8 @@ int main(int argc, char **argv) {
 			p[n++] = (struct pollfd){C[i].fd, (short)(POLLIN | (C[i].len ? POLLOUT : 0)), 0};
 		}
 		watch(streams > 0);
-		if (poll(p, (nfds_t)n, streams ? 40 : n > 1 ? 1000 : -1) < 0 && errno != EINTR) return 6;
+		int busy = todo();
+		if (poll(p, (nfds_t)n, busy ? 8 : streams ? 40 : n > 1 ? 1000 : -1) < 0 && errno != EINTR) return 6;
 		long long t = now();
 		for (int k = 1; k < n; k++) {
 			struct client *c = &C[who[k]];

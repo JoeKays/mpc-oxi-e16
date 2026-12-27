@@ -2572,13 +2572,13 @@ do
   function mp.poll()                                       -- at load and every 2 s: a new file takes effect by itself
     local text, sig = read()
     if not sig or sig == mp.sig then return end
-    mp.sig = sig
+    mp.sig, mp.bad = sig, nil
     if not text then
       if next(mp.pages) then log("mapping: the file is gone, back to the built-in pages"); mp.apply(nil, {}) end
       return
     end
     local map, pages = mp.parse(text)
-    if not map then log("mapping: file not used: " .. tostring(pages)) return end
+    if not map then mp.bad = tostring(pages); log("mapping: file not used: " .. tostring(pages)) return end
     local n = 0
     for _ in pairs(pages) do n = n + 1 end
     log(string.format("mapping: loaded [%s], %d pages, %d bytes", tostring(type(map.meta) == "table" and map.meta.name or "?"), n, #text))
@@ -2593,7 +2593,8 @@ end
 -- ---------------------------------------------------------------- LIVE VIEW
 -- The picture of the E16 for the web editor. The web server (tools/web/oxie16web.c) is a program of its own; the
 -- bridge starts it and hands it a small JSON text, only while somebody looks. Everything here comes from what this
--- script knows anyway, plus the 16 Q-Link names and texts, two per tick. Nothing here ever sends to the E16 or the MPC.
+-- script knows anyway, plus the 16 Q-Link names and texts, two per tick. W.hands is the way back: what somebody turns
+-- or presses in the live view goes through the same doors as the E16's own messages, then the E16 is told.
 do
   local W = { at = {}, qn = {}, qt = {}, k = 0 }           -- at[ch] = tick of the last turn
   S.web = W
@@ -2612,6 +2613,7 @@ do
     log("web: " .. (not f and "oxie16bridge.so has no web server start" or r == 0 and "server started, port 8616" or r == 3 and "server is running already, port 8616"
       or "server not started (" .. tostring(r) .. ")"))
   end
+  local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
   local function str(s)
     return '"' .. tostring(s or ""):gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
   end
@@ -2646,9 +2648,66 @@ do
       local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
       t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
     end
-    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
-      tostring(d.map == true), S.mp.qmode or 0, (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
+      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
       table.concat(cells, ","), table.concat(qs, ","))
+  end
+  -- A Q-Link turned from here: the MPC's own binding only hears real MIDI, so this is a Twist, on its scale of 0..127.
+  -- Twist wraps around at the ends and GetPosition lags a little, so the room is what both of them and our own count leave.
+  local tw = {}                                             -- [k] = { due = units, at = tick of the last twist, pos = where it should be }
+  local function twist(k)
+    local t, o = tw[k], ql(k)
+    if tick - t.at < 3 then return end                     -- time to settle
+    if not o or trim(getv(o.TargetName)) == "" or popupOpen() then tw[k] = nil return end
+    local vs = trim(qval(o, k)):lower()
+    if (vs == "on" or vs == "off") and not Q.qenum[k] then
+      if (vs == "off") == (t.due > 0) then applyToggle(k) end
+    else
+      local _, p = callm(o, "GetPosition")
+      p = type(p) == "number" and p or 0
+      if t.pos and tick - t.at < 25 then if t.due > 0 then p = math.max(p, t.pos) else p = math.min(p, t.pos) end end
+      local d = math.max(-p, math.min(127 - p, t.due))
+      if math.abs(d) > 0.01 then
+        callm(o, "Touch")
+        pcall(function() o.Twist(d) end)                   -- the dot form only (LIMITATIONS L7), so not callm
+      end
+      t.pos = p + d
+    end
+    t.due, t.at = 0, tick
+    S.HandleMIDICC(k, CCLO, 1)                              -- the marks of a turn: the ring follows, the title shows it
+  end
+  local function hands(b)
+    local beat = seen                                      -- this is no sign of life from the E16
+    for k = 0, 15 do
+      local n, f = b[k + 1], b[k + 17]
+      if n ~= 0 or f ~= 0 then
+        local c = pgd(cur).map and S.mp.st[k]
+        if isQ(cur) or hyb[k] then
+          tw[k] = tw[k] or { due = 0, at = -1000 }
+          tw[k].due = math.max(-127, math.min(127, tw[k].due + n * 127 / 36 + f))
+        elseif not pgd(cur).map and pgd(cur).prop or c and c.kind == "ch" and c.style & 16 == 0 then
+          local x = math.max(0, math.min(FULL, (c and c.val or last[k] or 0) + n * 455 + f * 56))   -- GAIN and GAIN // FINE of the scene
+          S.HandleMIDICC(k, CCHI, x >> 7)
+          S.HandleMIDICC(k, CCLO, x & 127)
+          if c then c.sentv = nil else sendVal(k, last[k] or 0) end
+        end
+      end
+    end
+    for i = 33, 47, 2 do
+      local what, k = b[i], b[i + 1]
+      if what == 112 then S.HandleMIDICC(15, CCPRESS, k)
+      elseif what == 104 then S.HandleMIDICC(15, CCLPRESS, k)
+      elseif what == 103 then cc(0, 30, k - 1) end         -- the E16 opens the page and reports it
+    end
+    seen, W.hot = beat, tick
+  end
+  function W.hand()
+    if W.take == nil then W.take = lib("oxie16_take") end
+    if not W.take or not connected then tw = {} return end
+    local ok, r = pcall(function() return { W.take(DIR, 987654321, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+    if ok and r[2] == 1 and #r == 10 then hands({ string.unpack(("i1"):rep(48), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }) end
+    if W.page ~= cur then W.page, tw = cur, {} end
+    for k in pairs(tw) do if tw[k].due ~= 0 then twist(k) end end
   end
   function W.tick()
     if tick == 150 then W.start() end
@@ -2656,6 +2715,7 @@ do
     if not W.fn then return end
     if tick % 25 == 3 then W.on = call(W.fn, DIR, "", 0) == 1 end
     if not W.on then return end
+    W.hand()
     for _ = 1, 2 do
       local k = W.k
       W.k = (k + 1) % 16
@@ -2666,7 +2726,7 @@ do
       if v == nil or v == "" then v = select(2, callm(o, "GetValueString")) end
       W.qt[k] = W.qn[k] ~= "" and tostring(v or "") or ""
     end
-    if tick % 5 ~= 0 then return end                       -- ten pictures a second; "n" makes one a second a sign of life
+    if tick % (tick - (W.hot or -1000) < 25 and 2 or 5) ~= 0 then return end   -- quicker while somebody turns here; else ten pictures a second; "n" makes one a second a sign of life
     local s = W.json()
     if s ~= W.sent and #s <= 32000 then W.sent = s; call(W.fn, DIR, s, 0) end
   end

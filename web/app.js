@@ -89,22 +89,63 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
+  // the mapping on the MPC: synced = what editor and MPC had in common last
+  const SYNC = 'oxie16-synced', plain = () => JSON.stringify(map);
+  let synced = { etag: '', json: '' };
+  try { synced = JSON.parse(localStorage.getItem(SYNC)) || synced; } catch (e) { /* never synced */ }
+  const isSynced = () => synced.json === plain();
+  function setSynced(etag, json) { synced = { etag, json }; try { localStorage.setItem(SYNC, JSON.stringify(synced)); } catch (e) { /* private mode */ } renderTop(); }
+  const noMpc = (e) => toast(e instanceof TypeError ? 'The MPC does not answer. Is it on and in the same network?' : 'MPC: ' + e.message);
+  async function fromMpc(asked) {
+    try {
+      const r = await Live.load();
+      if (r.text === null) { if (asked) toast('There is no mapping on the MPC yet.'); return; }
+      const m = C.normalize(JSON.parse(r.text)), json = JSON.stringify(m);
+      if (json === plain()) { setSynced(r.etag, json); if (asked) toast('This is the mapping of the MPC already.'); return; }
+      if (!asked && !isSynced() && localStorage.getItem(KEY)) { toast('This browser has changes that are not on the MPC. "Load from MPC" shows the mapping in use.'); return; }
+      const pos = ui.pos, live = ui.live;
+      edit(() => { map = m; ui.pos = live || pageAt(pos) ? pos : m.pages[0] ? m.pages[0].e16page : 13; ui.sel = new Set([0]); });
+      setSynced(r.etag, json);
+      if (asked) toast('Loaded from the MPC. Undo brings the previous one back.');
+    } catch (e) { if (asked) noMpc(e); }
+  }
+  async function toMpc() {
+    const json = plain(), text = JSON.stringify(map, null, 1) + '\n';
+    try {
+      let etag = await Live.store(text, synced.etag);
+      if (etag === null) {                                   // somebody else saved there, or this browser never did
+        const r = await Live.load();
+        const same = r.text !== null && JSON.stringify(C.normalize(JSON.parse(r.text))) === json;
+        if (!same && r.text !== null && !confirm('There is a different mapping on the MPC, not saved from here. Replace it?\n\nThe old one is kept as mapping.json.bak.')) return;
+        etag = await Live.store(text, r.etag);
+        if (etag === null) throw new Error('the mapping there is being changed right now, try again');
+      }
+      setSynced(etag, json);
+      toast('Saved. The MPC uses it within two seconds.');
+    } catch (e) { noMpc(e); }
+  }
   function renderTop() {
     const errors = C.validate(map).some((e) => e.level === 'error');
     const act = document.activeElement;
     if (act && $('top').contains(act) && act.type === 'text') {     // keep the field that is being typed in
-      $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; $('export').disabled = errors; return;
+      $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; $('export').disabled = errors;
+      if (Live.where() !== null) { const s = isSynced(); $('export').textContent = s ? 'Saved on the MPC' : 'Save to MPC'; $('export').className = s ? '' : 'on'; }
+      return;
     }
     $('top').replaceChildren(h('h1', {}, 'OXIE16 Editor'),
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
       btn('Save', () => download(), { title: 'Save the mapping as a JSON file on this computer' }),
-      btn('Save for MPC', () => download('mapping.json'), { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Saves mapping.json. Copy it to MPC Documents/Devices/OXIE16 on the MPC, it takes effect within two seconds' }));
+      ...(Live.where() === null ? [] : [btn('Load from MPC', () => fromMpc(true), { title: 'Replaces what is in the editor, Undo brings it back' }),
+        btn(isSynced() ? 'Saved on the MPC' : 'Save to MPC', toMpc, { id: 'export', className: isSynced() ? '' : 'on', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Takes effect on the MPC within two seconds' })]),
+      ...(Live.where() !== null ? [] : [btn('Save for MPC', () => download('mapping.json'), { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Saves mapping.json. Copy it to MPC Documents/Devices/OXIE16 on the MPC, it takes effect within two seconds' })]));
   }
 
   // ---------------------------------------------------------------- page picker: same places as on the E16
-  function openPage(n) { ui.live = false; ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
+  function openPage(n) {
+    if (ui.live) { ui.picker = false; if (Live.status === 'on') Live.act('g', n); renderKnobs(); return; }   // the E16 opens it and the picture follows
+    ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
   function renderPages() {
     $('pages').replaceChildren(h('h2', {}, 'Pages'), h('div', { className: 'picker' }, C.BUILTIN.map((name, i) => {
       const p = pageAt(i + 1), on = ui.pos === i + 1;
@@ -139,7 +180,7 @@
     let d = null;                                             // the running press: { y, moved, held, timer }
     const stop = () => { if (d) clearTimeout(d.timer); d = null; el.classList.remove('down'); };
     el.addEventListener('pointerdown', (ev) => {
-      if (!ui.play || ui.picker || ev.button) return;
+      if (!(ui.play || ui.live) || ui.picker || ev.button) return;
       el.setPointerCapture(ev.pointerId); el.classList.add('down');
       d = { y: ev.clientY, moved: false, held: false, timer: setTimeout(() => { if (d && !d.moved) { d.held = true; action(e16, 'hold'); } }, 500) };
     });
@@ -152,23 +193,23 @@
     el.addEventListener('pointercancel', stop);
     el.addEventListener('click', (ev) => {
       if (ui.picker) { openPage((3 - (e16 >> 2)) * 4 + (e16 & 3) + 1); return; }
-      if (ui.live) return;
-      if (!ui.play) pick([e16], ev.ctrlKey || ev.metaKey || ev.shiftKey || ui.multi);
+      if (!ui.play && !ui.live) pick([e16], ev.ctrlKey || ev.metaKey || ev.shiftKey || ui.multi);
       else if (ev.detail === 0) action(e16, ev.shiftKey ? 'hold' : 'press');            // keyboard: Enter / Shift+Enter
     });
     el.addEventListener('wheel', (ev) => {
-      if (!ui.play || ui.picker) return;
+      if (!(ui.play || ui.live) || ui.picker) return;
       ev.preventDefault();
       const dy = ev.deltaY || ev.deltaX; if (dy) turn(e16, -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 100)), ev.shiftKey);
     }, { passive: false });
     el.addEventListener('keydown', (ev) => {
       const v = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[ev.key];
-      if (ui.play && v) { ev.preventDefault(); turn(e16, v, ev.shiftKey); }
+      if ((ui.play || ui.live) && v) { ev.preventDefault(); turn(e16, v, ev.shiftKey); }
     });
     return el;
   }
-  function turn(e16, n, fine) { const p = cur(); if (p) C.turn(map, p, sim, e16, n, fine); }
+  function turn(e16, n, fine) { if (ui.live) { Live.turn(e16, n, fine); return; } const p = cur(); if (p) C.turn(map, p, sim, e16, n, fine); }
   function action(e16, which) {
+    if (ui.live) { Live.act(which === 'press' ? 'p' : 'h', e16); return; }
     const p = cur(); if (!p) return;
     const r = C.act(map, p, sim, e16, which);
     if (r.goto) { const t = map.pages.find((x) => x.id === r.goto); if (t) openPage(t.e16page); }
@@ -185,7 +226,7 @@
   const PSHORT = { volume: 'VOL', pan: 'PAN', send1: 'SND 1', send2: 'SND 2', send3: 'SND 3', send4: 'SND 4', activeSend: 'SND ⟳', none: '–' };
   function renderKnobs() {
     const p = cur();
-    $('device').classList.toggle('play', ui.play);
+    $('device').classList.toggle('play', ui.play || ui.live);
     knobs.forEach((k, e16) => {
       const slot = p && C.slotAt(p, e16), r = slot && C.resolve(map, p, slot), on = !ui.play && !ui.live && ui.sel.has(e16) && !!p;
       k.el.classList.toggle('sel', on);
@@ -197,10 +238,10 @@
       h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => mode('edit'), { className: ui.play || ui.live ? '' : 'on', ariaPressed: String(!ui.play && !ui.live) }),
         btn('Try out', () => mode('play'), { className: ui.play ? 'on' : '', ariaPressed: String(ui.play) }),
         btn('Live', () => mode('live'), { className: ui.live ? 'on' : '', ariaPressed: String(ui.live), title: 'What the E16 on the MPC shows right now' })),
-      ui.play || ui.live ? null : btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) }));
+      ...(ui.play || ui.live ? [] : [btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) })]));
     $('shift').classList.toggle('on', ui.picker);
     $('shift').setAttribute('aria-pressed', String(ui.picker));
-    $('hint').textContent = ui.live ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
+    $('hint').textContent = ui.live && !ui.picker ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
       : !p ? 'This page is not in the mapping and keeps its built-in function. You can reassign it in the settings.'
         : ui.play ? 'Scroll or drag up/down to turn, click to press, keep pressed for half a second to hold. The Shift key turns finely.'
           : 'Click selects an encoder, Ctrl+click several, the arrows whole rows and columns.';
@@ -251,7 +292,7 @@
         k.leds.forEach((l, i) => { const v = c.leds && c.leds[i], lit = v && (v[0] || v[1] || v[2]); l.setAttribute('fill', lit ? `rgb(${v.join()})` : '#25292c'); });
       }
     });
-    if (ui.live) { drawOled(Live.title(), texts, -1, Live.align()); return; }
+    if (ui.live && !ui.picker) { drawOled(Live.title(), texts, -1, Live.align()); return; }
     const align = C.titleBar(map, p).align;
     for (const k of ['master', 'stems']) { const b = $('rec-' + k); if (b && b.checked !== sim.rec[k]) b.checked = sim.rec[k]; }
     const title = p ? C.title(map, p, sim) : C.BUILTIN[ui.pos - 1];
@@ -277,6 +318,7 @@
   function renderProblems() {
     $('problems').replaceChildren(...C.validate(map).slice(0, 12).map((e) => btn(e.msg, () => {
       const p = map.pages.find((x) => x.id === e.page); if (!p) { ui.tab = 'map'; renderInspector(); return; }
+      if (ui.live) mode('edit');
       ui.play = false; openPage(p.e16page);
       if (e.e16 != null) pick([e.e16]); else { ui.tab = 'page'; render(); }
     }, { className: e.level })));
@@ -439,7 +481,7 @@
   // Shift as on the E16: a tap opens the page picker, the next encoder opens its page. It stays on until then
   // (the E16 closes the picker after 4 s). Holding it with one finger and tapping an encoder works too.
   function buildShift() {
-    const b = $('shift'), set = (on) => { if (ui.live) return; ui.picker = on; renderKnobs(); };
+    const b = $('shift'), set = (on) => { ui.picker = on; renderKnobs(); };
     let d = null;
     b.addEventListener('pointerdown', (ev) => { if (ev.button) return; d = { was: ui.picker, t: performance.now() }; if (!ui.picker) set(true); });
     b.addEventListener('pointerup', () => { if (d && ui.picker && (d.was || performance.now() - d.t > 1000)) set(false); d = null; });
@@ -466,13 +508,13 @@
     if (Live.status === 'off') return 'Enter the address of the MPC on the right to see here what the E16 shows.';
     if (Live.status === 'connecting') return 'Looking for the MPC...';
     if (Live.status === 'lost') return 'No data from the MPC. It is tried again all the time; a restarting MPC takes a moment.';
-    return Live.data.on ? 'Live from the MPC: turn the encoders on the E16 or change its page.' : 'The MPC answers, but it does not hear the E16.';
+    return Live.data.on ? (Live.data.mb ? 'The MPC does not use the mapping file: ' + Live.data.mb : 'This is the real mixer: scroll or drag up/down to turn, click to press, keep pressed to hold. Shift and the pages on the side change the page on the E16. "Edit" changes the mapping.') : 'The MPC answers, but it does not hear the E16.';
   }
   let rows = [];
   function liveTab() {
     const STATUS = { off: 'Not connected', connecting: 'Connecting...', on: 'Connected', lost: 'Connection lost' };
     const addr = h('input', { type: 'text', ariaLabel: 'Address of the MPC', value: Live.address, placeholder: '192.168.1.20', onkeydown: (ev) => { if (ev.key === 'Enter') go(); } });
-    const go = () => { if (Live.connect(addr.value)) render(); else toast('This is not an address. It looks like 192.168.1.20 and is in the network settings of the MPC.'); };
+    const go = () => { if (Live.connect(addr.value)) { render(); fromMpc(false); } else toast('This is not an address. It looks like 192.168.1.20 and is in the network settings of the MPC.'); };
     rows = Array.from({ length: 16 }, () => [h('td', {}), h('td', {})]);
     return [h('h2', {}, 'Live from the MPC'),
       group('Connection', h('p', { id: 'live-status', role: 'status' }, STATUS[Live.status]),
@@ -491,7 +533,7 @@
     if (document.activeElement && document.activeElement.getAttribute('aria-label') === 'Address of the MPC' && what === 'status') { renderKnobs(); return; }
     renderPages(); renderKnobs(); renderInspector();
   });
-  Live.detect();
+  Live.detect().then((yes) => { if (yes) renderTop(); if (Live.where() !== null) fromMpc(false); });
 
   buildKnobs();
   buildShift();

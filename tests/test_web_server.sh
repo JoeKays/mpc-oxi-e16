@@ -40,7 +40,7 @@ for f in web/*.*; do check "same $f" cmp -s <(tr -d '\r' < "$f") <(curl -s "$U/$
 check "no other files" is "$(code --path-as-is $U/../../etc/passwd)" 404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
-check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":1}'
+check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":3}'
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
@@ -63,5 +63,66 @@ check "survives a crowd of silent visitors" is "$(code $U/)" 200
 printf 'GARBAGE\r\n\r\n' | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P; cat >&3" ; head -c 9000 /dev/zero | tr '\0' a | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P; cat >&3" 2>/dev/null
 check "and rubbish" is "$(code $U/)" 200
 check "still the same process" is "$(pgrep -f "$T/oxie16web")" "$PID"
+
+echo "-- mapping.json"
+M="$T/MPC Documents"; mkdir "$M"; P2=8618; V=http://127.0.0.1:$P2/api/mapping
+"$T/oxie16web" -f -p $P2 -d "$T/d2" -m "$M" 2>/dev/null & sleep 0.4
+one='{"format":"oxie16-mapping","n":1}'; two='{"format":"oxie16-mapping","n":2}'
+tag() { curl -s -D - -o /dev/null $V | tr -d '\r' | sed -n 's/^ETag: //p'; }
+put() { code -X PUT --data-binary "$1" -H 'Content-Type: application/json' "${@:2}" $V; }
+check "none yet" is "$(code $V)" 404
+check "the first one" is "$(put "$one" -H 'If-None-Match: *')" 200
+check "is in the file" is "$(cat "$M/mapping.json")" "$one"
+check "and comes back" is "$(curl -s $V)" "$one"
+check "its tag is the signature of OXIE16.lua" is "$(tag)" "\"$(python3 -c 'import sys
+s=sys.argv[1].encode();h=2166136261
+for c in s: h=((h^c)*16777619)&0xffffffff
+print("%d:%d"%(len(s),h))' "$one")\""
+check "not over an unknown one" is "$(put "$two" -H 'If-None-Match: *')" 412
+check "nor over a changed one" is "$(put "$two" -H 'If-Match: "1:2"')" 412
+check "over the known one" is "$(put "$two" -H "If-Match: $(tag)")" 200
+check "the one before is kept" is "$(cat "$M/mapping.json.bak")" "$one"
+check "no rubbish" is "$(put 'hello')" 400
+check "no other JSON" is "$(put '{"a":1}')" 400
+head -c 70000 /dev/zero | tr '\0' ' ' > "$T/big"
+check "not too big" is "$(code -X PUT --data-binary @"$T/big" $V)" 413
+{ printf '{"format":"oxie16-mapping","x":"'; head -c 60000 /dev/zero | tr '\0' y; printf '"}'; } > "$T/full"
+check "a full one" is "$(code -X PUT --data-binary @"$T/full" $V)" 200
+check "whole" cmp -s "$T/full" "$M/mapping.json"
+check "a page on this computer may ask" is "$(code -X OPTIONS -H 'Origin: http://localhost:8616' $V)" 200
+check "and save" is "$(put "$one" -H 'Origin: http://localhost:8616')" 200
+check "the server's own page too" is "$(put "$two" -H "Origin: http://127.0.0.1:$P2")" 200
+check "a foreign page may not" is "$(put "$one" -H 'Origin: https://example.com')" 403
+check "nor one without a name" is "$(put "$one" -H 'Origin: null')" 403
+check "nothing changed" is "$(cat "$M/mapping.json")" "$two"
+printf 'PUT /api/mapping HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"format":"oxie16-mapping"' | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P2; cat >&3"
+check "half a one changes nothing" is "$(cat "$M/mapping.json")" "$two"
+check "no leftovers" is "$(ls "$M" | tr '\n' ' ')" "mapping.json mapping.json.bak "
+chmod 555 "$M"; [ "$(id -u)" = 0 ] || check "a full or locked drive is reported" is "$(put "$one")" 507; chmod 755 "$M"
+echo "-- hands"
+cat > "$T/t.lua" <<'EOF'
+local f = assert(package.loadlib(arg[1] .. "/bridge.so", "oxie16_take"))
+local r = { f(arg[1] .. "/d2", 987654321, 0, 0, 0, 0, 0, 0, 0, 0) }
+if r[2] ~= 1 then print("none") return end
+local b, o = { string.unpack(("i1"):rep(48), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }, {}
+for i = 1, 48 do local x = b[i] if x ~= 0 then o[#o + 1] = i - 1 .. "=" .. x end end
+print(table.concat(o, " "))
+EOF
+t() { lua5.4 "$T/t.lua" "$T"; }
+D=http://127.0.0.1:$P2/api/do
+post() { code -X POST --data-binary "$1" "${@:2}" $D; }
+check "nothing done" is "$(t)" none
+check "a turn" is "$(post $'t 3 -2 0\n')" 200
+check "arrives" is "$(t)" "3=-2"
+check "once" is "$(t)" none
+post $'t 0 1 0\n' >/dev/null; post $'t 0 2 0\nt 15 5 1\np 7\n' >/dev/null; post $'t 0 200 0\nh 0\ng 16\n' >/dev/null
+check "the first" is "$(t)" "0=1"; sleep 0.1
+check "the others together, big ones in pieces" is "$(t)" "0=127 31=5 32=112 33=7 34=104 36=103 37=16"; sleep 0.1
+check "the rest" is "$(t)" "0=75"
+post $'t 16 1 0\nt -1 1 0\nx 1\np 99\ng 0\nt 1\n\n\nt a b c' >/dev/null
+check "nonsense does nothing" is "$(t)" none
+check "a foreign page may not turn" is "$(post $'t 3 1 0\n' -H 'Origin: https://example.com')" 403
+post $'t 3 9 0\n' >/dev/null; sleep 1.4
+check "what nobody took in time is not done later" is "$(t)" none
 echo "$pass passed, $bad failed"
 [ $bad = 0 ]

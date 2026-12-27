@@ -22,6 +22,9 @@
 //   oxie16_live(dir, text, 0) -> dir, text, 1 if somebody watches (<dir>/watch exists), else 0
 //     Writes text to <dir>/live.json for the web server; "" writes nothing and only asks.
 //
+//   oxie16_take(dir, mark, 0 x 8) -> dir, 1 if there was one, else 0, 8 integers
+//     Takes <dir>/do, 64 bytes the web server left there: what somebody did in the live view.
+//
 //   oxie16_web(program, dir, mark) -> program, dir, 0 = started, 3 = one is running already, else what went wrong
 //     Starts tools/web/oxie16web.c as a process of its own, without the add-ins of the MPC app.
 //
@@ -56,6 +59,7 @@ extern ssize read(int, void *, size);
 extern ssize write(int, const void *, size);
 extern int close(int);
 extern int rename(const char *, const char *);
+extern int unlink(const char *);
 extern int access(const char *, int);
 extern int mkdir(const char *, unsigned);
 extern int waitpid(int, int *, int);
@@ -271,6 +275,28 @@ int oxie16_live(void *L) {
 	}
 	*r = access(watch, 0) == 0;
 	return 3;
+}
+
+#define TAKE_ARGS 10
+int oxie16_take(void *L) {
+	struct state s;
+	struct value v[TAKE_ARGS];
+	u8 *func;
+	char name[256];
+	long long out[TAKE_ARGS - 2] = {0};
+	if (!path(L, TAKE_ARGS, "/do", name)) return 0;
+	if (!peek(&s, L, sizeof s) || !peek(&func, s.ci, sizeof func) || !peek(v, func + 16, sizeof v)) return 0;
+	for (int i = 1; i < TAKE_ARGS; i++)
+		if (!IS_NUM(v[i].tt)) return 0;
+	int fd = open(name, 0), there = 0;
+	if (fd >= 0) {
+		there = read(fd, out, sizeof out) == (ssize)sizeof out;
+		close(fd);
+		unlink(name);           // the server leaves the next one only when this is gone
+	}
+	*(long long *)(void *)(func + 16 * 2) = there;
+	for (int i = 0; i < TAKE_ARGS - 2; i++) *(long long *)(void *)(func + 16 * (i + 3)) = there ? out[i] : 0;
+	return TAKE_ARGS;
 }
 
 int oxie16_web(void *L) {

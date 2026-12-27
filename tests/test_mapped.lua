@@ -287,6 +287,7 @@ H.test("the live view for the editor shows what the E16 shows", function()
   w.load(mp); w.ticks(300)
   H.eq(started, 1, "the server is started once"); H.eq(n, 0, "nobody looks: nothing is made")
   watched = true; w.ticks(60)
+  H.eq(pic.ms, "", "no file yet"); w.S.mp.sig, w.S.mp.bad = "9:1", "why"; w.ticks(6); H.eq(pic.ms .. pic.mb, "9:1why", "the file in use"); w.S.mp.sig, w.S.mp.bad = nil, nil
   local seen = {}
   local function same(what)
     H.eq(pic.page, w.e.pg, what .. ": page"); H.eq(pic.on, true, what .. ": connected")
@@ -314,6 +315,57 @@ H.test("the live view for the editor shows what the E16 shows", function()
   local a = n; w.ticks(500); H.eq(n - a <= 14, true, "an idle mixer costs one picture a second, not ten: " .. n - a)
   watched = false; w.ticks(30); a = n; w.ticks(200); H.eq(n, a, "nobody looks any more")
   H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("turning and pressing in the live view reaches the MPC and the E16", function()
+  local ql, todo = {}, nil
+  for i = 0, 15 do
+    local pos = i * 8
+    ql[i] = MM.qlink({ name = "Par " .. string.char(65 + i), text = "" })
+    ql[i].ValueString = { value = tostring(pos) }
+    ql[i].GetPosition = function() return pos end
+    ql[i].Twist = function(d) assert(pos + d >= 0 and pos + d <= 127, "would wrap around"); pos = pos + d; ql[i].ValueString.value = string.format("%.0f", pos); ql[i].n = (ql[i].n or 0) + 1 return true end
+  end
+  local flag = MM.qlink({ name = "Sync", text = "Off" }); flag.GetPosition = function() return flag.ValueString.value == "On" and 127 or 0 end
+  flag.Twist = function(d) flag.ValueString.value = d > 60 and "On" or d < -60 and "Off" or flag.ValueString.value return true end
+  ql[9] = flag
+  local pic
+  local function lib(_, sym)
+    if sym == "oxie16_live" then return function(d, s) if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
+    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+  end
+  local w = pair({ ntracks = 12, qlinks = ql, lib = lib })
+  w.load(map()); w.ticks(330)
+  local function make(turns, fine, acts)
+    local b = {}
+    for i = 1, 64 do b[i] = 0 end
+    for k, n in pairs(turns or {}) do b[k + 1] = n end
+    for k, n in pairs(fine or {}) do b[k + 17] = n end
+    for i, a in ipairs(acts or {}) do b[31 + 2 * i], b[32 + 2 * i] = a[1]:byte(), a[2] end
+    todo = string.pack(("i1"):rep(64), table.unpack(b))
+  end
+  local function e16(k) return w.e.env and w.S and w.m.value(k) end
+  local v0 = w.m.tracks[2].Volume.value
+  make({ [2] = 4 }); w.ticks(12)
+  H.eq(math.abs(w.m.tracks[2].Volume.value - v0 - 4 * 455 / 16383) < 0.001, true, "volume of track 3")
+  H.eq(w.title(), "Track 3 Volume " .. pic.t:match("(%S+) dB$"):gsub("\1", function() return w.title():match("(%S+) dB$") end) .. " dB", "the title on the E16")
+  H.eq(e16(2), math.floor(w.m.tracks[2].Volume.value * 16383 + 0.5), "the ring on the E16"); H.eq(pic.cells[3].m, 1, "and the picture")
+  make({ [2] = -127 }); w.ticks(12); H.eq(w.m.tracks[2].Volume.value, 0, "down to the end"); H.eq(e16(2), 0, "the ring too")
+  make(nil, { [2] = 1 }); w.ticks(12); H.eq(e16(2), 56, "fine")
+  make(nil, nil, { { "p", 4 } }); w.ticks(40); H.eq(w.m.tracks[4].Mute.value, true, "press mutes"); H.eq(w.cell(4), "MUTE", "on the E16")
+  make(nil, nil, { { "h", 4 } }); w.ticks(40); H.eq(w.m.tracks[4].Solo.value, true, "hold solos")
+  make({ [13] = 9 }); w.ticks(40); H.eq(ql[13].GetPosition() > 126.9, true, "a hybrid Q-Link, stopped at its end"); H.eq(w.title(), "Par N 127", "title")
+  make({ [13] = 9 }); w.ticks(20); H.eq(ql[13].GetPosition() <= 127, true, "no wrap")
+  make(nil, nil, { { "g", 9 } }); w.ticks(60); H.eq(w.e.pg, 9, "the E16 opens another page"); H.eq(pic.page, 9, "and reports it")
+  make({ [0] = 3 }); w.ticks(12); H.eq(w.m.tracks[0].Pan.value > 0.55, true, "pan"); H.eq(e16(0), math.floor(w.m.tracks[0].Pan.value * 16383 + 0.5), "ring")
+  make(nil, nil, { { "g", 11 } }); w.ticks(60); H.eq(w.e.pg, 11, "a built-in Q page")
+  local n0 = ql[1].n or 0
+  for _ = 1, 10 do make({ [1] = 1 }); w.ticks(1) end
+  w.ticks(20); H.eq(math.floor(ql[1].GetPosition() + 0.5), math.floor(8 + 10 * 127 / 36 + 0.5), "ten detents, none lost"); H.eq(ql[1].n - n0 <= 5, true, "in few calls")
+  make({ [9] = 2 }); w.ticks(20); H.eq(flag.ValueString.value, "On", "a switch turns on"); make({ [9] = 2 }); w.ticks(20); H.eq(flag.ValueString.value, "On", "and stays"); make({ [9] = -1 }); w.ticks(20); H.eq(flag.ValueString.value, "Off", "off")
+  make(nil, nil, { { "g", 14 } }); w.ticks(60); local s0 = w.m.masters[0].Volume.value
+  make({ [0] = 5 }); w.ticks(12); H.eq(w.m.masters[0].Volume.value > s0, true, "a built-in mixer page"); H.eq(e16(0), math.floor(w.m.masters[0].Volume.value * 16383 + 0.5), "ring")
+  w.turn(0, 2); w.ticks(30); H.eq(e16(0) ~= nil, true); H.eq(w.errors(), nil, "no errors")
 end)
 
 H.test("the page picker shows the names of the mapping", function()

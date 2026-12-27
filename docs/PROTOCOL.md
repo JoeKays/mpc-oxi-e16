@@ -109,10 +109,16 @@ second, at least one.
 | --- | --- |
 | `v`, `n` | 1; a counter of seconds, so that an idle mixer still shows a sign of life |
 | `on`, `page`, `map` | the E16 is there; its page 1-16; a mapped page |
+| `ms`, `mb` | signature of the mapping file read last, `<size>:<FNV-1a>`, also the ETag of `/api/mapping`; why it is not used |
 | `mode`, `rec` | Q-Link mode demanded last (4, 5, 12, 15); 1 = master, 2 = stems record |
 | `t`, `tk`, `al` | title; encoder (0-15) whose number replaces mark 1 in it; alignment 0-2 |
 | `cells` | 16, encoder 1 first. `k`: `ch` channel, `q` Q-Link, `dark`. `l` label, `x` value 0-16383, `c` color, `m` 1 = just turned. `ch`: `s` style as CC 16, `u` meter 0-127. `q`: `q` Q-Link number, `t` value text |
 | `q` | the MPC's 16 Q-Links in their own order: full name, value text |
+
+The way back: `/api/do` collects turns, presses and page changes from the live view in `/dev/shm/oxie16/do`, 64 bytes:
+16 signed detent counts, 16 fine ones, up to 8 pairs of action (`p` press, `h` hold, `g` page) and number. The script
+takes it every tick (`oxie16_take`) and passes it to `HandleMIDICC` like messages of the E16; Q-Links get a `Twist`, at
+most every 60 ms, because the native binding only hears real MIDI. What is not taken within a second is dropped.
 
 ## Q-Link identity and order
 

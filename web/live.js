@@ -64,8 +64,41 @@
     if (d.tk != null && t.includes('\u0001')) { const c = d.cells[d.tk]; t = t.replace('\u0001', () => C.valueText(SCALES[c.s & 3], c.x).trim()); }
     return (mark + t).slice(0, 24);
   }
-  window.Live = Object.assign(L, { connect, close, cell, title, url, listen: (f) => { onchange = f; },
+  // hands on the MPC: what is turned here while a request is under way goes with the next one
+  let turns = new Map(), acts = [], busy = false;
+  async function send() {
+    if (busy || L.status !== 'on' || (!turns.size && !acts.length)) return;
+    busy = true;
+    const body = [...[...turns].map(([k, n]) => `t ${k >> 1} ${n} ${k & 1}`), ...acts.splice(0, 8)].join('\n') + '\n';
+    turns = new Map();
+    try { await fetch(base + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); }
+    busy = false;
+    send();
+  }
+  function turn(e16, n, fine) { const k = e16 * 2 + (fine ? 1 : 0); turns.set(k, (turns.get(k) || 0) + n); send(); }
+  function act(what, n) { acts.push(`${what} ${n}`); send(); }
+
+  window.Live = Object.assign(L, { connect, close, turn, act, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
     qlinks: () => (L.status === 'on' ? L.data.q : []),
+    
+    where: () => (L.onMpc ? '' : L.address ? url(L.address) || null : null),   // null = no MPC known
+    async load() {                                           // -> { text, etag }, text null = the MPC has no mapping yet
+      const r = await fetch(L.where() + '/api/mapping', { cache: 'no-store' });
+      if (r.status === 404) {
+        const i = await fetch(L.where() + '/api/info').then((x) => x.json());
+        if (!(i.api >= 2)) throw new Error('the version on the MPC is too old, run its installer again');
+        return { text: null, etag: '' };
+      }
+      if (!r.ok) throw new Error(await r.text());
+      return { text: await r.text(), etag: r.headers.get('ETag') };
+    },
+    async store(text, etag) {                                // -> the new etag, null = the file on the MPC is not the one with this etag
+      const r = await fetch(L.where() + '/api/mapping', { method: 'PUT', body: text, headers: Object.assign({ 'Content-Type': 'application/json' }, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) });
+      if (r.status === 412) return null;
+      if (r.status === 405) throw new Error('the version on the MPC is too old, run its installer again');
+      if (!r.ok) throw new Error(r.status === 413 ? 'the mapping is too big' : await r.text());
+      return r.headers.get('ETag');
+    },
     detect: () => (/^http/.test(location.protocol) ? fetch('/api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'oxie16'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
 })();

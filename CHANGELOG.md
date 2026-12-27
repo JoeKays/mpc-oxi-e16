@@ -9,7 +9,9 @@
   firmware with `page.setPageName`.
 - **Live view:** the MPC now serves the editor itself at `http://<address of the MPC>:8616`. "Live" shows what the
   E16 shows right now, with the full names of the 16 Q-Links. The editor on a computer can connect to the MPC too.
-  Read only so far; there is no password, so everybody in the same network can look.
+  "Save to MPC" stores the mapping there without copying files, the one before stays as `mapping.json.bak`. There is
+  no password: everybody in the same network can look and save.
+- **Hands on in the live view:** turn, press and hold the encoders there and change the page; MPC and E16 follow.
 - **Fixed:** built-in pages opened after a mapped page could miss the labels of the last encoders.
 - **Q-Links on mapped pages:** any Q-Link of Project 1, Project 2, Track or Screen on any encoder, next to mixer
   channels, or a whole page of them. One mode per page (the MPC has only one at a time). Missing channels are
