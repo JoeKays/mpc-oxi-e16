@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>E16 Mapping Editor</title>
+<style>
+:root{--bg:#e9ece9;--pan:#f6f7f5;--fg:#1c2421;--mut:#66726c;--line:#c9d0cb;--acc:#14594a;--on:#e0a21b;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#141a17;--pan:#1d2521;--fg:#e6ece8;--mut:#8b9a92;--line:#2f3b35;--acc:#59c3a6;--on:#f0b83a;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+#app{max-width:980px;margin:0 auto;padding:12px}
+h1{font-size:18px;margin:0}
+.top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.top input[type=text]{flex:1;min-width:140px}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tab.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.cols{display:grid;grid-template-columns:minmax(260px,380px) 1fr;gap:14px}
+@media(max-width:700px){.cols{grid-template-columns:1fr}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:12px;background:var(--pan);border:1px solid var(--line);border-radius:10px}
+.cell{aspect-ratio:1;border-radius:50%;border:4px solid var(--line);padding:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;line-height:1.2;overflow:hidden}
+.cell b{font-size:14px}.cell small{color:var(--mut);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell.on{border-color:var(--on)}
+.cell.src{border-style:dashed}
+.box{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.box h2{font-size:15px;margin:0 0 8px}
+.f{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:center}
+.f label{color:var(--mut)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.err{color:var(--bad);margin:2px 0}.ok{color:var(--acc)}
+textarea{width:100%;min-height:80px}
+small.n{color:var(--mut)}
+</style></head><body><div id="app"></div>
+<script>
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Platzhalter-Registry: später aus targets.json laden
+const VP={volume:'db',pan:'pan'};
+const REG={track:{max:Infinity,props:{volume:'db',pan:'pan',send1:'pct',send2:'pct',send3:'pct',send4:'pct'}},
+ submix:{max:8,props:{...VP}},return:{max:4,props:{...VP}},output:{max:16,props:{...VP}},qlink:{ext:1,props:{}}};
+const PUSH=['none','toggleMute','toggleSolo','centerPan','reset'],KINDS=['db','pan','pct','meter','qlink'],MODES=['exact','prefix','contains'];
+const newPage=(id,label,open)=>({id,label,openedBy:open,slots:Object.fromEntries([...Array(16)].map((_,i)=>[i+1,{type:'track',index:i+1,prop:'volume',push:'none'}]))});
+const ident=()=>[...Array(16)].map((_,i)=>i+1);
+function preset(){const a=newPage('vol','VOL',13),b=newPage('volb','VOLB',14);
+ [['submix',8],['return',4],['output',4]].reduce((o,[t,n])=>{for(let i=1;i<=n;i++)b.slots[o+i]={type:t,index:i,prop:'volume',push:'none'};return o+n},0);
+ return [a,b]}
+let S={m:{schemaVersion:1,meta:{name:'Neues Mapping'},pages:preset(),qlinkProfiles:[]},tab:'p',bt:'track',pi:0,si:1,qi:0,qn:1,swap:false};
+const set=(o,k,v)=>{if(v===''||v===false||v==null)delete o[k];else o[k]=v};
+const opts=(a,v)=>a.map(x=>`<option${x==v?' selected':''}>${esc(x)}</option>`).join('');
+// Raster: Encoder 1 unten links, 13–16 oben
+const grid=(fn,sel,cls='')=>`<div class=grid>${[3,2,1,0].flatMap(r=>[1,2,3,4].map(c=>{const n=r*4+c;return `<button class="cell ${cls}${n==sel?' on':''}" data-a="${cls?'qcell':'cell'}" data-n="${n}">${fn(n)}</button>`})).join('')}</div>`;
+function validate(){const e=[],m=S.m,seen={};
+ if(m.pages.length>16)e.push('Max. 16 Seiten');
+ m.pages.forEach((p,i)=>{const t=`Seite ${i+1}`;
+  if(!p.label||p.label.length>4)e.push(`${t}: Label braucht 1–4 Zeichen`);
+  if(!(p.openedBy>=1&&p.openedBy<=16))e.push(`${t}: openedBy muss 1–16 sein`);
+  else if(seen[p.openedBy])e.push(`${t}: openedBy ${p.openedBy} doppelt vergeben`);
+  seen[p.openedBy]=1;
+  for(const[n,s]of Object.entries(p.slots)){const r=REG[s.type],w=`${t}/Slot ${n}`;
+   if(!r){e.push(`${w}: unbekannter Typ`);continue}
+   if(!r.ext){if(!(s.prop in r.props))e.push(`${w}: Prop ungültig`);if(!(s.index>=1&&s.index<=r.max))e.push(`${w}: Index ${r.max<1/0?'1–'+r.max:'≥ 1'}`)}
+   if(s.label&&s.label.length>4)e.push(`${w}: Label max. 4 Zeichen`)}});
+ m.qlinkProfiles.forEach(q=>{const t=`Profil ${q.id}`;
+  if(q.match.length<1||q.match.length>2)e.push(`${t}: 1–2 Anker nötig`);
+  if(q.match.some(a=>!a.name))e.push(`${t}: Anker ohne Namen`);
+  if(q.order.slice().sort((a,b)=>a-b).join()!==ident().join())e.push(`${t}: order ist keine Permutation`);
+  for(const[n,s]of Object.entries(q.slots)){if((s.label||'').length>4)e.push(`${t}/${n}: Label max. 4 Zeichen`);if((s.name||'').length>12)e.push(`${t}/${n}: Name max. 12 Zeichen`)}});
+ return e}
+const cellTxt=(s)=>{const r=REG[s.type];return `<b>${esc(s.label||'')}</b><small>${r.ext?'Q-Link':esc(s.type+s.index+'.'+s.prop)}</small>`};
+function pagesView(){const m=S.m,p=m.pages[S.pi],s=p.slots[S.si],r=REG[s.type];
+ return `<div class=tabs>${m.pages.map((x,i)=>`<button class="tab${i==S.pi?' on':''}" data-a=page data-i=${i}>${esc(x.label)}</button>`).join('')}<button data-a=addpage title="Seite hinzufügen">+</button></div>
+ <div class=cols><div>${grid(n=>cellTxt(p.slots[n]),S.si)}<small class=n>Encoder 1 unten links, wie am Gerät.</small></div>
+ <div><div class=box><h2>Seite</h2><div class=f>
+  <label>Label (4)</label><input data-s=page data-f=label maxlength=4 value="${esc(p.label)}">
+  <label>ID</label><input data-s=page data-f=id value="${esc(p.id)}">
+  <label>Geöffnet von</label><input data-s=page data-f=openedBy type=number min=1 max=16 value="${p.openedBy}"></div>
+  <div class=row><button data-a=delpage>Seite löschen</button></div></div>
+ <div class=box><h2>Slot ${S.si}</h2><div class=f>
+  <label>Typ</label><select data-s=slot data-f=type>${opts(Object.keys(REG),s.type)}</select>
+  ${r.ext?'<label></label><small class=n>Target legt der Q-Link-Modus der MPC fest.</small>':`
+  <label>Index</label><input data-s=slot data-f=index type=number min=1 ${r.max<1/0?'max='+r.max:''} value="${s.index??''}">
+  <label>Property</label><select data-s=slot data-f=prop>${opts(Object.keys(r.props),s.prop)}</select>`}
+  <label>Darstellung</label><select data-s=slot data-f=kind><option value="">auto${r.ext?'':' ('+r.props[s.prop]+')'}</option>${KINDS.map(k=>`<option${k==s.kind?' selected':''}>${k}</option>`).join('')}</select>
+  <label>Label (4)</label><input data-s=slot data-f=label maxlength=4 value="${esc(s.label)}" placeholder="auto">
+  <label>Push</label><select data-s=slot data-f=push>${opts(PUSH,s.push||'none')}</select></div></div>
+ <div class=box><h2>Alle 16 Slots füllen</h2><div class=row>
+  <select id=bt>${opts(Object.keys(REG).filter(k=>!REG[k].ext),S.bt)}</select>
+  <select id=bp>${opts(Object.keys(REG[S.bt].props),'volume')}</select>
+  <button data-a=bulk>Anwenden (Index = Slot${REG[S.bt].max<16?', bis '+REG[S.bt].max:''})</button></div></div></div></div>`}
+function qView(){const m=S.m,q=m.qlinkProfiles[S.qi];
+ const list=`<div class=tabs>${m.qlinkProfiles.map((x,i)=>`<button class="tab${i==S.qi?' on':''}" data-a=prof data-i=${i}>${esc(x.id)}</button>`).join('')}</div>`;
+ const imp=`<div class=box><h2>Snapshot importieren</h2><textarea id=snap placeholder="16 Q-Link-Namen, eine pro Zeile oder mit | getrennt"></textarea><div class=row><button data-a=mksnap>Profil anlegen</button></div></div>`;
+ if(!q)return list+imp;
+ const src=n=>q.order[n-1],nm=n=>q.snapshot?.[src(n)-1]||'',o=q.slots[S.qn]||{};
+ return list+`<div class=cols><div>${grid(n=>`<b>${esc(q.slots[n]?.label||'')}</b><small>${src(n)}: ${esc(q.slots[n]?.name||nm(n))}</small>`,S.qn,'src')}
+ <div class=row><button data-a=swap>${S.swap?'Ziel wählen …':'Mit anderem Slot tauschen'}</button><button data-a=ident>Reihenfolge zurücksetzen</button></div></div>
+ <div><div class=box><h2>Profil</h2><div class=f><label>ID</label><input data-s=prof data-f=id value="${esc(q.id)}"></div>
+  <div class=row><button data-a=delprof>Profil löschen</button></div></div>
+ <div class=box><h2>Anker (1–2, alle müssen passen)</h2>
+  ${q.match.map((a,i)=>`<div class=row><input data-s=anc data-i=${i} data-f=name value="${esc(a.name)}"><select data-s=anc data-i=${i} data-f=mode>${opts(MODES,a.mode||'exact')}</select><input data-s=anc data-i=${i} data-f=at type=number min=1 max=16 placeholder="Pos." style="width:70px" value="${a.at??''}"><button data-a=delanc data-i=${i}>×</button></div>`).join('')}
+  <div class=row><button data-a=addanc>Quelle von Slot ${S.qn} als Anker</button></div></div>
+ <div class=box><h2>Slot ${S.qn} (Quelle ${src(S.qn)})</h2><div class=f>
+  <label>Label (4)</label><input data-s=pslot data-f=label maxlength=4 value="${esc(o.label)}" placeholder="auto">
+  <label>Name (12)</label><input data-s=pslot data-f=name maxlength=12 value="${esc(o.name)}" placeholder="${esc(nm(S.qn))}">
+  <label>Farbgruppe</label><input data-s=pslot data-f=group type=number min=1 max=12 value="${o.group??''}" placeholder="auto"></div></div></div></div>`+imp}
+function render(){const er=validate();
+ app.innerHTML=`<div class=top><h1>E16 Mapping Editor</h1><input type=text data-s=meta data-f=name value="${esc(S.m.meta.name)}" aria-label="Name des Mappings">
+ <label class=row><input type=file id=imp accept=.json hidden><button data-a=imp>Importieren</button></label>
+ <button data-a=exp ${er.length?'disabled':''}>Exportieren</button><button data-a=copy>Kopieren</button></div>
+ <div class=tabs><button class="tab${S.tab=='p'?' on':''}" data-a=tab data-t=p>Seiten</button><button class="tab${S.tab=='q'?' on':''}" data-a=tab data-t=q>Q-Link-Profile</button></div>
+ ${S.tab=='p'?pagesView():qView()}
+ <div class=box>${er.length?er.map(x=>`<div class=err>${esc(x)}</div>`).join(''):'<span class=ok>Keine Fehler.</span>'}</div>`}
+app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;
+ const a=b.dataset.a,i=+b.dataset.i,n=+b.dataset.n,m=S.m,p=m.pages[S.pi],q=m.qlinkProfiles[S.qi];
+ if(a=='tab')S.tab=b.dataset.t;
+ else if(a=='page'){S.pi=i;S.si=1}
+ else if(a=='addpage'){if(m.pages.length<16){const u=new Set(m.pages.map(x=>x.openedBy));let o=1;while(u.has(o))o++;m.pages.push(newPage('seite'+(m.pages.length+1),'NEU',o));S.pi=m.pages.length-1;S.si=1}}
+ else if(a=='delpage'){if(m.pages.length>1){m.pages.splice(S.pi,1);S.pi=0;S.si=1}}
+ else if(a=='cell')S.si=n;
+ else if(a=='bulk'){const t=$('#bt').value,pr=$('#bp').value;if(REG[t].props[pr])for(let k=1;k<=Math.min(16,REG[t].max);k++)p.slots[k]={type:t,index:k,prop:pr,push:'none'}}
+ else if(a=='prof'){S.qi=i;S.qn=1}
+ else if(a=='mksnap'){const names=$('#snap').value.split(/\r?\n|\|/).map(x=>x.trim()).filter(Boolean).slice(0,16);
+  if(!names.length)return;while(names.length<16)names.push('');
+  m.qlinkProfiles.push({id:'profil'+(m.qlinkProfiles.length+1),match:[],order:ident(),slots:{},snapshot:names});S.qi=m.qlinkProfiles.length-1;S.qn=1}
+ else if(a=='qcell'){if(S.swap){const t=q.order[S.qn-1];q.order[S.qn-1]=q.order[n-1];q.order[n-1]=t;S.swap=false}S.qn=n}
+ else if(a=='swap')S.swap=!S.swap;
+ else if(a=='ident')q.order=ident();
+ else if(a=='delprof'){m.qlinkProfiles.splice(S.qi,1);S.qi=0}
+ else if(a=='addanc'){if(q.match.length<2){const s=q.order[S.qn-1];q.match.push({name:q.snapshot?.[s-1]||'',at:s})}}
+ else if(a=='delanc')q.match.splice(i,1);
+ else if(a=='exp'){const u=URL.createObjectURL(new Blob([JSON.stringify(m,null,2)],{type:'application/json'})),l=document.createElement('a');l.href=u;l.download=(m.meta.name||'mapping').replace(/\W+/g,'-')+'.json';l.click();URL.revokeObjectURL(u);return}
+ else if(a=='copy'){navigator.clipboard?.writeText(JSON.stringify(m,null,2));return}
+ else if(a=='imp'){$('#imp').click();return}
+ render()});
+app.addEventListener('change',e=>{const t=e.target;
+ if(t.id=='imp'){const f=t.files[0];if(!f)return;f.text().then(x=>{try{const j=JSON.parse(x);if(!Array.isArray(j.pages))throw 0;j.meta??={name:f.name};j.qlinkProfiles??=[];S.m=j;S.pi=S.si=S.qi=0;S.qn=1}catch{alert('Keine gültige Mapping-Datei.')}render()});return}
+ if(t.id=='bt'){S.bt=t.value;render();return}
+ const sc=t.dataset.s,f=t.dataset.f;if(!sc)return;
+ const m=S.m,p=m.pages[S.pi],q=m.qlinkProfiles[S.qi],v=t.value;
+ if(sc=='meta')m.meta.name=v;
+ else if(sc=='page')p[f]=f=='openedBy'?+v:v;
+ else if(sc=='slot'){const s=p.slots[S.si];
+  if(f=='type'){const r=REG[v];s.type=v;delete s.kind;if(r.ext){delete s.index;delete s.prop}else{s.index=Math.min(s.index||S.si,r.max);s.prop=Object.keys(r.props)[0]}}
+  else if(f=='index')s.index=+v;else set(s,f,v)}
+ else if(sc=='prof')q.id=v;
+ else if(sc=='anc'){const a=q.match[+t.dataset.i];f=='at'?set(a,'at',v?+v:''):f=='mode'?set(a,'mode',v=='exact'?'':v):a.name=v}
+ else if(sc=='pslot'){const o=q.slots[S.qn]??={};set(o,f,f=='group'&&v?+v:v);if(!Object.keys(o).length)delete q.slots[S.qn]}
+ render()});
+render();
+</script></body></html>

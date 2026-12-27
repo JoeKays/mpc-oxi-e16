@@ -1,0 +1,55 @@
+{
+  "$schema": "../schema/qlayout.schema.json",
+  "format": "oxie16-qlayout",
+  "version": 1,
+  "meta": { "name": "Screen mode: example", "note": "ILLUSTRATIVE names - replace with the raw names from a qdump log (see docs/MATCHING.md section 8)" },
+  "settings": { "stable_reads": 2, "unmatch_reads": 4, "unmatch_min": 4 },
+  "colors": { "timing": "#FFD500", "seq": "#00F7FF", "view": "#FF8800" },
+  "abbreviations": { "Time Division": "TD", "Time Correct Strength": "TcSt", "Horizontal Zoom": "HZm" },
+  "pages": [
+    {
+      "id": "timing",
+      "title": "Timing",
+      "mode": "screen",
+      "priority": 10,
+      "match": { "anchors": [ { "name": "Time Division" }, { "name": "Swing" } ], "require": "all", "min_assigned": 3 },
+      "slots": [
+        { "e16": 0, "from": { "name": "Time Division" }, "label": "TD", "color": "timing" },
+        { "e16": 1, "from": { "name": "Swing" }, "label": "SWNG", "color": "timing" },
+        { "e16": 2, "from": { "name": "Time Correct" }, "color": "timing" },
+        { "e16": 3, "from": { "name": "Time Correct Strength" }, "label": "TcSt", "color": "timing" }
+      ]
+    },
+    {
+      "id": "sequence",
+      "title": "Sequence",
+      "mode": "screen",
+      "priority": 5,
+      "match": { "anchors": [ { "name": "Sequence Length" } ] },
+      "slots": [
+        { "e16": 0, "from": { "name": "Sequence Length" }, "label": "LEN", "color": "seq" },
+        { "e16": 1, "from": { "name": "Loop Start" }, "color": "seq" },
+        { "e16": 2, "from": { "name": "Loop" }, "label": "8", "color": "seq" },
+        { "e16": 3, "from": { "name": "Loop", "nth": 2 }, "label": "8", "color": "seq" }
+      ]
+    },
+    {
+      "id": "view",
+      "title": "Arrangement view",
+      "mode": "screen",
+      "match": { "anchors": [ { "name": "Horizontal Zoom" }, { "name": "Horizontal Scroll" } ], "require": "any", "exclude": [ "Time Division" ] },
+      "slots": [
+        { "e16": 0, "from": { "name": "Horizontal Zoom" }, "color": "view" },
+        { "e16": 1, "from": { "name": "Horizontal Scroll" }, "label": "HScr", "color": "view" },
+        { "e16": 2, "from": { "name": "Vertical Zoom" }, "color": "view" },
+        { "e16": 15, "from": { "dark": true } }
+      ]
+    },
+    {
+      "id": "project2",
+      "title": "Project 2",
+      "mode": "project2",
+      "slots": []
+    }
+  ]
+}

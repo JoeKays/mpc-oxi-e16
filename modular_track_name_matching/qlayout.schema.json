@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/JoeKays/mpc-oxi-e16/schema/qlayout.schema.json",
+  "title": "OXIE16 Q-Link layout",
+  "type": "object",
+  "required": ["format", "version", "pages"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": "oxie16-qlayout" },
+    "version": { "const": 1 },
+    "meta": { "type": "object", "properties": { "name": { "type": "string" }, "note": { "type": "string" }, "author": { "type": "string" }, "mpc_os": { "type": "string" } }, "additionalProperties": true },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "stable_reads": { "type": "integer", "minimum": 1, "maximum": 20, "default": 2, "description": "reads (of the Q-Link names) in a row that must agree before the page switches" },
+        "unmatch_reads": { "type": "integer", "minimum": 1, "maximum": 50, "default": 4, "description": "reads in a row with no matching page before the layout is dropped" },
+        "unmatch_min": { "type": "integer", "minimum": 0, "maximum": 16, "default": 4, "description": "an unmatched reading only counts when at least this many Q-Links are assigned" }
+      },
+      "additionalProperties": false
+    },
+    "colors": { "type": "object", "description": "named colour groups", "additionalProperties": { "$ref": "#/definitions/hex" } },
+    "abbreviations": { "type": "object", "description": "raw name -> label of at most 4 characters, used by every page", "additionalProperties": { "type": "string", "maxLength": 4 } },
+    "pages": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/page" } }
+  },
+  "definitions": {
+    "hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "color": { "type": "string", "description": "#RRGGBB or the name of an entry in colors" },
+    "anchor": {
+      "type": "object", "required": ["name"],
+      "properties": { "name": { "type": "string", "minLength": 1 }, "at": { "type": "integer", "minimum": 0, "maximum": 15, "description": "the name must sit at exactly this MPC Q-Link index" } },
+      "additionalProperties": false
+    },
+    "slot": {
+      "type": "object",
+      "properties": {
+        "e16": { "type": "integer", "minimum": 0, "maximum": 15, "description": "E16 channel, 0 = bottom-left knob; default: position in the array" },
+        "from": {
+          "oneOf": [
+            { "type": "object", "required": ["index"], "properties": { "index": { "type": "integer", "minimum": 0, "maximum": 15 } }, "additionalProperties": false },
+            { "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "minLength": 1 }, "nth": { "type": "integer", "minimum": 1, "maximum": 16, "default": 1 } }, "additionalProperties": false },
+            { "type": "object", "required": ["dark"], "properties": { "dark": { "const": true } }, "additionalProperties": false }
+          ]
+        },
+        "label": { "type": "string", "maxLength": 4 },
+        "color": { "$ref": "#/definitions/color" },
+        "hidden": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "page": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "mode": { "enum": ["screen", "project1", "project2", "track"], "default": "screen" },
+        "priority": { "type": "integer", "default": 0 },
+        "match": {
+          "type": "object",
+          "properties": {
+            "anchors": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/definitions/anchor" } },
+            "require": { "enum": ["all", "any"], "default": "all" },
+            "exclude": { "type": "array", "items": { "type": "string" } },
+            "min_assigned": { "type": "integer", "minimum": 0, "maximum": 16, "default": 0 }
+          },
+          "additionalProperties": false
+        },
+        "slots": { "type": "array", "maxItems": 16, "items": { "$ref": "#/definitions/slot" } }
+      },
+      "if": { "properties": { "mode": { "const": "screen" } } },
+      "then": { "required": ["match"] },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

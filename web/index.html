@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OXIE16 Editor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"></header>
+<main>
+  <nav id="pages" aria-label="Pages"></nav>
+  <section id="device" aria-label="E16 preview">
+    <div id="bar"></div>
+    <div class="unit">
+      <div class="head">
+        <button type="button" id="shift" aria-pressed="false">SHIFT</button>
+        <canvas id="oled" title="Click to edit the title" width="512" height="256" role="img" aria-label="E16 display"></canvas>
+      </div>
+      <div id="knobs"></div>
+    </div>
+    <div id="hint"></div>
+    <div id="project"></div>
+    <div id="problems" aria-live="polite"></div>
+  </section>
+  <aside id="inspector" aria-label="Settings"></aside>
+</main>
+<script src="font.js"></script>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -20,6 +20,8 @@ jobs:
         run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua
       - name: Launcher installer (scratch root, existing Sidekick stays untouched)
         run: bash tests/test_launcher.sh
+      - name: Mapping editor core, its Lua twin and the real scene
+        run: node tests/test_web_core.js --lua lua5.4 && lua5.4 tests/test_mapping.lua
       - name: Static contract checks
         run: python3 tests/static_check.py src/OXIE16.lua script/e16mixer.lua
       - name: luacheck (unexpected globals are the bare-q class)
