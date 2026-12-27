@@ -377,17 +377,24 @@ static void ports(struct client *c, int head) {
 	int n = snprintf(b, sizeof b, "{\"in\":{");
 	for (int out = 0; out < 2; out++) {
 		FILE *f = fopen(seq, "r");
-		char line[300], name[160];
+		char line[300], who[80] = "", name[200];
 		int use = 0, first = 1;
-		if (out) { n += snprintf(b + n, sizeof b - (size_t)n, "},\"out\":{\"%d\":\"DIN\"", portid("DIN", "Output")); first = 0; }
+		if (out) n += snprintf(b + n, sizeof b - (size_t)n, "},\"out\":{");
 		while (f && fgets(line, sizeof line, f) && n < (int)sizeof b - 400) {
 			char *a = strchr(line, '"'), *z = strrchr(line, '"');
 			if (!a || z <= a) continue;
-			if (!strncmp(line, "Client", 6)) { use = strstr(z, "[Kernel") && strncmp(a, "\"System\"", 8) && strncmp(a, "\"Midi Through\"", 14); continue; }
+			*z++ = 0;
+			a++;
+			if (!strncmp(line, "Client", 6)) {             // not the MPC app itself, nor what is only inside
+				snprintf(who, sizeof who, "%s", a);
+				use = strcmp(a, "System") && strcmp(a, "Midi Through") && strcmp(a, "JUCE") && !(strstr(z, "[User") && !strncmp(a, "MPC", 3));
+				continue;
+			}
 			char *caps = strchr(z, '(');
-			if (!use || !caps || !memchr(caps, out ? 'W' : 'R', strcspn(caps, ")"))) continue;
-			snprintf(name, sizeof name, "%.*s", (int)(z - a - 1), a + 1);
-			if (!name[0] || strpbrk(name, "\"\\\t")) continue;
+			if (!use || !a[0] || !caps || !memchr(caps, out ? 'W' : 'R', strcspn(caps, ")")) || !strcmp(a, "Private") || !strcmp(a, "Public")) continue;
+			if (strncmp(a, who, strlen(who))) snprintf(name, sizeof name, "%s %.110s", who, a);   // the name as the app (JUCE) makes it
+			else snprintf(name, sizeof name, "%.190s", a);
+			if (strpbrk(name, "\"\\\t")) continue;
 			n += snprintf(b + n, sizeof b - (size_t)n, "%s\"%d\":\"%s\"", first ? "" : ",", portid(name, out ? "Output" : "Input"), name);
 			first = 0;
 		}

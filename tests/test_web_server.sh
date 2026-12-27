@@ -13,15 +13,27 @@ is() { [ "$1" = "$2" ] || { echo "      got [$1], expected [$2]"; return 1; }; }
 
 cat > "$T/seq" <<'EOF'
 Client info
-  cur  clients : 3
+  cur  clients : 7
+
 Client   0 : "System" [Kernel Legacy]
   Port   0 : "Timer" (Rwe-) [In/Out]
-Client  28 : "E16 Launcher" [Kernel Legacy]
+Client  16 : "MPC LIVE III" [Kernel Legacy]
+  Port   0 : "Public" (RWeX) [In/Out]
+  Port   1 : "Private" (RWeX) [In/Out]
+  Port   2 : "DIN-A" (RWeX) [In/Out]
+    Connecting To: 128:0
+Client  24 : "E16 Launcher" [Kernel Legacy]
   Port   0 : "E16 Launcher MIDI 1" (RWeX) [In/Out]
-Client  32 : "Keys" [Kernel]
-  Port   0 : "Keys" (R-e-)
-Client 128 : "MPC" [User Legacy]
-  Port   0 : "own" (RWe-)
+Client  28 : "Keys" [Kernel Legacy]
+  Port   0 : "Keys" (R-e-) [In]
+Client 128 : "MPC 3" [User Legacy]
+  Port   0 : "MPC LIVE III DIN-A" (-we-) [Out]
+  Output pool :
+    Pool size          : 500
+Client 129 : "JUCE" [User Legacy]
+  Port   2 : "Virtual MIDI Input 1" (R-e-) [In]
+Client 130 : "Boutons Pistes" [User Legacy]
+  Port   0 : "Boutons Pistes" (RWe-) [In/Out]
 EOF
 sh tools/web/build.sh && cp build/web/oxie16web "$T/" && gcc -shared -fPIC -O2 -Wall -Wextra -o "$T/bridge.so" tools/oxie16bridge.c || exit 1
 cat > "$T/b.lua" <<'EOF'
@@ -62,7 +74,9 @@ EOF
 g++ -o "$T/h" "$T/h.cpp"
 "$T/oxie16web" -f -p 8627 -d "$T/s" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
 PORTS=$(curl -s http://127.0.0.1:8627/api/ports); kill $SP; wait $SP 2>/dev/null
-check "the MIDI ports, by the MPC's numbers" is "$PORTS" "{\"in\":{\"$("$T/h" 'E16 Launcher MIDI 1Input')\":\"E16 Launcher MIDI 1\",\"$("$T/h" KeysInput)\":\"Keys\"},\"out\":{\"$("$T/h" DINOutput)\":\"DIN\",\"$("$T/h" 'E16 Launcher MIDI 1Output')\":\"E16 Launcher MIDI 1\"}}"
+w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "$1"; }
+D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"
+check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input),$(w "$E1" Input),$(w Keys Input),$(w "$B1" Input)},\"out\":{$(w "$D1" Output),$(w "$E1" Output),$(w "$B1" Output)}}"
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
