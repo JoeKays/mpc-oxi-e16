@@ -51,7 +51,7 @@ H.test("OnLoad registers exactly the protocol CC set", function()
   local n = 0
   for _ in pairs(set) do n = n + 1 end
   -- channels 0..15: name/text/value/colour CCs; channel 15: control CCs
-  H.eq(n, 16 * 13 + 5 + 13 + 13 + 1 + 1, "registered CC count")
+  H.eq(n, 16 * 13 + 5 + 13 + 13 + 1 + 1 + 1, "registered CC count")
   for ch = 0, 15 do
     for _, num in ipairs({ 0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14 }) do
       H.eq(set[ch .. ":" .. num], true, "missing registration " .. ch .. ":" .. num)

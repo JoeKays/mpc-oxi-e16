@@ -68,6 +68,9 @@
 --   send 0 <-> 100% (v1.4.8) -- the MPC decides by page what it does. A
 --   push-and-hold turn is a FINE adjust and sends no press; every page is
 --   live since v1.4.9, so every press reaches the MPC.
+--   CC 95 on channel 15: E16 -> MPC 1..16 = this encoder is held down (five
+--   times a second from half a second on), 0 = let go. The MPC answers with
+--   1..16 = learning on it, 17..32 = learned, 0 = over; meanwhile turns rest.
 --@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PANB,PROJ1,PROJ2,VOL,VOLB,TRACK,QLNK" pad_pages=16
 --@assign id=1  abbr="1" name="Enc 1" l=0 h=127 manual=true g=1
 --@assign id=2  abbr="2" name="Enc 2" l=0 h=127 manual=true g=2
@@ -155,6 +158,8 @@ for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
 local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {}
+local holdK, holdN = nil, 0                   -- the encoder reported as held (CC 95), ticks since
+local lrn, lrnAt = nil, 0                     -- quick learn: what the MPC said last (CC 95) and when
 local pushAt = {}                             -- tick when each encoder was pressed (long press detection)
 for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
@@ -592,6 +597,11 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
   -- swallows them before the script sees them, so the terminator CC 126 never
   -- arrived and valfull was never set (the title always fell back to the
   -- 4-char cut). Its own guard, BEFORE the d1 >= 96 block, because 81..93 < 96
+  if ch == 15 and d1 == 95 then
+    lrn, lrnAt = (d2 or 0) > 0 and d2 or nil, tk
+    if lrn and lrn > 16 then lastq = lrn - 16 end
+    return
+  end
   if ch == 15 and d1 == 15 then
     recBits = d2 or 0
     shown = nil
@@ -754,6 +764,7 @@ function controller.onEncoderTurn(e)
   local i, d = e.id, e.increment
   if d == 0 or i < 1 or i > N then return end
   i = FLIP[i]      -- v1.4.6: e.id counts top-down; the CHANNEL counts from the bottom-left
+  if lrn then return end                         -- learning: a finger slipping on the held knob must not move anything
   -- e.page validation: if the launcher ever reports anything unexpected here
   -- (nil, out of range), keep the page we know from onPageChange instead of
   -- crashing.
@@ -833,6 +844,7 @@ local function upd()
     if flash[i] > 0 then flash[i] = flash[i] - 1; if flash[i] == 0 then draw(i) end end
     if pushAt[i] and not qpt[i] and (tk - pushAt[i]) == 25 then
       sendCC(15, 126, i - 1); pushAt[i] = nil
+      if not holdK then holdK, holdN = i, 0 end
     end
     if dirty[i] then                           -- one message per encoder per tick, however fast they turn
       dirty[i] = false
@@ -851,6 +863,12 @@ local function upd()
       end
     end
   end
+  if holdK then
+    if not held[holdK] or qpt[holdK] then sendCC(15, 95, 0); holdK = nil
+    elseif holdN % 10 == 0 then sendCC(15, 95, holdK) end
+    holdN = holdN + 1
+  end
+  if lrn and tk - lrnAt > 100 then lrn = nil end
   if tk % 50 == 1 then sendCC(15, 100, 1) end   -- heartbeat once a second
   if next(mapped) then
     if not sync then                             -- no answer to the page change: ask again
@@ -864,6 +882,7 @@ local function upd()
     if tk % 2 == 0 then                          -- the MPC writes the line, the live number (mark 1) goes in here
       local s
       if alive > 150 then s = "NO MPC"
+      elseif lrn and lrn <= 16 then s = "LEARN: MOVE A CONTROL"
       elseif line and (line.h == 0 or tk - line.at < line.h * 50) then
         local i = line.i
         if not line.s:find("\1", 1, true) then s = line.s
@@ -880,7 +899,8 @@ local function upd()
     -- rest of the 12 characters. Falls back to the page name until the
     -- first turn; NO MPC (dead output port) overrides everything.
     local s
-    if lastq ~= nil and qc(lastq) then
+    if lrn and lrn <= 16 then s = "LEARN: MOVE A CONTROL"
+    elseif lastq ~= nil and qc(lastq) then
       -- an EMPTY full name/value must NOT block the fallback ("" is truthy in
       -- Lua): a blank full name means the API has none for this parameter,
       -- the fresh 4-char label/text takes over instead
@@ -972,6 +992,8 @@ local function enterPage(p)                         -- the stay path: paint the 
     for i = 1, N do hyb[i] = nil end             -- MPC re-flags on its next VOL A pass
   end
   local was = mapped[pg]
+  if holdK then sendCC(15, 95, 0) end
+  holdK, lrn = nil, nil
   pg, sync, waited = p, false, 0
   for i = 1, N do flash[i], show[i] = 0, 0 end
   if was or mapped[p] then

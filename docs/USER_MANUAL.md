@@ -58,7 +58,17 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
 
 - **Turn** — one full revolution (36 detents) sweeps the whole range.
 - **Press and hold + turn** — fine mode, 1 of the 128 range units per click
-  (about 1/3.5 of a normal detent's step).
+  (about 1/3.5 of a normal detent's step). On a Q-Link start turning within
+  half a second, after that it is a quick learn.
+- **Hold (Q-Links of Project 1, Project 2 and Track)** - quick learn: hold the
+  encoder until the title says `LEARN: MOVE A CONTROL`, move a control on the
+  MPC, let go. The Q-Link behind the encoder now moves that control; what was
+  on it before is replaced. Move several and the last one counts, move none and
+  nothing changes. Works on free encoders of a volume page and with Q-Link
+  layouts too, but not in Screen mode. A hold action set in the mapping goes
+  first. Needs the Sidekick add-in and an MPC OS version it supports (3.11),
+  else holding does nothing; `journalctl -u acvs | grep "OXIE16.*learn"` tells
+  why.
 - **Push (page 4)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
   a multi-value enum (e.g. Off → Follow → Page, push always re-selects Follow).
   Pushing a parameter that is neither is ignored.

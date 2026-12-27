@@ -472,4 +472,143 @@ H.test("the starter mapping of the editor loads completely", function()
   H.eq(n, #v.map.pages, "every page"); H.eq(w.dropped, 0, "nothing lost"); H.eq(w.errors(), nil, "no errors")
 end)
 
+-- ---------------------------------------------------------------- quick learn
+-- An MPC with the Sidekick add-in: its commands take effect 3 ticks later, panel.json shows the state after that.
+-- order "touch": LEARN waits for a control after the Q-Link was touched; order "control": it takes the control moved
+-- last when a Q-Link is touched. With Add off a touch clears the Q-Link, as on the device.
+local function learner(o)
+  o = o or {}
+  local d = { learn = false, add = false, range = true, beh = "toggle", mode = 0, q = nil, slots = {}, todo = {}, cmds = {} }
+  local ql, w = {}, nil
+  local EMPTY = { track = "", name = "", id = 2147483647 }
+  for i = 0, 15 do
+    ql[i] = MM.qlink({ name = "", text = "5 %", pos = 64 })
+    d.slots[i] = i < 12 and { { track = "T" .. i, name = "Param " .. string.char(65 + i), id = 100 + i } } or { EMPTY }
+  end
+  local function names()
+    for i = 0, 15 do
+      local n = {}
+      for _, a in ipairs(d.slots[i]) do if a ~= EMPTY then n[#n + 1] = a.name end end
+      ql[i].TargetName.value = #n > 1 and n[1] .. " +" .. #n - 1 or n[1] or ""
+    end
+  end
+  local function assign(i, a)
+    if d.slots[i][1] == EMPTY then d.slots[i] = {} end
+    table.insert(d.slots[i], a); names()
+  end
+  for i = 0, 15 do
+    ql[i].Touch = function()
+      d.touches = (d.touches or 0) + 1
+      if not d.learn then return end
+      d.sel = i
+      if not d.add then d.slots[i] = { EMPTY }; names() end
+      if o.order == "control" and d.moved then assign(i, d.moved); d.moved = nil end
+    end
+  end
+  function d.move(name, id)
+    local a = { track = "Synth", name = name, id = id }
+    if not d.learn then return end
+    if o.order == "control" then d.moved = a elseif d.sel then assign(d.sel, a) end
+  end
+  local function run(c)
+    local a, b = c:match("^qlink learn (%S+) ?(.*)$")
+    if c:match("^qlink mode ") then d.mode = tonumber(c:match("%d+"))
+    elseif a == "on" or a == "off" then d.learn = a == "on"; d.sel, d.moved = nil, nil
+    elseif a == "add" then d.add = b == "on"
+    elseif a == "range" then d.range = b == "on"
+    elseif a == "behaviour" then d.beh = b
+    elseif a == "select" then d.q = tonumber(b) > 0 and tonumber(b) - 1 or nil
+    elseif a == "remove" then
+      local i, t = b:match("(%d+) (%d+)"); i, t = tonumber(i) - 1, tonumber(t)
+      assert(d.slots[i][t], "no such assignment"); table.remove(d.slots[i], t); names()
+      if #d.slots[i] == 0 then d.slots[i] = { EMPTY } end
+    else error("unknown command " .. c) end
+  end
+  local function panel()
+    local t = {}
+    for _, a in ipairs(d.q and d.slots[d.q] or {}) do t[#t + 1] = string.format('{"track":"%s","name":"%s","param":%d,"type":257,"in":[0,1],"range":[0,1],"curve":1,"flip":0,"toggle":0}', a.track, a.name, a.id) end
+    return string.format('{"version":"1","bank":1,"mode":%d,"mode_exact":true,"learn":%s,"learn_add":%s,"learn_range":%s,"learn_behaviour":"%s","learn_clear":%s,"qmode_enum":1,"momentary":[0,0],"assign":%s,"t":%d}\n',
+      d.mode, tostring(d.learn), tostring(d.add), tostring(d.range), d.beh, o.old and "null" or "true", d.q and '{"q":' .. d.q .. ',"targets":[' .. table.concat(t, ",") .. "]}" or "null", w.t)
+  end
+  names()
+  local function lib(_, sym)
+    if sym == "oxie16_cmd" then return function(_, line) d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end end
+    if sym == "oxie16_read" then return function(path, off, ...)
+      if not path:find("panel.json", 1, true) or o.none then return path, -1, 0, select(2, ...) end
+      if off == 0 then d.file = panel() end
+      local file, h = d.file, w.t & 0xffffff
+      return path, #file, h, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
+    end end
+  end
+  w = pair({ ntracks = o.ntracks or 16, qlinks = ql, lib = lib, delay = 2 })
+  function d.run(n) for _ = 1, n do while d.todo[1] and d.todo[1].at <= w.t do run(table.remove(d.todo, 1).c) end w.ticks(1) end end
+  function d.down(k) w.e.press(16 + FLIP[k + 1]) end
+  function d.up(k) w.e.release(16 + FLIP[k + 1]) end
+  function d.is(i) local t = {}; for _, a in ipairs(d.slots[i]) do t[#t + 1] = a.name end return table.concat(t, ",") end
+  function d.clean(what) H.eq(d.learn, false, what .. ": LEARN is off"); H.eq(d.add, false, what .. ": Add as before"); H.eq(d.range, true, what .. ": Range as before"); H.eq(d.beh, "toggle", what .. ": Toggle as before"); H.eq(w.errors(), nil, "no errors") end
+  d.run(60)
+  return d, w
+end
+local function label(w, k) return (w.cell(k):gsub("%s", "")) end
+
+for _, order in ipairs({ "touch", "control" }) do
+  H.test("quick learn, " .. order .. " first: hold, move a control, let go", function()
+    local d, w = learner({ order = order })
+    w.page(11); d.run(120)
+    d.down(2); d.run(60)
+    H.eq(d.learn, true, "LEARN is on"); H.eq(w.title(), "LEARN: MOVE A CONTROL", "the E16 says so"); H.eq(d.is(2), "Param C", "holding alone changes nothing")
+    w.turn(2, 3); w.turn(5, 3); d.run(10); H.eq(d.learn, true, "a slip on the knob does no harm")
+    d.move("Shimmer Amount", 7); d.run(20); if order == "touch" then H.ne(w.title(), "LEARN: MOVE A CONTROL", "the MPC has it: the E16 says so") end
+    d.up(2); d.run(200)
+    H.eq(d.is(2), "Shimmer Amount", "one encoder, one parameter"); H.eq(label(w, 2), "Shim", "its label"); H.eq(w.title():match("^Shimmer Amo") ~= nil, true, "its title: " .. w.title()); d.clean("after")
+    d.down(13); d.run(60); d.move("Reso", 8); d.run(5); d.up(13); d.run(120)
+    H.eq(d.is(13), "Reso", "an empty one, let go quickly"); H.eq(label(w, 13), "Reso"); d.clean("empty")
+    d.down(3); d.run(60); d.up(3); d.run(120); H.eq(d.is(3), "Param D", "held by accident: nothing lost"); d.clean("accident")
+    d.down(4); d.run(60); d.move("One", 9); d.run(10); if order == "touch" then d.move("Two", 10); d.run(10); d.up(4); d.run(160); H.eq(d.is(4), "Two", "two controls moved: the last one counts") else d.up(4); d.run(160); H.eq(d.is(4), "One") end
+    d.clean("two")
+  end)
+end
+
+H.test("quick learn stays out of the way", function()
+  local d, w = learner()
+  local function learned() for _, c in ipairs(d.cmds) do if c == "qlink learn on" then return true end end return false end
+  w.page(16); d.run(120); d.down(2); d.run(60); d.up(2); d.run(60); H.eq(learned(), false, "Screen has no LEARN")
+  w.page(9); d.run(60); d.down(2); d.run(60); d.up(2); d.run(60); H.eq(learned(), false, "nor has a pan page")
+  w.page(11); d.run(120); d.down(2); d.run(10); w.turn(2, 1); d.run(60); d.up(2); d.run(60); H.eq(learned(), false, "push and turn is fine, not LEARN")
+  d.down(2); d.run(5); d.up(2); d.run(60); H.eq(learned(), false, "a short press is a press")
+  d.learn = true; d.down(2); d.run(120); d.up(2); d.run(60); H.eq(learned(), false, "somebody is learning on the MPC: hands off"); H.eq(d.learn, true); d.learn = false
+  d.down(2); d.run(26); w.turn(2, 1); d.run(3); w.turn(2, 1); d.run(60); d.up(2); d.run(120); H.eq(d.is(2), "Param C", "turned while LEARN was coming on"); d.clean("turned")
+  for _, o in ipairs({ { old = true }, { none = true } }) do
+    d, w = learner(o); w.page(11); d.run(120); d.down(2); d.run(200); H.ne(w.title(), "LEARN: MOVE A CONTROL"); d.up(2); d.run(60); H.eq(learned(), false, "add-in too old or not there"); H.eq(w.errors(), nil, "no errors")
+  end
+end)
+
+H.test("quick learn always ends: other page, E16 gone, script stopped, lossy wire", function()
+  local d, w = learner()
+  w.page(11); d.run(120); d.down(2); d.run(60); d.move("Cutoff", 7); d.run(3); w.page(9); d.run(120); d.clean("page"); d.up(2); d.run(60)
+  w.page(11); d.run(120); d.down(3); d.run(60); H.eq(d.learn, true)
+  local up = w.up; w.up = setmetatable({}, { __newindex = function() end }); d.run(150); d.clean("E16 gone"); w.up = up; d.up(3); d.run(120)
+  d.down(3); d.run(60); H.eq(d.learn, true); w.S.OnUnload(); for _ = 1, 5 do w.t = w.t + 1 end; d.run(1); d.clean("unload")
+  d, w = learner(); w.page(11); d.run(120); w.loss = 0.2
+  for r = 1, 8 do d.down(r); d.run(70); d.move("New " .. r, 200 + r); d.run(20); d.up(r); d.run(160); H.eq(#d.slots[r], 1, "one assignment"); H.eq(d.learn, false, "off") end
+  w.loss = 0; d.run(60); d.clean("loss")
+end)
+
+H.test("quick learn on mapped pages, in the hybrid filling and with a layout", function()
+  local d, w = learner({ ntracks = 12 })
+  w.load({ format = "oxie16-mapping", version = 1, pages = { { id = "a", e16page = 13, title = "MIXED", qlinkMode = "project1", fallback = { type = "qlink", mode = "project1" },
+    slots = join(row(0, "track", 1, "volume", { hold = { action = "toggleSolo" } }, 8), { { e16 = 8, source = { type = "qlink", index = 1 } }, { e16 = 9, source = { type = "qlink", index = 2 }, hold = { action = "gotoPage", page = "b" } } }, row(12, "track", 13, "volume", nil, 4)) },
+    { id = "b", e16page = 9, title = "PAN", slots = row(0, "track", 1, "pan", nil, 8) } } })
+  d.run(400)
+  H.eq(label(w, 8), "A", "Q-Link 1"); d.down(8); d.run(60); H.eq(w.title(), "LEARN: MOVE A CONTROL"); d.move("Drive", 7); d.run(10); d.up(8); d.run(160)
+  H.eq(d.is(0), "Drive"); H.eq(label(w, 8), "Driv"); d.clean("chosen Q-Link")
+  d.down(13); d.run(60); d.move("Delay", 8); d.run(10); d.up(13); d.run(160); H.eq(d.is(13), "Delay", "a missing track's empty place"); H.eq(label(w, 13), "Dela"); d.clean("filling")
+  d.down(1); d.run(60); d.up(1); d.run(60); H.eq(d.learn, false); H.eq(w.m.tracks[1].Solo.value, true, "a channel keeps its hold")
+  d.down(9); d.run(60); d.up(9); d.run(60); H.eq(w.e.pg, 9, "a hold action goes first"); H.eq(d.is(1), "Param B")
+  d, w = learner({ ntracks = 12 }); d.run(300); w.page(13); d.run(120)                      -- the built-in VOL A mirror
+  d.down(14); d.run(60); d.move("Echo", 9); d.run(10); d.up(14); d.run(200); H.eq(d.is(14), "Echo"); H.eq(label(w, 14), "Echo"); d.clean("VOL A")
+  d, w = learner(); w.S.mp.layouts(require_json({ format = "oxie16-qlayout", version = 1, pages = { { id = "p", mode = "project1", slots = { { e16 = 0, from = { index = 5 } }, { e16 = 5, from = { index = 0 } } } } } }))
+  w.page(11); d.run(160); H.eq(label(w, 0), "F", "swapped by the layout"); d.down(0); d.run(60); d.move("Wet", 11); d.run(10); d.up(0); d.run(160); H.eq(d.is(5), "Wet", "the Q-Link behind the encoder"); H.eq(d.is(0), "Param A"); H.eq(label(w, 0), "Wet"); d.clean("layout")
+end)
+
 H.run()

@@ -711,21 +711,27 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 local QMODE = { [11] = 4, [12] = 12, [15] = 5, [16] = 15 }
 local SYNC_DIR = "/dev/shm/mpc-sidekick"   -- the add-in's tmpfs folder (installed with Sidekick)
 local syncFn, syncMiss = nil, nil          -- the bridge append fn (loaded lazily), the last failure note
-local function sendMode(m)
+function S.side(line)                                -- one line for the add-in, true = written
   if not syncFn then
     local ok, fn = pcall(function()
       return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_cmd")
     end)
-    if ok and type(fn) == "function" then syncFn = fn else syncFn = nil end
+    syncFn = ok and type(fn) == "function" and fn or nil
   end
+  if not syncFn or not line then return false end
+  local ok, first = pcall(syncFn, SYNC_DIR, line)
+  return ok and first ~= nil
+end
+local function sendMode(m)
+  S.side()
   if not syncFn then
     if syncMiss ~= "bridge" then syncMiss = "bridge"; log("mode sync: bridge not found (oxie16bridge.so), the mode stays manual") end
     return
   end
-  local ok, first = pcall(syncFn, SYNC_DIR, "qlink mode " .. m)
+  local ok = S.side("qlink mode " .. m)
   S.mp.qmode = m
-  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok and first ~= nil)))
-  if ok and first ~= nil then
+  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok)))
+  if ok then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
   elseif syncMiss ~= "cmd" then
     syncMiss = "cmd"
@@ -2845,6 +2851,7 @@ do
     end
     return table.concat(t):sub(1, size), sig
   end
+  mp.read = read
   local function int(x, a, b)
     x = type(x) == "number" and math.tointeger(x)
     return x and x >= a and x <= b and x or nil
@@ -2947,6 +2954,187 @@ do
     local ok, err = pcall(mp.poll)
     if ok then ok, err = pcall(mp.pollLayouts) end
     if not ok and err ~= mp.err then mp.err = err; log("mapping: " .. tostring(err)) end
+  end
+end
+
+-- ---------------------------------------------------------------- QUICK LEARN
+-- Hold an encoder that shows a Q-Link of Project 1, Project 2 or Track, move a control on the MPC, let go: the Q-Link
+-- now moves that control. The MPC's own LEARN does the work, switched by the Sidekick add-in (the commands in
+-- tools/sidekick-addin/panel.c, its state in panel.json; MPC OS versions it does not know = nothing happens).
+-- With LEARN on and its Add box off, a touch of the Q-Link clears it at once, so a hold by accident would cost the
+-- assignment. So Add is on while learning, and the old assignment goes only after a new one has arrived. LEARN's
+-- boxes are put back afterwards. The E16 repeats CC 95 five times a second while the encoder is down: when it falls
+-- silent, LEARN goes off by itself.
+do
+  local L = {}                                             -- L.k = the encoder that is learning, nil = none
+  S.learn = L
+  local MODES, NONE = { [4] = true, [5] = true, [12] = true }, "2147483647"   -- the parameter id of an empty assignment
+  local function status()
+    local t = S.mp.read and S.mp.read(SYNC_DIR .. "/panel.json")
+    if not t then return nil end
+    local function flag(n) local v = t:match('"' .. n .. '":(%a+)'); if v == "true" then return true elseif v == "false" then return false end end
+    local st = { learn = flag("learn"), add = flag("learn_add"), range = flag("learn_range"), clear = flag("learn_clear"),
+      beh = t:match('"learn_behaviour":"(%a+)"'), mode = tonumber(t:match('"mode":(%d+)')), all = {}, n = 0 }
+    local qn, list = t:match('"assign":{"q":(%d+),"targets":%[(.-)%]}')
+    st.q = tonumber(qn)
+    for track, param, typ in (list or ""):gmatch('{"track":"(.-)","name":".-","param":(%-?%d+),"type":(%-?%d+)') do
+      st.all[#st.all + 1] = param ~= NONE and track .. "|" .. param .. "|" .. typ or false
+      if param ~= NONE then st.n = st.n + 1 end
+    end
+    st.sig = ""
+    for _, x in ipairs(st.all) do st.sig = st.sig .. (x or "-") .. "\n" end
+    return st
+  end
+  local function target(k)                                 -- -> the MPC Q-Link (0..15) behind encoder k and its mode
+    local mode = isQ(cur) and QMODE[cur] or S.mp.hybMode()
+    if not MODES[mode] then return nil end
+    if not isQ(cur) then
+      if pgd(cur).map then
+        if not S.mp.free(k) then return nil end
+        local r = S.mp.cells[k]
+        if r.source.type == "qlink" and (r.hold.action == "gotoPage" or r.hold.action == "recStems") then return nil end
+      elseif not hyb[k] and (getv(prop(k, "Name")) or "") ~= "" then return nil end
+    end
+    local i = S.mp.qof[k] or k
+    if i < 0 then                                          -- an empty place of a layout: the first Q-Link nobody uses
+      for n = 0, 15 do if S.mp.rawName(n) == "" then return n, mode end end
+      return nil
+    end
+    return i, mode
+  end
+  local function go(state) L.state, L.at = state, tick end
+  local function tell(v) L.told, L.toldAt = v, tick; cc(15, 95, v) end
+  local function restore()
+    if not L.old then return end
+    if not L.old.add then S.side("qlink learn add off") end
+    if L.old.range then S.side("qlink learn range on") end
+    if L.old.beh and L.old.beh ~= "none" then S.side("qlink learn behaviour " .. L.old.beh) end
+    L.old = nil
+  end
+  local function close(why)
+    if L.on then S.side("qlink learn off") end
+    restore()
+    S.side("qlink learn select 0")
+    log(string.format("learn: encoder %d, Q-Link %d: %s", L.k + 1, L.i + 1, why))
+    if L.told then tell(0) end
+    if L.got then L.due = tick + 5 end
+    L.k, L.on, L.told, L.fin, L.got = nil, nil, nil, nil, nil
+  end
+  function L.stop() if L.k then close("script stopped") end end
+  function L.hold(v)                                       -- CC 95: 1..16 = this encoder is down, 0 = let go
+    if tick - (L.seen or -1000) > 40 then L.no = nil end   -- that hold is over, its 0 got lost
+    L.seen = tick
+    if v == 0 then
+      L.no = nil
+      if L.k then L.fin = L.fin or "released" end
+      return
+    end
+    local k = v - 1
+    if L.k and k ~= L.k then L.fin = L.fin or "released" end
+    if L.k or L.no == k or k > 15 then return end
+    L.no = k                                               -- once per hold
+    if popupOpen() then return end
+    local i, mode = target(k)
+    if not i or not S.side("qlink learn select " .. i + 1) then return end
+    L.k, L.i, L.mode, L.page, L.again, L.removed, L.due = k, i, mode, cur, nil, nil, nil
+    go("select")
+  end
+  function L.turned(k) if k == L.k and not L.told then L.fin = "turned" end end   -- push and turn = fine: LEARN goes off again
+
+  local function touch()
+    local ok, o = pcall(function() return mpc.controlSurface.qlinks[L.i] end)
+    if ok then callm(o, "Touch") end
+  end
+  local function show()                                    -- the new parameter on its encoder and in the title
+    if S.mp.hybMode() then updateHyb() end
+    S.mp.follow()
+    readQ(true)
+    sendQState()
+    for k = 0, 15 do
+      if (S.mp.qof[k] or k) == L.i and (isQ(cur) or hyb[k]) then
+        lastTurn = k
+        Q.qfullAt[k] = nil                                 -- a new name: the end of the sweep sends it at once
+        if pgd(cur).map then S.mp.touchQ(k, true) end
+      end
+    end
+  end
+  function L.step()
+    if L.due and tick >= L.due and connected and not popupOpen() then
+      L.due = nil
+      if cur == L.page then show() end
+    end
+    if not L.k then return end
+    if L.told and tick - L.toldAt >= 25 then tell(L.told) end
+    if not connected or tick - L.seen > 50 then L.fin = L.fin or "connection lost" end
+    if cur ~= L.page then L.fin = "page changed" end
+    if tick % 3 ~= 0 then return end
+    local st, age = status(), tick - L.at
+    if L.state == "select" then
+      if L.fin then return close(L.fin) end
+      if st and age >= 6 and st.q == L.i and st.mode == L.mode and st.learn == false and st.clear and st.add ~= nil and st.n < 7 then
+        L.base, L.known = st.sig, {}
+        for _, x in ipairs(st.all) do if x then L.known[x] = true end end
+        L.old = { add = st.add, range = st.range, beh = st.beh }
+        if not st.add then S.side("qlink learn add on") end
+        if st.range then S.side("qlink learn range off") end
+        if st.beh and st.beh ~= "none" then S.side("qlink learn behaviour none") end
+        S.side("qlink learn on")
+        L.on = true
+        go("arm")
+      elseif age > 60 then
+        close(not st and "Sidekick add-in not running" or string.format("not possible (LEARN %s, mode %s instead of %d, Q-Link %s, %d assignments)",
+          tostring(st.learn), tostring(st.mode), L.mode, tostring(st.q), st.n))
+      end
+    elseif L.state == "arm" then
+      if L.fin then return close(L.fin) end
+      if st and st.learn and st.add and not st.range and (st.beh or "none") == "none" and not popupOpen() then
+        touch()
+        tell(L.k + 1)
+        go("listen")
+      elseif age > 60 then close("LEARN did not switch on") end
+    elseif L.state == "listen" then
+      if st and st.q == L.i and st.mode == L.mode and st.sig ~= L.base then
+        if not L.got then log("learn: got " .. st.sig:gsub("\n", " ")); tell(L.k + 17) end
+        if L.got ~= st.sig then L.got, L.due = st.sig, tick + 5 end
+      end
+      if age > 3000 then L.fin = L.fin or "time is up" end
+      if not L.fin then return end
+      if L.fin == "released" and not L.got then            -- a last look, then the other order: control first, Q-Link second
+        L.last = L.last or tick
+        if tick - L.last < 9 then return end
+        if not L.again then
+          L.again, L.last = true, tick + 12
+          if not popupOpen() then touch() end
+          return
+        end
+      end
+      L.last = nil
+      S.side("qlink learn off")
+      go("tidy")
+    elseif L.state == "tidy" then                          -- one Q-Link, one parameter: the newest stays
+      if not st or st.learn ~= false then
+        if age > 60 then close(L.fin .. ", LEARN did not confirm it is off") end
+        return
+      end
+      if not L.got then return close(L.fin .. ", nothing learned") end
+      if cur ~= L.page or st.mode ~= L.mode or st.q ~= L.i then return close(L.fin .. ", learned, the old assignment stays as well") end
+      if L.removed and #st.all >= L.removed and st.sig == L.left then
+        if age > 60 then close("learned, but the old assignment could not be removed") end
+        return
+      end
+      local out, first                                     -- an old one if there is any left, else the first of several new ones
+      for n = #st.all, 1, -1 do
+        if st.all[n] then
+          first = n
+          if L.known[st.all[n]] then out = n end
+        end
+      end
+      out = st.n > 1 and (out or first) or nil
+      if not out then return close("learned " .. st.sig:gsub("\n", " ")) end
+      L.removed, L.left = #st.all, st.sig
+      S.side(string.format("qlink learn remove %d %d", L.i + 1, out))
+      go("tidy")
+    end
   end
 end
 
@@ -3078,7 +3266,7 @@ do
   end
   function W.hand()
     if W.take == nil then W.take = lib("oxie16_take") end
-    if not W.take or not connected then tw = {} return end
+    if not W.take or not connected or S.learn.k then tw = {} return end   -- a touch from here would confuse LEARN
     local ok, r = pcall(function() return { W.take(DIR, 987654321, 0, 0, 0, 0, 0, 0, 0, 0) } end)
     if ok and r[2] == 1 and #r == 10 then hands({ string.unpack(("i1"):rep(48), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }) end
     if W.page ~= cur then W.page, tw = cur, {} end
@@ -3270,6 +3458,8 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           log("E16 connected, page " .. cur)
         end
         return
+      elseif ccnum == 95 then S.learn.hold(value) return
+      elseif (ccnum == CCPRESS or ccnum == CCLPRESS) and S.learn.k then return
       elseif ccnum == CCPRESS then
         if pgd(cur).map then S.mp.act(value, "press") return end
         if isQ(cur) or (cur == HYBRID.page and hyb[value]) then applyToggle(value) end
@@ -3301,6 +3491,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           nsweep[ch] = (nsweep[ch] or 0) + d
           nsweepAt = tick
         end
+        if d ~= 0 then S.learn.turned(ch) end
         if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
         if d ~= 0 and pgd(cur).map then S.mp.touchQ(ch) end
         if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
@@ -3919,6 +4110,8 @@ function S.HandleTimer()
     end
   end)
   if not ok then log("timer error: " .. tostring(err)) end
+  ok, err = pcall(S.learn.step)
+  if not ok and err ~= S.learn.err then S.learn.err = err; log("learn error: " .. tostring(err)) end
   ok, err = pcall(S.web.tick)
   if not ok and err ~= S.web.err then S.web.err = err; log("web: " .. tostring(err)) end
 end
@@ -3945,6 +4138,7 @@ function S.OnLoad(...)
     for num = CCVF, CCVF + 12 do                  -- the full Q-Link value text stream
       callm(m, "AddCCToScript", 15, num)
     end
+    callm(m, "AddCCToScript", 15, 95)             -- an encoder held down (quick learn)
     callm(m, "AddCCToScript", 15, CCPRESS)
     callm(m, "AddCCToScript", 15, CCLPRESS)       -- the encoder push (boolean toggle)
   end
@@ -3968,6 +4162,7 @@ function S.OnLoad(...)
 end
 
 function S.OnUnload(...)
+  pcall(S.learn.stop)
   if S.timer then callm(S.timer, "Stop") end
   bindNative(false)                                  -- never leave a binding behind
   for i = 0, 15 do hybOff(i) end
