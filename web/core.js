@@ -17,7 +17,10 @@
     submix: { name: 'Submix', max: 8, sends: true },
     return: { name: 'Return', max: 4, sends: false },
     output: { name: 'Output', max: 16, sends: false },
+    qlink: { name: 'Q-Link', max: 16, sends: false },        // Q-Link n of the page's mode: brings its own name, value and press
   };
+  const QLINK_ACTIONS = ['none', 'gotoPage', 'recStems'];     // what press and hold can do on such an encoder; none = the Q-Link's own press
+  const qlinkMode = (page) => page.qlinkMode || (page.fallback && page.fallback.mode) || '';   // the MPC has ONE Q-Link mode at a time
   const ABBR = { track: 'TR', submix: 'Sub', return: 'Ret', output: 'O', record: 'RO' }, ABBR_MAX = 3;   // map.names overrides them
   const PARAM_SHORT = { volume: 'Vol', pan: 'Pan', send: 'Snd', mute: 'Mute', solo: 'Solo' }, PARAM_SHORT_MAX = 6;   // map.params overrides them
   const PARAMS = {
@@ -259,9 +262,14 @@
   function locate(map, page, sim, e16) {                    // what encoder e16 drives right now
     const slot = slotAt(page, e16);
     if (!slot) return { kind: 'dark' };
-    const r = resolve(map, page, slot), ch = channel(sim, r.source);
+    const r = resolve(map, page, slot);
+    if (r.source.type === 'qlink') {
+      const own = qlinkMode(page) && sim.q[qlinkMode(page)][r.source.index - 1];
+      return own && own.name ? { kind: 'qlink', r, q: own } : { kind: 'dark', r };
+    }
+    const ch = channel(sim, r.source);
     if (ch) return { kind: 'channel', r, ch, param: realParam(page, r, sim.sends), send: sendOf(page, r, sim.sends) };
-    const q = page.fallback && r.fallback ? sim.q[page.fallback.mode][e16] : null;
+    const q = page.fallback && r.fallback ? sim.q[qlinkMode(page)][e16] : null;
     return q && q.name ? { kind: 'qlink', r, q } : { kind: 'dark', r };
   }
   const uses = (r, a) => r.press.action === a || r.hold.action === a;
@@ -307,6 +315,11 @@
   }
   function act(map, page, sim, e16, which) {                // which = 'press' | 'hold'; returns { goto } for gotoPage
     const w = locate(map, page, sim, e16);
+    if (w.r && w.r.source.type === 'qlink') {
+      const a = w.r[which];
+      if (a.action === 'gotoPage') return { goto: a.page };
+      if (a.action === 'recStems') { sim.rec.stems = !sim.rec.stems; return {}; }
+    }
     if (w.kind === 'dark') return {};
     if (w.kind === 'qlink') { if (which === 'press') { w.q.value = w.q.value > 0 ? 0 : FULL; sim.show[e16] = SHOW; touched(sim, w, 'value'); } return {}; }
     const { r, ch, param } = w, a = r[which];
@@ -346,6 +359,7 @@
     order(positions, o.dir).forEach((e16, i) => {
       const index = o.start + i;
       if (index > TYPES[o.type].max) return;
+      if (o.type === 'qlink') { out.push({ e16, source: { type: 'qlink', index } }); return; }
       out.push(Object.assign({ e16, source: { type: o.type, index }, turn: { param: o.param } }, defaultActions(o.param), clone(o.extra || {})));
     });
     return out;
@@ -377,6 +391,11 @@
     { id: 'mix', name: 'Tracks 1-8 + Submixes', note: 'press mutes, hold solos', make: (d) => page('MIX 1-8 + SUB', 'MIX', [
       ...fill(rows(0, 1), { type: 'track', start: 1, param: 'volume', dir: d, extra: { hold: { action: 'toggleSolo' } } }),
       ...fill(rows(2, 3), { type: 'submix', start: 1, param: 'volume', dir: d, extra: { hold: { action: 'toggleSolo' } } })]) },
+    { id: 'volq', name: 'Volume 1-8 + Q-Links 1-8', note: 'volume and the Q-Links of Project 1 on one page', make: (d) => page('VOL 1-8 + Q-LINKS', 'V+Q', [
+      ...fill(d === 'down' ? rows(2, 3) : rows(0, 1), { type: 'track', start: 1, param: 'volume', dir: d }),
+      ...fill(d === 'down' ? rows(0, 1) : rows(2, 3), { type: 'qlink', start: 1, param: 'none', dir: d })], { qlinkMode: 'project1' }) },
+    ...Object.entries(MODES).map(([k, n]) => ({ id: 'q' + k, name: 'Q-Links: ' + n, note: 'all 16, free to rearrange', make: (d) => page(n.toUpperCase(), n.toUpperCase().replace('ECT ', ''),
+      fill(ALL, { type: 'qlink', start: 1, param: 'none', dir: d }), { qlinkMode: k }) })),
     { id: 'empty', name: 'Empty page', note: 'assign everything yourself', make: () => page('NEW PAGE', 'NEW', []) },
   ];
   function newId(map) { let i = 1; while (map.pages.some((p) => p.id === 'p' + i)) i++; return 'p' + i; }
@@ -458,6 +477,7 @@
       if (has(p, 'short')) o.short = str(p.short, w + ' short name', 20);
       if (has(p, 'sends')) o.sends = Array.isArray(p.sends) && p.sends.length && new Set(p.sends).size === p.sends.length && p.sends.every((n) => sends.includes(n)) ? p.sends.slice() : bad(`${w} sends: different numbers 1..4 expected`);
       if (p.fallback) o.fallback = { type: 'qlink', mode: one(obj(p.fallback, w).mode, MODES, w + ' hybrid') };
+      if (p.qlinkMode) o.qlinkMode = one(p.qlinkMode, MODES, w + ' Q-Links');
       if (has(p, 'titleBar')) o.titleBar = bar(p.titleBar, w + ' titleBar');
       if (has(p, 'defaults')) o.defaults = look(obj(p.defaults, w), w + ' defaults');
       if (!Array.isArray(p.slots) || p.slots.length > 16) bad(`${w}: slots must be a list of at most 16 entries`);
@@ -485,6 +505,7 @@
       else if (nums.has(p.e16page)) add('error', `position ${p.e16page} is used twice`);
       nums.set(p.e16page, p);
       if (!p.title.trim()) add('error', 'the title is missing');
+      if (p.qlinkMode && p.fallback && p.fallback.mode !== p.qlinkMode) add('error', 'the MPC has only one Q-Link mode at a time, missing channels and Q-Link encoders must use the same');
       checkBar(p.titleBar, p.id, p.title || 'untitled');
       const tb = titleBar(map, p), tag = Math.max(tb.recMaster.length, tb.recStems.length, tb.recBoth.length), len = titleText(p, {}).length;
       if (len > TITLE_MAX) add('warn', `the title is longer than ${TITLE_MAX} characters and gets cut off`);
@@ -496,6 +517,14 @@
         if (!(e >= 0 && e < N) || seen.has(e)) { add('error', 'the encoder is assigned twice or does not exist', e); return; }
         seen.add(e);
         if (!(r.source.index >= 1 && r.source.index <= t.max)) add('error', `${t.name} numbers go from 1 to ${t.max}`, e);
+        if (r.source.type === 'qlink') {
+          if (!qlinkMode(p)) add('error', 'choose in the Page tab which Q-Links this page shows', e);
+          for (const k of ['press', 'hold']) {
+            if (!QLINK_ACTIONS.includes(r[k].action)) add('error', `${k} "${ACTIONS[r[k].action]}" does not work on a Q-Link`, e);
+            if (r[k].action === 'gotoPage' && !map.pages.some((x) => x.id === r[k].page)) add('error', `${k} opens a page that does not exist`, e);
+          }
+          return;
+        }
         if (!paramAllowed(r.source.type, r.param)) add('error', `${t.name}s have no sends`, e);
         for (const k of ['press', 'hold']) {
           const a = r[k], w = k === 'press' ? 'press' : 'hold';
@@ -516,7 +545,7 @@
     return out;
   }
 
-  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
+  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, QLINK_ACTIONS, qlinkMode, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
     shortName, formatLabel, groupKey, sendOf, activeSend, cycleSend, titleText, valueText, ledRing, createSim, step, enterPage, slotAt, cell, title, turn, act,
     order, defaultActions, fill, addPage, duplicate, flipRows, starter, normalize, validate };
 });

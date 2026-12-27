@@ -77,7 +77,7 @@ local PAGES = {
 -- every Q page drives the 16 Q-Link slots of the mode the MPC is currently in
 -- (Screen on page 16, Project 1/2 and Track on the new pages, switched BY HAND
 -- on the MPC -- the Lua API can neither read nor switch the Q-Link mode).
-S.mp = { pages = {}, namePend = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
+S.mp = { qof = {}, pages = {}, namePend = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
 local function pgd(p) return S.mp.pages[p] and S.mp.desc or PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
 local function isQ(p) return pgd(p).q == true end  -- v1.4.9: every page whose 16 slots are the current mode's Q-Links
 local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
@@ -463,6 +463,7 @@ local function sendMode(m)
     return
   end
   local ok, first = pcall(syncFn, SYNC_DIR, "qlink mode " .. m)
+  S.mp.qmode = m
   log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok and first ~= nil)))
   if ok and first ~= nil then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
@@ -747,6 +748,7 @@ local lastTurn = nil        -- the last turned Q-Link: the E16 title shows its v
 local qdbg2At = -100        -- log throttle: the full-value diagnostic of the title slot
 
 local function ql(i)
+  i = S.mp.qof[i] or i                       -- a mapped page may put any Q-Link on encoder i
   local ok, q = pcall(function() return mpc.controlSurface.qlinks[i] end)  -- one space: channel = API index
   if ok then return q end
   return nil
@@ -1880,7 +1882,7 @@ end
 local function bindHybCh(i, on)              -- the hybrid cell's native turn path, one channel only
   local q = qlinkMappings()
   if not q then return false end
-  if on then return callm(q, "AddInfiniteCCToQLink", i, CCLO, i) end
+  if on then return callm(q, "AddInfiniteCCToQLink", i, CCLO, S.mp.qof[i] or i) end
   return callm(q, "RemoveInfiniteCCToQLink", i, CCLO)
 end
 local function hybOff(i)
@@ -1920,11 +1922,13 @@ local function updateHyb()                     -- VOL A and mapped pages with a 
       log("VOL A mirror: already in qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. " (entered from page " .. tostring(HYBRID.srcPage) .. "), demand skipped")
       hybModeSet = true
     else
+      if own then S.mp.demanded(mode) end
       sendMode(mode)
       hybModeSet = mode == QMODE[HYBRID.srcPage]
       log("VOL A mirror: mode demand sent (page-entry context, qlink mode " .. tostring(mode) .. ")")
     end
   end
+  if own and S.mp.qwait() then return end      -- the names are still those of the mode before
   local changed = false
   for i = 0, 15 do
     local q = ql(i)
@@ -1944,6 +1948,7 @@ local function updateHyb()                     -- VOL A and mapped pages with a 
   end
 end
 local function refresh()                             -- read everything the current page shows and send it
+  S.mp.route()
   bindNative(isQ(cur))                            -- the native binding follows the page
   if pgd(cur).map then S.mp.enter() return end
   if isQ(cur) then
@@ -2111,7 +2116,7 @@ do
   local SCALE = { pct = 0, db = 1, pan = 2, none = 3 }
   local QNUM = { project1 = 4, project2 = 12, track = 5, screen = 15 }
   local ALIGN = { left = 0, center = 1, right = 2 }
-  local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16 }
+  local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
     cycleSend = true, gotoPage = true, recStems = true, recMaster = true }
   local PATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", 987654321
@@ -2122,6 +2127,33 @@ do
   local function uses(r, a) return r.press.action == a or r.hold.action == a end
 
   -- ---------- the channels
+  function mp.route()                                      -- which Q-Link sits on which encoder of the current page
+    local p, new = mp.pages[cur], {}
+    for _, s in ipairs(p and p.slots or {}) do
+      if s.source.type == "qlink" then new[s.e16] = s.source.index - 1 end
+    end
+    for i = 0, 15 do
+      if (new[i] or i) ~= (mp.qof[i] or i) then Q.qname[i] = nil end   -- readQ then drops everything it knew about this encoder
+    end
+    mp.qof = new
+  end
+  -- After the mode demand the Q-Links stay hidden until the MPC has switched: their names change, or, if it
+  -- was in that mode already, a moment has passed.
+  local function qsig()
+    local t = {}
+    for i = 0, 15 do t[#t + 1] = tostring(getv((ql(i) or {}).TargetName) or "") end
+    return table.concat(t, "|")
+  end
+  function mp.qwait()
+    if not mp.qdue then return false end
+    if not mp.qseen and qsig() ~= mp.qsig then mp.qseen = true; mp.qdue = math.min(mp.qdue, tick + 5) end
+    if tick < mp.qdue then return true end
+    mp.qdue = nil
+    return false
+  end
+  function mp.demanded(mode)                               -- the page's mode demand goes out now
+    mp.qsig, mp.qseen, mp.qdue = qsig(), false, tick + (mode == mp.qmode and 10 or 40)
+  end
   function mp.obj(k)                                       -- the MPC object encoder k names, whether or not it is in use
     local r = mp.cells[k]
     if not r then return nil end
@@ -2130,16 +2162,18 @@ do
       local ok, t = pcall(function() return mpc.tracks.normalTracks[s.index - 1] end)
       return ok and t or nil
     end
+    if s.type == "qlink" then return nil end
     resolveB()
     return (s.type == "submix" and SUBS or s.type == "return" and RETS or MASTS)[s.index]
   end
   function mp.free(k)                                      -- no channel behind it, and it may show the Q-Link
     local r = mp.cells[k]
-    return r ~= nil and r.fallback and trim(getv(prop(k, "Name"))) == ""
+    if r == nil then return false end
+    return r.source.type == "qlink" or mp.page.fallback ~= nil and r.fallback and trim(getv(prop(k, "Name"))) == ""
   end
   function mp.hybMode()                                    -- the Q-Link mode of the current page's hybrid cells, nil = none
     local p = mp.pages[cur]
-    if p then return p.fallback and QNUM[p.fallback.mode] end
+    if p then return QNUM[p.qlinkMode or p.fallback and p.fallback.mode] end
     return cur == HYBRID.page and QMODE[HYBRID.srcPage] or nil
   end
 
@@ -2303,6 +2337,7 @@ do
       mp.dirty[k] = true
     end
     mp.flush()
+    if mp.hybMode() then updateHyb() end                   -- its mode demand belongs to the page entry
   end
   local function rescan()
     for k = 0, 15 do if mp.scan(k) then mp.dirty[k] = true end end
@@ -2344,12 +2379,19 @@ do
   function mp.act(k, which)                                -- which = "press" | "hold"
     local r, c = mp.cells[k], mp.st[k]
     if not r or not c or popupOpen() then return end
+    if r.source.type == "qlink" and (r[which].action == "gotoPage" or r[which].action == "recStems") then
+      mp.run(k, r[which])
+      return
+    end
     if c.kind == "q" then
       if which == "press" then mp.touchQ(k, true); applyToggle(k) end
       return
     end
     if c.kind ~= "ch" then return end
-    local a = r[which]
+    mp.run(k, r[which])
+  end
+  function mp.run(k, a)
+    local r = mp.cells[k]
     if a.action == "toggleMute" then toggle(k, "Mute")
     elseif a.action == "toggleSolo" then toggle(k, "Solo")
     elseif a.action == "toggleMinMax" then set(k, value(k) > 0 and 0 or 1)
@@ -2374,8 +2416,11 @@ do
   -- ---------- 20 ms
   function mp.tick()
     if tick % 25 == 0 then
-      if mp.page.fallback then updateHyb() end
+      if mp.hybMode() then updateHyb() end
       rescan()
+    elseif mp.qdue and tick % 3 == 0 then
+      updateHyb()                                          -- the MPC is switching: do not wait for the half second
+      if not mp.qdue then rescan() end
     end
     for k = 0, 15 do
       local c = mp.st[k]
@@ -2394,7 +2439,7 @@ do
       if mp.line and not mp.linePend then mp.linePend, mp.again = 2, true end
     end
     mp.flush()
-    if mp.page.fallback then pollQ() end
+    if mp.hybMode() then pollQ() end
   end
   function mp.meters()                                     -- VU and clip flash for every cell with a meter, whatever its page
     if not (CFG.meterVU and connected and mp.pages[cur]) or tick % 25 == 0 then return end
@@ -2474,10 +2519,12 @@ do
     if type(p) ~= "table" or not int(p.e16page, 1, 16) or type(p.id) ~= "string" or type(p.title) ~= "string"
       or type(p.slots) ~= "table" or not goodLook(p.defaults) then return false end
     if p.fallback and not (type(p.fallback) == "table" and QNUM[p.fallback.mode]) then return false end
+    if p.qlinkMode ~= nil and not QNUM[p.qlinkMode] then return false end
     for _, n in ipairs(type(p.sends) == "table" and p.sends or {}) do if not int(n, 1, 4) then return false end end
     for _, s in ipairs(p.slots) do
       if not goodLook(s) or not int(s.e16, 0, 15) or type(s.source) ~= "table" or not MAXN[s.source.type]
         or not int(s.source.index, 1, MAXN[s.source.type]) then return false end
+      if s.source.type == "qlink" and not (p.qlinkMode or p.fallback) then return false end
       s.e16, s.source.index = math.tointeger(s.e16), math.tointeger(s.source.index)
     end
     return true
@@ -2507,6 +2554,7 @@ do
   end
   function mp.apply(map, pages)
     for i = 0, 15 do hybOff(i) end
+    hybDemanded = false                                    -- the new file may want another Q-Link mode
     mp.map, mp.pages = map, pages
     mp.on = mp.on or next(pages) ~= nil                    -- once a mapping ran, the E16 also has to hear that it is gone
     if not connected then return end

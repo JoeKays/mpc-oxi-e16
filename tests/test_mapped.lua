@@ -239,6 +239,42 @@ H.test("an E16 that restarts and a wire that loses 5 % of everything still never
   H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid filling", function()
+  local ql, w = {}, nil
+  local function rename(suffix) for i = 0, 15 do ql[i].TargetName.value = string.char(65 + i) .. suffix end end
+  for i = 0, 15 do ql[i] = MM.qlink({ name = "-", text = i .. " %", pos = 64, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end
+  rename("old")
+  local modes, due = {}, nil
+  local function lib(_, sym)
+    if sym ~= "oxie16_cmd" then return nil end
+    return function(_, line) modes[#modes + 1] = line; due = { at = w.t + 18, s = line:match("4$") and "one" or "two" } return true end
+  end
+  w = pair({ ntracks = 12, qlinks = ql, lib = lib, delay = 2 })
+  local function run(n) for _ = 1, n do if due and w.t >= due.at then rename(due.s); due = nil end w.ticks(1) end end
+  local four = {}
+  for i = 0, 3 do four[#four + 1] = { e16 = 8 + i, source = { type = "qlink", index = 5 + i } } end
+  four[4].hold = { action = "gotoPage", page = "b" }
+  local all = {}
+  for i = 0, 15 do all[#all + 1] = { e16 = i, source = { type = "qlink", index = 16 - i } } end
+  w.load({ format = "oxie16-mapping", version = 1, pages = {
+    { id = "a", e16page = 13, title = "MIXED", qlinkMode = "project1", fallback = { type = "qlink", mode = "project1" }, titleBar = { mixer = "turning", seconds = 1 },
+      slots = join(row(0, "track", 1, "volume", nil, 8), four, row(12, "track", 13, "volume", nil, 4)) },
+    { id = "b", e16page = 9, title = "PROJECT 2", qlinkMode = "project2", slots = all } } })
+  run(560)
+  local function label(k) return (w.cell(k):gsub("%s", "")) end
+  H.eq(label(7), "TR8", "a volume"); H.eq(label(8), "Eone", "Q-Link 5 on encoder 9"); H.eq(label(11), "Hone", "Q-Link 8 on encoder 12")
+  H.eq(label(12), "Mone", "a missing track is filled with the Q-Link of the same place"); H.eq(label(15), "Pone", "up to the last one")
+  H.eq(w.m.boundat(8), 4, "the turn goes to Q-Link 5"); H.eq(w.m.boundat(13), 13, "the filling to its own"); H.eq(w.m.boundat(0), nil, "a volume is not bound")
+  w.turn(8, 3); run(12); H.eq(w.title(), "Eone " .. ql[4].ValueString.value, "title"); H.ne(ql[4].ValueString.value, "4 %", "Q-Link 5 moved"); H.eq(ql[8].ValueString.value, "8 %", "Q-Link 9 did not")
+  w.m.tracks[12] = MM.track("Track 13", 0.5, 0xFF0000); run(80); H.eq(label(12), "TR13", "a new track takes its filled encoder back"); H.eq(label(8), "Eone", "a chosen Q-Link stays")
+  w.mark(); w.push(11, 30); run(70)
+  H.eq(w.e.pg, 9, "hold opens a page"); H.eq(modes[#modes], "qlink mode 12", "its mode"); H.eq(label(0), "Ptwo", "Q-Link 16 on encoder 1"); H.eq(label(15), "Atwo", "Q-Link 1 on encoder 16"); H.eq(w.m.boundat(3), 12, "bound to Q-Link 13")
+  only(w, function(k) return { string.char(65 + 15 - k) .. "two" } end, function(s) return w.t > 0 and s:match("^%d+$") or s:match("^%u%l+$") and s:match("one$") or s:match("^TR%d+$") end)
+  w.mark(); w.page(13); run(70); only(w, function(k) return k < 8 and { "TR" .. (k + 1) } or k < 12 and { string.char(65 + k - 4) .. "one" } or { string.char(65 + k) .. "one", "TR13" } end)
+  w.mark(); w.page(9); run(70); only(w, function(k) return { string.char(65 + 15 - k) .. "two" } end)
+  w.page(16); run(80); H.eq(w.m.boundat(3), 3, "a built-in Q page is not rearranged"); H.eq(w.errors(), nil, "no errors")
+end)
+
 H.test("the page picker shows the names of the mapping", function()
   local m = map(); m.pages[1].short = "VOL"; m.pages[4].short = "MIX 1"
   local w = pair(); w.ticks(60); w.load(m); w.ticks(60)

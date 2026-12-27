@@ -5,7 +5,11 @@
 - **Mapped pages:** a `mapping.json` from the web editor (`web/`) in `MPC Documents/Devices/OXIE16/` gives
   every encoder its own channel, parameter, label, press and hold. Changes apply within two seconds. Pages the
   file does not name, and everything without a file, stay as they are. Needs all three parts of this version:
-  `OXIE16.lua`, `oxie16bridge.so` and the E16 scene.
+  `OXIE16.lua`, `oxie16bridge.so` and the E16 scene. Page names in the page picker also need a launcher
+  firmware with `page.setPageName`.
+- **Q-Links on mapped pages:** any Q-Link of Project 1, Project 2, Track or Screen on any encoder, next to mixer
+  channels, or a whole page of them. One mode per page (the MPC has only one at a time). Missing channels are
+  still filled with the Q-Link of the same place where the page asks for it.
 
 ## v1.6.0
 

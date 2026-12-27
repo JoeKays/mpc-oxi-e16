@@ -88,6 +88,16 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
   eq(C.normalize(C.clone(m)).params, { volume: 'Lvl' }, 'params survive the file'); eq(C.paramShort(m, 'send3'), 'Snd3', 'send keeps its number');
   { const tb = C.titleBar({}), line = C.titleValue(tb, 24, { name: 'A very long track name', param: 'Volume', value: '\u0001 dB', max: 4 });
     eq(['-inf', '-9.9', '-12', '+6.0'].map((v) => C.titleFill(line, v)), ['A very lon Volume -inf dB'.slice(0, 24), 'A very lo Volume -9.9 dB', 'A very lo Volume -12 dB', 'A very lo Volume +6.0 dB'].map((x, i) => (i ? x : 'A very lo Volume -inf dB')), 'the name keeps its length while the value changes'); }
+  { const m = C.starter(), pg = C.addPage(m, 1, 'volq'), sim = C.createSim(), errs = () => C.validate(m).filter((e) => e.level === 'error');
+    eq(errs(), [], 'volume + Q-Links is valid');
+    eq([C.cell(m, pg, sim, 0).kind, C.cell(m, pg, sim, 8).text, C.cell(m, pg, sim, 15).text], ['channel', 'Cuto', 'Rele'], 'chosen Q-Links in the simulation');
+    pg.fallback = { type: 'qlink', mode: 'project1' }; sim.counts.track = 6;
+    eq([C.cell(m, pg, sim, 7).text, C.cell(m, pg, sim, 8).text], ['Rele', 'Cuto'], 'the hybrid filling still takes the Q-Link of the same place');
+    pg.fallback.mode = 'track'; eq(errs().length, 1, 'two Q-Link modes on one page'); pg.fallback.mode = 'project1';
+    eq(C.normalize(JSON.parse(JSON.stringify(m))), m, 'Q-Link pages survive saving');
+    pg.slots[8].press = { action: 'toggleMute' }; eq(errs().length, 1, 'mute on a Q-Link'); delete pg.slots[8].press;
+    delete pg.fallback; delete pg.qlinkMode; eq(errs().length, 8, 'Q-Link encoders need a mode');
+    for (const k in C.MODES) eq(C.addPage(C.normalize({ format: 'oxie16-mapping', version: 1, pages: [] }), 1, 'q' + k).slots.length, 16, 'template ' + k); }
   p.titleBar.format = '{foo}'; eq(errors(m).length, 1, 'unknown title placeholder');
 }
 {

@@ -188,8 +188,8 @@
       const slot = p && C.slotAt(p, e16), r = slot && C.resolve(map, p, slot), on = !ui.play && ui.sel.has(e16) && !!p;
       k.el.classList.toggle('sel', on);
       k.el.setAttribute('aria-pressed', String(on));
-      k.el.setAttribute('aria-label', `Encoder ${e16 + 1}: ${r ? `${C.TYPES[r.source.type].name} ${C.channelText(r.source)}, ${C.PARAMS[r.param]}` : 'not assigned'}`);
-      k.info.replaceChildren(...(r ? [h('b', {}, C.abbrOf(map)[r.source.type] + C.channelNo(r.source)), PSHORT[r.param]] : []));
+      k.el.setAttribute('aria-label', `Encoder ${e16 + 1}: ${r ? `${C.TYPES[r.source.type].name} ${C.channelText(r.source)}${r.source.type === 'qlink' ? '' : ', ' + C.PARAMS[r.param]}` : 'not assigned'}`);
+      k.info.replaceChildren(...(!r ? [] : r.source.type === 'qlink' ? [h('b', {}, 'Q' + r.source.index), 'Q-LINK'] : [h('b', {}, C.abbrOf(map)[r.source.type] + C.channelNo(r.source)), PSHORT[r.param]]));
     });
     $('bar').replaceChildren(
       h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => { ui.play = false; render(); }, { className: ui.play ? '' : 'on', ariaPressed: String(!ui.play) }),
@@ -291,16 +291,30 @@
     for (const k of ['press', 'hold']) if (JSON.stringify(old[k]) === JSON.stringify(d[k])) s[k] = n[k];
     if (!C.isSend(param) && old.label.includes('{send}')) s.label = '{name}{param}';
   }
+  const needMode = (p) => { if (!C.qlinkMode(p)) p.qlinkMode = 'project1'; };
+  function setType(s, p, type) {                              // a Q-Link brings its own label, color and value: those fields go
+    const was = s.source.type, index = Math.min(s.source.index, C.TYPES[type].max);
+    if (type === was) return;
+    if (type === 'qlink') { for (const k of Object.keys(s)) if (k !== 'e16') delete s[k]; needMode(p); }
+    s.source = { type, index };
+    if (was === 'qlink') { delete s.press; delete s.hold; setParam(s, p, 'volume'); } else if (type !== 'qlink' && !C.paramAllowed(type, C.resolve(map, p, s).param)) setParam(s, p, 'volume');
+  }
+  function modeField(p) {
+    return field('Q-Links from', select('Q-Links from', [...(p.slots.some((s) => s.source.type === 'qlink') ? [] : [['', 'not used']]), ...entries(C.MODES)], C.qlinkMode(p), (v) => edit(() => {
+      if (v) p.qlinkMode = v; else { delete p.qlinkMode; delete p.fallback; }
+      if (p.fallback) p.fallback.mode = v;
+    })));
+  }
   function fillBox(p) {
     const f = ui.fill, t = C.TYPES[f.type], n = ui.sel.size;
     return group('Fill selection in sequence',
       field('Channel', select('Channel type', entries(C.TYPES).map(([k, v]) => [k, v.name]), f.type, (v) => { f.type = v; f.start = Math.min(f.start, C.TYPES[v].max); if (!C.paramAllowed(v, f.param)) f.param = 'volume'; renderInspector(); }),
         channel('First channel', f.type, f.start, (v) => { f.start = v; })),
-      field('Turn', select('Parameter', entries(C.PARAMS).filter(([k]) => C.paramAllowed(f.type, k)), f.param, (v) => { f.param = v; })),
+      f.type === 'qlink' ? null : field('Turn', select('Parameter', entries(C.PARAMS).filter(([k]) => C.paramAllowed(f.type, k)), f.param, (v) => { f.param = v; })),
       field('Order', dirSwitch()),
       btn(`Assign ${n} encoder${n > 1 ? 's' : ''}`, () => {
         const slots = C.fill([...ui.sel], { type: f.type, start: f.start, param: f.param, dir: ui.dir });
-        edit(() => { p.slots = p.slots.filter((s) => !ui.sel.has(s.e16)).concat(slots).sort((a, b) => a.e16 - b.e16); });
+        edit(() => { if (f.type === 'qlink') needMode(p); p.slots = p.slots.filter((s) => !ui.sel.has(s.e16)).concat(slots).sort((a, b) => a.e16 - b.e16); });
         if (slots.length < n) toast(`There are only ${t.max} ${t.name.toLowerCase()}s, ${n - slots.length} encoders stay free.`);
       }));
   }
@@ -309,7 +323,8 @@
     const extra = a === 'setValue' ? h('input', { type: 'number', min: 0, max: 100, ariaLabel: name + ': value in percent', title: 'Value in percent, 50 = center', value: v === MIX ? '' : Math.round(v.value * 100),
       onchange: (ev) => { const n = parseFloat(ev.target.value); if (n >= 0 && n <= 100) each((s) => { s[k] = { action: 'setValue', value: n / 100 }; }); else render(); } })
       : a === 'gotoPage' ? select(name + ': page', map.pages.map((x) => [x.id, x.title]), v === MIX ? MIX : v.page, (id) => each((s) => { s[k] = { action: 'gotoPage', page: id }; })) : null;
-    return field(name, select(name, entries(C.ACTIONS), a, (x) => each((s) => { s[k] = x === 'setValue' ? { action: x, value: 0.5 } : x === 'gotoPage' ? { action: x, page: map.pages[0].id } : { action: x }; })), extra);
+    const some = list.some((s) => s.source.type === 'qlink'), choices = some ? C.QLINK_ACTIONS.map((x) => [x, x === 'none' ? (k === 'press' ? 'as on the MPC (on/off)' : 'nothing') : C.ACTIONS[x]]) : entries(C.ACTIONS);
+    return field(name, select(name, choices, a, (x) => each((s) => { s[k] = x === 'setValue' ? { action: x, value: 0.5 } : x === 'gotoPage' ? { action: x, page: map.pages[0].id } : { action: x }; })), extra);
   }
   const LABELS = [['{name}', 'Name'], ['{name}{param}', 'Name + V/P/S'], ['{name}{send}', 'Name + send no.'], ['{name}S{send}', 'Name + S + no.'], ['T{index}', 'T + track number']];
   function encoderTab(p) {
@@ -324,19 +339,19 @@
     return [head, list.length < n ? h('p', { className: 'mut' }, `${n - list.length} of them are still free; changes apply to the assigned ones.`) : null,
       n > 1 ? fillBox(p) : null,
       group('Function',
-        field('Channel', select('Channel type', entries(C.TYPES).map(([k, v]) => [k, v.name]), type, (v) => each((s) => { s.source = { type: v, index: Math.min(s.source.index, C.TYPES[v].max) }; if (!C.paramAllowed(v, C.resolve(map, p, s).param)) setParam(s, p, 'volume'); })),
+        field('Channel', select('Channel type', entries(C.TYPES).map(([k, v]) => [k, v.name]), type, (v) => each((s) => setType(s, p, v))),
           channel('Channel number', type, same(list, (s) => s.source.index), (v) => each((s) => { s.source.index = v; }))),
-        field('Turn', select('Turn', entries(C.PARAMS).filter(([k]) => types.every((t) => C.paramAllowed(t, k))), param, (v) => each((s) => setParam(s, p, v)))),
+        types.includes('qlink') ? modeField(p) : field('Turn', select('Turn', entries(C.PARAMS).filter(([k]) => types.every((t) => C.paramAllowed(t, k))), param, (v) => each((s) => setParam(s, p, v)))),
         actionField(p, list, 'press', 'Press'), actionField(p, list, 'hold', 'Hold'),
         usesGroup ? field('Send switches', select('Send switches', [['page', 'for the whole page'], ['encoder', 'only this encoder'], ...['A', 'B', 'C', 'D'].map((g) => [g, 'group ' + g])], R('sendGroup'), (v) => each((s) => { s.sendGroup = v; }))) : null),
-      group('Display',
+      types.includes('qlink') ? h('p', { className: 'mut' }, 'Name, value and color come from the Q-Link. The MPC has only one Q-Link mode at a time, so all Q-Links of a page are from the same one.') : group('Display',
         field('Label', select('Label format', label === MIX || LABELS.some(([v]) => v === label) ? LABELS : [...LABELS, [label, 'custom format']], label, (v) => setLabel(v)),
           text('Label format as text', label, (v) => setLabel(v, 'label' + [...ui.sel]), { maxLength: 40, title: 'Fixed text or {name} {send} {param} {index}, 4 characters in total' })),
         field('Value', select('Value display', entries(C.DISPLAYS), same(list, (s) => s.display || 'auto'), (v) => each((s) => { if (v === 'auto') delete s.display; else s.display = v; }))),
         field('Color', select('Color', [['track', 'from the track'], ['param', 'per parameter'], ['own', 'custom']], mode, (v) => each((s) => { s.color = v === 'own' ? '#00F7FF' : v; })),
           mode === 'own' ? h('input', { type: 'color', ariaLabel: 'Custom color', value: /^#/.test(color) ? color : (map.colors[color] || '#00F7FF'), oninput: (ev) => each((s) => { s.color = ev.target.value; }, 'color' + [...ui.sel]), onchange: () => { editKey = null; } }) : null),
         field('White LED', tri('valueLed', 'White LED')), field('Meter', tri('meter', 'Meter'))),
-      p.fallback ? group('Hybrid', h('label', {}, h('input', { type: 'checkbox', checked: R('fallback') === true, onchange: (ev) => each((s) => { if (ev.target.checked) delete s.fallback; else s.fallback = false; }) }), ` Show ${C.MODES[p.fallback.mode]} when the channel is missing`)) : null,
+      p.fallback && !types.includes('qlink') ? group('Hybrid', h('label', {}, h('input', { type: 'checkbox', checked: R('fallback') === true, onchange: (ev) => each((s) => { if (ev.target.checked) delete s.fallback; else s.fallback = false; }) }), ` Show the ${C.MODES[C.qlinkMode(p)]} Q-Link when the channel is missing`)) : null,
       h('div', { className: 'row' }, btn(n > 1 ? 'Clear selection' : 'Clear encoder', () => edit(() => { p.slots = p.slots.filter((s) => !ui.sel.has(s.e16)); })))];
   }
   const FORMATS = [['{name} {param} {value}', 'Track 1 Volume -3 dB'], ['{name} {short_param} {value}', 'Track 1 Vol -3 dB'], ['{short_name} {param} {value}', 'TR1 Volume -3 dB'],
@@ -370,7 +385,8 @@
         field('Place on E16', select('Place on E16', C.BUILTIN.map((_, i) => { const o = pageAt(i + 1); return [String(i + 1), `${i + 1}${o && o !== p ? ' (swaps with ' + (o.short || o.title) + ')' : ''}`]; }), String(p.e16page), (v) => edit(() => { const o = pageAt(+v); if (o) o.e16page = p.e16page; p.e16page = ui.pos = +v; })))),
       group('Title bar', h('label', {}, h('input', { type: 'checkbox', checked: !!p.titleBar, onchange: (ev) => edit(() => { if (ev.target.checked) p.titleBar = C.titleBar(map, p); else delete p.titleBar; }) }), ' Own settings for this page'),
         p.titleBar ? titleBarFields(C.titleBar(map, p), (k, v, typing) => edit(() => { p.titleBar[k] = v; }, typing), key) : h('div', { className: 'row' }, h('span', { className: 'mut' }, 'Uses the settings for all pages.'), btn('Edit for all pages', () => { ui.tab = 'map'; renderInspector(); }))),
-      group('Hybrid', field('Missing channel', select('Hybrid', [['', 'Encoder stays dark'], ...entries(C.MODES).map(([k, v]) => [k, 'Q-Link from ' + v])], p.fallback ? p.fallback.mode : '', (v) => edit(() => { if (v) p.fallback = { type: 'qlink', mode: v }; else delete p.fallback; })))),
+      group('Q-Links', modeField(p), h('label', {}, h('input', { type: 'checkbox', checked: !!p.fallback, onchange: (ev) => edit(() => { if (ev.target.checked) { needMode(p); p.fallback = { type: 'qlink', mode: C.qlinkMode(p) }; } else { p.qlinkMode = C.qlinkMode(p); delete p.fallback; } }) }), ' Hybrid: missing channels show the Q-Link at the same place'),
+        h('p', { className: 'mut' }, 'To put a certain Q-Link on an encoder, choose "Q-Link" as its channel.')),
       group('Switchable sends', h('div', { className: 'row' }, [1, 2, 3, 4].map((n) => btn('Send ' + n, () => {
         const next = list.includes(n) ? list.filter((x) => x !== n) : [...list, n].sort();
         if (next.length) edit(() => { p.sends = next; sim.sends = {}; });
@@ -386,7 +402,7 @@
   function mapTab() {
     return [h('h2', {}, 'Mapping'), group('Title bar (all pages)', titleBarFields(C.titleBar(map, null), (k, v, typing) => edit(() => { (map.titleBar = map.titleBar || {})[k] = v; }, typing), 'map')),
     group('Short channel names', h('p', { className: 'mut' }, 'For channels that still have their default name, like “Submix 1”. Renamed channels show their own name.'),
-      entries(C.TYPES).map(([k, t]) => field(t.name, text('Short name for ' + t.name, C.abbrOf(map)[k], (v) => edit(() => { (map.names = map.names || {})[k] = v; }, 'abbr' + k), { maxLength: C.ABBR_MAX }))),
+      entries(C.TYPES).filter(([k]) => k !== 'qlink').map(([k, t]) => field(t.name, text('Short name for ' + t.name, C.abbrOf(map)[k], (v) => edit(() => { (map.names = map.names || {})[k] = v; }, 'abbr' + k), { maxLength: C.ABBR_MAX }))),
       field('Recording', text('Short name for a recording output', C.abbrOf(map).record, (v) => edit(() => { (map.names = map.names || {}).record = v; }, 'abbrrec'), { maxLength: C.ABBR_MAX, title: 'Shown on output encoders while the master records, e.g. RO11' }))),
     group('Short parameter names', h('p', { className: 'mut' }, 'Used by {short_param} in the title bar. Sends add their number: Snd1.'),
       entries(PNAMES).map(([k, t]) => field(t, text('Short name for parameter ' + t, map.params && map.params[k] !== undefined ? map.params[k] : C.PARAM_SHORT[k], (v) => edit(() => { (map.params = map.params || {})[k] = v; }, 'pshort' + k), { maxLength: C.PARAM_SHORT_MAX })))),

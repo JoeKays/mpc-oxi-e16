@@ -35,8 +35,9 @@ Auflösung pro Feld: Slot -> `page.defaults` -> `defaults` -> eingebauter Standa
 | `id` | ja | eindeutig |
 | `e16page` | ja | 1..16, die Seite im E16-Picker; jede nur einmal |
 | `title` | ja | max. 24 Zeichen (OLED), das Aufnahme-Zeichen zählt mit; Platzhalter `{send}` = aktiver Send der Gruppe `page` |
-| `short` | nein | Kurzname in der Seitenwahl, etwa 5-6 Zeichen. Der Launcher liest ihn aus dem Kopf von `e16mixer.lua`, die Szene muss dafür neu erzeugt werden |
+| `short` | nein | Kurzname in der Seitenwahl, etwa 5-6 Zeichen. Ohne Angabe der Titel. Braucht eine Launcher-Firmware mit `page.setPageName`, eine ältere zeigt die festen Namen der Szene |
 | `sends` | nein | Sends, die `cycleSend` durchschaltet, Standard `[1,2,3,4]`; der erste ist der Startwert |
+| `qlinkMode` | bei Q-Link-Slots | `project1`, `project2`, `track`, `screen`: aus welchem Modus die Q-Links der Seite kommen. Mit `fallback` muss es derselbe Modus sein, dann darf das Feld fehlen |
 | `fallback` | nein | Hybrid der Seite, siehe unten |
 | `titleBar` | nein | Titelzeile nur für diese Seite, siehe unten |
 | `defaults` | nein | Vorgaben für alle Slots der Seite |
@@ -118,7 +119,11 @@ sind beliebige Anordnungen möglich und das Gerät braucht keine zusätzliche Um
 | `submix` | 1..8 | Submix |
 | `return` | 1..4 | Return |
 | `output` | 1..16 | Output-Paar; **1 = Out 1/2 = MAIN** |
-| `qlink` | 0..15 | kommt mit Teil 2 (siehe `MATCHING.md`), Version 1 lehnt es ab |
+| `qlink` | 1..16 | Q-Link dieser Nummer aus dem `qlinkMode` der Seite |
+
+Ein Q-Link bringt Name, Wert, Farbe und Press (an/aus) selbst mit, `turn`, `display`, `label` und `color` gelten für ihn nicht.
+`press` und `hold` dürfen dort nur `none` (Press: wie auf der MPC), `gotoPage` oder `recStems` sein. Das Auffüllen durch
+`fallback` bleibt davon unberührt: ein fehlender Kanal zeigt weiter den Q-Link derselben Encoder-Position.
 
 Kein eigener Typ `master`: Die MPC führt ihre Outputs intern als Master-Tracks, `output 1` ist der
 Main-Ausgang. Kein `offset`: der Index steht direkt im Slot, Seiten sind frei mischbar.

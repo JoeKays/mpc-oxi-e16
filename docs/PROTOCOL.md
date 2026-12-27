@@ -93,6 +93,9 @@ sends at most about 60 messages per tick (the launcher queues 128) and repeats o
 lost message heals. `tests/test_mapped.lua` runs both real scripts against each other over a slow and lossy
 wire and checks every text that was ever drawn. Free encoders with a Q-Link fallback use the hybrid messages
 (CC 4 and the Q-Link CCs); their title line comes finished from the MPC.
+The same messages serve encoders with a chosen Q-Link (`source.type` `qlink`): the MPC script alone knows which
+Q-Link sits on which encoder (it binds and reads Q-Link n for channel k), the E16 sees no difference. After a mode
+change the Q-Links stay hidden until their names have changed, or for 0.8 s at most.
 
 ## Q-Link identity and order
 
