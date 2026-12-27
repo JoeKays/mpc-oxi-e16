@@ -12,6 +12,8 @@
 #include <vector>
 #include "../src/oxie16_trackmap.h"
 
+std::atomic<int> g_reg_ok{0}, g_reg_fail{0};      // OXIE16Meter.cpp has them
+
 class Meter : public mpc::Plugin
 {
 public:
@@ -37,7 +39,8 @@ struct InsBase { virtual ~InsBase() {} char pad[0x98] = {}; };
 struct InsSecond { virtual ~InsSecond() {} uint64_t pad[5] = {}; uint64_t plugin = 0; char tail[0x260] = {}; };
 struct InsertEffect : InsBase, InsSecond {};
 struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEffect*> slots; char tail[0x400] = {}; };
-struct Program { virtual ~Program() {} char pad[0x9b0] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
+struct Program { virtual ~Program() {} char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
+static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackHead { virtual ~TrackHead() {} char pad[0x810] = {}; };
@@ -64,10 +67,10 @@ static Program* programWith(AEffect* fx, size_t slot)
     return program;
 }
 
-static void call(int64_t page, int64_t* v)
+static void call(int64_t page, int64_t* v, int64_t cmd = 10)
 {
     memset(g_frame, 0, sizeof g_frame);
-    const int64_t args[5] = { 10, page, 0, 0, 0 };
+    const int64_t args[5] = { cmd, page, 0, 0, 0 };
     for (int i = 0; i < 5; ++i) lxWriteInt(g_frame, i, args[i]);
     if (oxie16_meter_vst(nullptr) != 5) { printf("cmd 10: refused\n"); _exit(1); }
     for (int i = 0; i < 5; ++i) lxReadInt(g_frame, i, &v[i]);
@@ -113,6 +116,23 @@ int main()
     }
     fx[2]->dispatcher(fx[2], 1, 0, 0, nullptr, 0.0f);    // effClose removes the instance
     if (snapshot(v) != 2) { printf("rows=%lld after effClose, expected 2\n", (long long)v[0]); return 1; }
+    // cmd 11: the outputs, also of a track without a meter, and live
+    Track* plain = new Track; plain->name = strdup("Plain"); plain->x = new TrackX; plain->x->owner = new Program;
+    static Track* volatile keep = plain; (void)keep;
+    auto routes = [&](int64_t& n) { int w = 0; do { call(-1, v, 11); usleep(10000); } while (v[0] == -1 && ++w < 6000); n = v[0]; };
+    auto out = [&](const char* name) -> int64_t { int64_t r = -1; for (int p = 0; p < 9; ++p) { call(p, v, 11); if (p < v[0] && rowIs(v, name)) r = v[1]; } return r; };
+    int64_t n = 0;
+    call(-1, v, 11); if (v[0] != -1) { printf("route scan is not asynchronous\n"); return 1; }
+    routes(n);
+    if (n != 3 || out("Plain") != 9 || out("Drum Track") != 9 || out("Submix 1") != 9) { printf("routes: %lld rows\n", (long long)n); return 1; }
+    const struct { int dest, sub; uint64_t bits; int64_t code; } want[] = { { 1, 0, 3, 1 }, { 1, 7, 3, 8 }, { 2, 1, 3, 10 }, { 2, 1, 1, 103 }, { 2, 1, 2, 104 }, { 0, 0, 3, 0 }, { 77, 0, 3, -1 } };
+    for (const auto& k : want)
+    {
+        Program* p = plain->x->owner; p->dest = k.dest; p->sub = k.sub; p->bits = k.bits;
+        if (out("Plain") != k.code) { printf("route %d/%d/%d is %lld\n", k.dest, k.sub, (int)k.bits, (long long)out("Plain")); return 1; }
+    }
+    plain->x->owner->dest = 1; plain->name = strdup("Renamed");
+    if (out("Renamed") != 1) { printf("renamed track lost\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

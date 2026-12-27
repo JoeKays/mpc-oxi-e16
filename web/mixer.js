@@ -115,14 +115,16 @@
     SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {}));
       k.title = 'Send ' + (i + 1); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
     sends.append(s.outBox);
-    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol);
+    s.to = h('div', { className: 'mx-to', title: 'Audio output. Change it on the MPC' });
+    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol, s.to);
     return s;
   }
   // Rename and delete: right click or a long press on the head of a track. The sum of the name on the screen goes along,
   // so that OXIE16.lua never touches another track.
   const bytes = (t) => new TextEncoder().encode(t), NAME_MAX = 40;
   function sum(name) { let n = 0; for (const b of bytes(name)) n = (n * 31 + b) % 16381; return n; }
-  function clean(t) { t = [...t.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim()]; while (bytes(t.join('')).length > NAME_MAX) t.pop(); return t.join('').trim(); }
+  const PLAIN = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };   // SetName of the MPC garbles everything that is not ASCII
+  function clean(t) { t = [...t.normalize('NFC').replace(/[äöüÄÖÜß]/g, (c) => PLAIN[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^ -~]/g, ' ').trim()]; while (bytes(t.join('')).length > NAME_MAX) t.pop(); return t.join('').trim(); }
   function edit(s, typing) {                                  // typing = false on a touch screen: no keyboard before it is wanted
     const d = $('mx-edit'), name = s.title;
     if (d.open || !name) return;
@@ -160,6 +162,7 @@
     for (const w of ['pointerup', 'pointercancel', 'pointerleave']) s.head.addEventListener(w, off);
     s.head.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
   }
+  const outText = (x) => (x == null ? '' : x === 0 ? 'Off' : x < 9 ? 'Sub ' + x : x < 25 ? `Out ${2 * x - 17},${2 * x - 16}` : 'Out ' + (x - 100));
   function flip(s, what) {
     const on = !s.on[what];
     s.on[what] = on; s.until[what] = performance.now() + 600;
@@ -292,6 +295,8 @@
       if (now >= chosen) s.el.classList.toggle('sel', mix.sel === id && id < 128);
       for (const w in AT) if (s.c[w].ptr === null && now >= s.c[w].until && s.c[w].x !== d[AT[w]]) show(s, w, d[AT[w]]);
       if (!(now < s.until.monitor)) s.midi = d[12] || null;
+      const to = /^(midi|cv)/i.test(type) ? '' : outText(d[13]);
+      if (s.to.textContent !== to) { s.to.textContent = to; s.to.setAttribute('aria-label', to && 'Output ' + to); }
       if (!(now < s.until.stem)) s.stem = stem;
       if (!(now < s.until.auto)) s.auto = d[11] == null ? -1 : d[11];
       [['mute', 1], ['solo', 2], ['arm', 4]].forEach(([w, bit]) => { if (!(now < s.until[w])) s.on[w] = !!(f & bit); s.b[w].hidden = !(f & bit * 8); });

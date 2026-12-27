@@ -19,6 +19,12 @@
 // Lua: oxie16_meter_vst(10, page, 0, 0, 0) -> (rows, id, nameHash1, nameHash2, valid)
 //   page 0 starts a scan and reports rows = -1 until it is finished; later pages read the result.
 //   The hashes are 32-bit FNV-1a and DJB2 of the track name.
+// Lua: oxie16_meter_vst(11, page, 0, 0, 0) -> (rows, output, nameHash1, nameHash2, valid)
+//   The audio output of every track, read-only, for tracks without a meter too. page -1 starts a scan and
+//   reports rows = -1 until it is finished. The other pages read the memory of that moment, so a new output
+//   shows without a scan; valid = 0: the track is gone, scan again.
+//   Program +0x610: int destination (1 submix, 2 outputs), int number, uint64 channels (1 left, 2 right).
+//   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -72,6 +78,7 @@ inline VstIntPtr dispatch(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntPtr
 // ---- safe access to host memory ----------------------------------------------------------------------
 constexpr uint64_t kNameOff = 0x58, kTrackX = 0x178, kXOwner = 0xa0, kTrackProgram = 0x3f0;
 constexpr uint64_t kSlotVec = 0xc0, kPluginOff = 0xd0, kProgramInserts = 0xa30;
+constexpr uint64_t kProgramRoute = 0x610;
 constexpr uint64_t kWindow = 0x1800;                    // how far behind an owner its Inserts* may lie
 constexpr size_t kChunk = 1u << 18;
 constexpr int kMaxRows = 48;                            // the Lua side rejects more
@@ -232,33 +239,14 @@ inline uint64_t allocSize(uint64_t obj)
     return 0;
 }
 
-struct Row { int64_t id = 0; std::string name; };       // empty name = track unknown
+// Track: name and pointers sit in a secondary base, so all its vtables count (readName filters)
+inline std::vector<uint64_t> vtTrack, vtInserts;
 
-inline void collect(std::vector<Row>& rows)
+// one pass over the heap collects all Track and Inserts objects; after readRegions()
+inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& inserts)
 {
-    // Track: name and pointers sit in a secondary base, so all its vtables count (readName filters)
-    static std::vector<uint64_t> vtTrack, vtInserts;
-    readRegions();
-
-    struct Inst { uint64_t plugin; int64_t id; };
-    std::vector<Inst> inst;
-    int live_total = 0, live_noid = 0, live_noresvd = 0;
-    for (Live& l : g_live)
-    {
-        const uint64_t ea = l.aeff.load(std::memory_order_relaxed);
-        if (!ea) continue;
-        ++live_total;
-        AEffect e{};
-        if (!vstPeek(&e, (const void*)(uintptr_t)ea, sizeof e) || !e.resvd2) { ++live_noresvd; continue; }
-        const int64_t lid = l.id.load(std::memory_order_relaxed);
-        if (!lid) ++live_noid;
-        inst.push_back({ (uint64_t)e.resvd2, lid });
-    }
-
-    // one pass over the heap collects all Track and Inserts objects
     void* mem = mmap(nullptr, kChunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    std::vector<uint64_t> tracks, inserts;
-    if (mem != MAP_FAILED && !inst.empty())
+    if (mem != MAP_FAILED)
     {
         unsigned char* buf = (unsigned char*)mem;
         if (vtTrack.empty()) vtTrack = findVtables("5Track", buf);
@@ -288,6 +276,31 @@ inline void collect(std::vector<Row>& rows)
             }
     }
     if (mem != MAP_FAILED) munmap(mem, kChunk);
+}
+
+struct Row { int64_t id = 0; std::string name; };       // empty name = track unknown
+
+inline void collect(std::vector<Row>& rows)
+{
+    readRegions();
+
+    struct Inst { uint64_t plugin; int64_t id; };
+    std::vector<Inst> inst;
+    int live_total = 0, live_noid = 0, live_noresvd = 0;
+    for (Live& l : g_live)
+    {
+        const uint64_t ea = l.aeff.load(std::memory_order_relaxed);
+        if (!ea) continue;
+        ++live_total;
+        AEffect e{};
+        if (!vstPeek(&e, (const void*)(uintptr_t)ea, sizeof e) || !e.resvd2) { ++live_noresvd; continue; }
+        const int64_t lid = l.id.load(std::memory_order_relaxed);
+        if (!lid) ++live_noid;
+        inst.push_back({ (uint64_t)e.resvd2, lid });
+    }
+
+    std::vector<uint64_t> tracks, inserts;
+    if (!inst.empty()) findObjects(tracks, inserts);
 
     // the Inserts objects that hold one of our instances
     struct Held { uint64_t obj; std::vector<std::pair<int64_t, int>> ids; };   // id, insert slot
@@ -371,6 +384,41 @@ inline void collect(std::vector<Row>& rows)
     }
 }
 
+// ---- audio outputs -----------------------------------------------------------------------------------
+struct RouteTrack { uint64_t track, vt; };
+
+inline uint64_t programOf(uint64_t track)
+{
+    const uint64_t x = peek(track + kTrackX), owner = x ? peek(x + kXOwner) : 0;
+    if (owner && !(owner & 7) && isProgram(owner)) return owner;
+    const uint64_t strip = peek(track + kTrackProgram);
+    return strip && !(strip & 7) && isProgram(strip) ? strip : 0;
+}
+
+inline bool readRoute(uint64_t prog, int64_t& out)
+{
+    struct { int32_t dest, sub; uint64_t bits; } r = {};
+    if (!prog || !vstPeek(&r, (const void*)(uintptr_t)(prog + kProgramRoute), sizeof r)) return false;
+    if (r.dest < 0 || r.dest > 8 || r.sub < 0 || r.sub > 31) return false;      // another layout
+    out = 0;
+    if (r.dest == 1 && r.sub < 8) out = r.sub + 1;
+    else if (r.dest == 2 && r.sub < 16)
+        out = (r.bits & 3) == 3 ? r.sub + 9 : r.bits & 1 ? r.sub * 2 + 101 : r.bits & 2 ? r.sub * 2 + 102 : 0;
+    return true;
+}
+
+inline void collectRoutes(std::vector<RouteTrack>& rows)
+{
+    readRegions();
+    std::vector<uint64_t> tracks, inserts;
+    findObjects(tracks, inserts);
+    rows.clear();
+    std::string name;
+    int64_t out = 0;
+    for (const uint64_t t : tracks)
+        if (rows.size() < 400 && readName(t, name) && readRoute(programOf(t), out)) rows.push_back({ t, peek(t) });
+}
+
 // ---- worker ------------------------------------------------------------------------------------------
 // The scan walks the whole heap, far too long for the script thread (the MPC UI stalls).
 // state: 0 idle, 1 scanning, 2 result waiting in `scanned`.
@@ -397,6 +445,62 @@ inline void work()
     state.store(2, std::memory_order_release);
 }
 
+inline std::atomic<int> routeState{0};                  // like `state`; only one of the two scans at a time
+inline std::vector<RouteTrack> scannedRoutes, g_routes;
+
+inline void workRoutes()
+{
+    sched_param sp{};
+    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+    collectRoutes(scannedRoutes);
+    routeState.store(2, std::memory_order_release);
+}
+
+inline void hashes(const std::string& name, int64_t* vals)
+{
+    uint32_t a = 2166136261u, b = 5381u;
+    for (unsigned char c : name)
+    {
+        a = (a ^ c) * 16777619u;
+        b = b * 33u + c;
+    }
+    vals[2] = a; vals[3] = b;
+}
+
+// vals: rows, output, hash1, hash2, valid
+inline void readRoutes(int page, int64_t* vals)
+{
+    vals[1] = vals[2] = vals[3] = vals[4] = 0;
+    if (page < 0)
+    {
+        const int now = routeState.load(std::memory_order_acquire);
+        if (now != 2)
+        {
+            if (now == 0 && state.load(std::memory_order_acquire) != 1)
+            {
+                pin();
+                routeState.store(1);
+                try { std::thread(workRoutes).detach(); } catch (...) { routeState.store(0); }
+            }
+            vals[0] = -1;
+            return;
+        }
+        g_routes.swap(scannedRoutes);
+        routeState.store(0);
+    }
+    vals[0] = (int64_t)g_routes.size();
+    if (page < 0 || page >= (int)g_routes.size()) return;
+    const RouteTrack& r = g_routes[page];
+    char s[129] = {};
+    const uint64_t np = peek(r.track) == r.vt ? peek(r.track + kNameOff) : 0;
+    size_t want = 128;
+    while (np && want >= 16 && !vstPeek(s, (const void*)(uintptr_t)np, want)) want /= 2;
+    if (!s[0] || strnlen(s, 128) >= 128 || !readRoute(programOf(r.track), vals[1])) return;
+    hashes(s, vals);
+    vals[4] = 1;
+}
+
 // vals: rows, id, hash1, hash2, valid
 inline void read(int page, int64_t* vals)
 {
@@ -406,7 +510,7 @@ inline void read(int page, int64_t* vals)
         const int now = state.load(std::memory_order_acquire);
         if (now != 2)
         {
-            if (now == 0)
+            if (now == 0 && routeState.load(std::memory_order_acquire) != 1)
             {
                 pin();
                 state.store(1);
@@ -421,14 +525,8 @@ inline void read(int page, int64_t* vals)
     const int count = (int)g_rows.size();
     vals[0] = count;
     if (page < 0 || page >= count) return;
-    uint32_t a = 2166136261u, b = 5381u;
-    for (unsigned char c : g_rows[page].name)
-    {
-        a = (a ^ c) * 16777619u;
-        b = b * 33u + c;
-    }
     vals[1] = g_rows[page].id;
-    if (!g_rows[page].name.empty()) { vals[2] = a; vals[3] = b; vals[4] = 1; }
+    if (!g_rows[page].name.empty()) { hashes(g_rows[page].name, vals); vals[4] = 1; }
 }
 
 inline const std::string& nameForId(int64_t id)
@@ -466,8 +564,9 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd != 10 || !lxReadInt(func, 1, &page)) return 0;
-    trackmap::read((int)page, vals);
+    if (!lxReadInt(func, 0, &cmd) || (cmd != 10 && cmd != 11) || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd == 11) trackmap::readRoutes((int)page, vals);
+    else trackmap::read((int)page, vals);
     for (int i = 0; i < kN; ++i)
         if (!lxWriteInt(func, i, vals[i])) return 0;
     return kN;

@@ -374,9 +374,23 @@ end)
 H.test("the mixer of the web page: all channels, with and without an E16", function()
   local pic, todo, sides
   local stem, busy, outs, armed = 0, 0, 0, {}
-  local tpl
+  local tpl, tpl2, ch
   local blocks = 0
+  local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
+    if sym == "oxie16_meter_vst" then return function(cmd, page)
+      if cmd ~= 11 then return 0, 0, 0, 0, 0 end
+      if page < 0 then
+        if waiting == 0 then scans, waiting = scans + 1, 3 return -1, 0, 0, 0, 0 end
+        waiting = waiting - 1
+        return waiting > 0 and -1 or #routes, 0, 0, 0, 0
+      end
+      local r = routes[page + 1]
+      if not r or not r[1] then return #routes, 0, 0, 0, 0 end
+      local a, b = 2166136261, 5381
+      for i = 1, #r[1] do local c = r[1]:byte(i); a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff end
+      return #routes, r[2], a, b, 1
+    end end
     if sym == "oxie16_meter_read" then return function()
       blocks = blocks + 1
       local v = { 0x4F584D31, 1, sides and 7 or 0, blocks, 1000000, sides and 4 or -1, sides or 0 }
@@ -392,7 +406,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
   end
   for _, gone in ipairs({ false, true }) do
-    sides = nil
+    sides = nil; routes, scans, waiting = { { "Track 1", 1 }, { "Track 2", 9 }, { "Track 7", 2 }, { "Track 7", 3 } }, 0, 0
     local w = pair({ ntracks = 20, lib = lib, default = true })
     local m, E = w.m, w.m.env.mpc
     for i = 0, 19 do m.tracks[i].RecArm = { value = false } end
@@ -468,6 +482,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       w.S.newTrack("Plugin"); run(40); H.eq(pic.mix.say[2], "There is no Plugin template yet, save one in the mixer."); H.eq(w.S.web.mix.made, nil, "no empty track")
       cur.value = 2; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
     end
+    tpl2 = function(go)
+      local function run(n) for _ = 1, n // 40 do go(40) end end
+      run(800)
+      H.eq(ch(0)[14], 1, "Sub 1"); H.eq(ch(6)[14], nil, "two of one name: nothing is said")
+      local n = scans
+      routes[1][2] = 10; run(400); H.eq(ch(0)[14], 10, "a new output shows"); H.eq(scans, n, "without a scan")
+      routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")
+    end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
     E.controlSurface.record = { Press = function() held = held + 1; E.sequencer.RecordState.value = 1 - E.sequencer.RecordState.value end, Release = function() held = held - 1 end }
     for _, n in ipairs({ "Play", "PlayStart", "Stop" }) do E.sequencer[n] = function(...) assert(select("#", ...) == 0); went = n end end
@@ -484,13 +506,13 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       todo = b
     end
     local function go(n, ...) make({ 1, 0, 8 }, ...); run(n) end
-    local function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(4 * i - 3, 4 * i) end end end
+    function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(4 * i - 3, 4 * i) end end end
     run(400); H.eq(w.S.web.mix.done, nil, "nobody asked: nothing is read"); H.eq(pic.mix, nil)
     go(100); go(60)
     H.eq(#pic.mix.ch, 20 + 8 + 4 + 16, "every channel once"); H.eq(pic.mix.done, true); H.eq(pic.mix.sel, 2, "the selected one")
     local ids = {}; for _, c in ipairs(pic.mix.ch) do ids[#ids + 1] = c[1] end
     H.eq(table.concat(ids, " ", 19, 22), "18 19 128 129", "in order"); H.eq(#pic.mix.u, 192, "two meters each"); H.eq(select(2, ch(4)), "----", "no insert, no meter")
-    tpl(go); H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
+    tpl(go); tpl2(go); H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
     H.eq(ch(136)[7], -1, "a return has no sends"); H.eq(ch(140)[2], "Out 1/2")
     go(4, { 2, 4, 4000 }, { 3, 4, 0 }, { 6, 4, 16383 })
     H.almost(m.tracks[4].Volume.value, 4000 / 16383, "volume set", 1e-6); H.eq(m.tracks[4].Pan.value, 0, "pan"); H.eq(m.tracks[4].Send3.value, 1, "send 3"); H.eq(m.tracks[4].lastsend3, 1, "through the setter")

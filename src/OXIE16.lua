@@ -3290,6 +3290,51 @@ do
     end
     if c.midi[1] == "null" then c.midi = nil end           -- a firmware without it
   end
+  -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
+  -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
+  X.o = { map = {}, new = {}, n = 0, k = 0, last = -1e9 }
+  function X.outs()
+    local o = X.o
+    if o.off then return end
+    if not o.fn then
+      local T = S.tmi
+      if not (T and T.loadNameMap) then return end
+      o.fn = T.loadNameMap()
+      if not o.fn then o.off = true return end
+    end
+    local function call(page)
+      local ok, r = pcall(function() return { o.fn(11, page, 0, 0, 0) } end)
+      if ok and #r == 5 then return r end
+      o.off, o.map = true, {}
+      log("mixer: the meter plugin does not know the outputs (older version?)")
+    end
+    if o.scan or o.due and tick >= math.max(o.due, o.last + 250) then
+      if o.scan and tick % 5 ~= 0 then return end
+      if not o.scan then o.due, o.last = nil, tick end
+      local r = call(-1)
+      if not r then return end
+      o.scan = r[1] < 0
+      if not o.scan then
+        o.n, o.k, o.new = r[1], 0, {}
+        if o.n ~= o.said then o.said = o.n; log("mixer: outputs of " .. o.n .. " channels found") end
+      end
+      return
+    end
+    for _ = 1, math.min(4, o.n) do
+      local r = call(o.k)
+      if not r then return end
+      if r[5] == 1 then
+        local key = string.format("%d:%d", r[3], r[4])
+        if o.new[key] and o.new[key] ~= r[2] then o.new[key] = -1 else o.new[key] = r[2] end   -- two of one name: say nothing
+      else o.due = o.due or tick + 25 end
+      o.k = o.k + 1
+      if o.k >= o.n then
+        for key, x in pairs(o.new) do if x < 0 then o.new[key] = nil end end
+        o.map, o.new, o.k = o.new, {}, 0
+        return
+      end
+    end
+  end
   local function look(id, all)                             -- read one channel; false = there is none
     local o = strip(id)
     local raw = o and get(o, "Name")
@@ -3306,12 +3351,14 @@ do
       local ok, col = callm(mpc.tracks, "GetTrackColour", name)
       if not ok or type(col) ~= "number" then col = get(o, "Colour") end
       c.colour = type(col) == "number" and math.floor(col) & 0xFFFFFF or 0
+      c.key = nil
       c.type, c.raw, c.auto = tostring(get(o, "Type") or ""), raw, -1
       if (X.miss or 0) < 8 then                            -- not every firmware may have it
         local okA, a = callm(mpc.tracks, "GetAutomationFilterType", raw)
         for i, n in ipairs(AUTO) do if okA and tostring(a) == n then c.auto = i - 1 end end
         if id < 128 then X.miss = c.auto < 0 and (X.miss or 0) + 1 or -1e9 end
       end
+      if name ~= c.name then X.o.due = X.o.due or tick + 25 end   -- a new one: where does it go? See X.outs
       c.midi = nil                                         -- MIDI monitor and routing: tracks that are no audio tracks
       if id < 128 then
         local okI, audio = callm(mpc.tracks, "IsTrackAudio", raw)
@@ -3328,7 +3375,10 @@ do
     c.mute = m == true or m == 1
     local f = (c.mute and 1 or 0) + ((s == true or s == 1) and 2 or 0) + ((a == true or a == 1) and 4 or 0)
       + (m ~= nil and 8 or 0) + (s ~= nil and 16 or 0) + (a ~= nil and 32 or 0)
-    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]" or "") .. "]"
+    if not c.key and S.tmi and S.tmi.nameHash then c.key = string.format("%d:%d", S.tmi.nameHash(raw)) end
+    local out = id < 140 and X.o.map[c.key]
+    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]" or out and ",null" or "")
+      .. (out and "," .. out or "") .. "]"
     return true
   end
   local function sorted()
@@ -3491,6 +3541,7 @@ do
       X.sel = X.current()
     end
     if X.pop then return end                               -- a window is open on the MPC: hands off (LIMITATIONS L8)
+    X.outs()
     if not X.done or tick % 2 == 1 then                    -- are there new ones?
       for _ = 1, 6 do
         local id = X.find
