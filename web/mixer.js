@@ -301,7 +301,7 @@
       groups();
     }
     canSet = mix.out === 1;
-    names = Object.fromEntries(mix.ch.filter((c) => c[0] > 127 && (c[0] < 136 || c[0] > 139)).map((c) => [c[0], c[1].replace(/^Submix (?=\d+$)/, 'Sub ')]));
+    names = Object.fromEntries(mix.ch.filter((c) => c[0] > 127 && (c[0] < 136 || c[0] > 139)).map((c) => [c[0], c[1].replace(/^Submix (?=\d+$)/, 'Sub ').replace(/^USB\s+Out(put)?s?\s+(?=\d)/i, 'USB ')]));
     namesSig = JSON.stringify(names) + canSet;
     mix.ch.forEach((d, i) => {
       const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
