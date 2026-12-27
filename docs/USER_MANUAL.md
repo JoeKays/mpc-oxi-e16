@@ -286,6 +286,10 @@ output-strip mutes):
 
 ### The OXIE16 Meter insert (track, submix and return VU)
 
+Its page has two switches. **Arm Track** (on for new inserts): switched off, the stem recorder leaves this channel out.
+**Record Stems** starts and stops the stem recorder for all armed channels and is on in every insert while it runs. The
+browser mixer has buttons for both.
+
 The levels come from the OXIE16 Meter, a small VST2 insert plugin
 shipped prebuilt in the release zip's `meter-insert/` folder (its
 README covers the two install ways). The plugin is a pass-through:

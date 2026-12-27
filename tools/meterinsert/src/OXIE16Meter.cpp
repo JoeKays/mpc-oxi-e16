@@ -40,9 +40,11 @@
 #include "mpc_plugin.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 #ifdef __linux__
@@ -55,6 +57,7 @@
 // ---------------------------------------------------------------------------
 
 std::atomic<int> g_reg_ok{0}, g_reg_fail{0};
+class OXIE16Meter;
 
 namespace {
 
@@ -68,10 +71,21 @@ struct MeterRec
     std::atomic<int64_t> peak;    // max |L/R| sample x1e6 since the last read
     std::atomic<int64_t> left, right;   // the same for each side
     std::atomic<int64_t> slot;    // track index assigned by the Lua side, -1 = unknown
+    std::atomic<int> armed;       // the parameter "Arm Track": the stem recorder takes this instance
+    OXIE16Meter* owner;           // to set the parameters from Lua; only under g_owner_lock
 };
 
 MeterRec g_meter[kMaxMeterInstances];
 std::atomic<int64_t> g_meter_next_id{1};
+std::mutex g_owner_lock;          // never taken by the audio thread
+// Parameter 0 is nudged by the host on every prepare, so "Record Stems" must not be the first.
+constexpr int kArm = 0, kRun = 1;
+
+// "Record Stems" was switched by hand: 1 = stop, 2 = start. The Lua script fetches it and
+// starts or stops the recorder, so the E16 and the mixer page know about it too.
+std::atomic<int> g_run_req{0};
+std::atomic<int64_t> g_run_at{0};
+int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 MeterRec* meter_register()
 {
@@ -85,6 +99,7 @@ MeterRec* meter_register()
             r.left.store(0, std::memory_order_relaxed);
             r.right.store(0, std::memory_order_relaxed);
             r.slot.store(-1, std::memory_order_relaxed);
+            r.armed.store(1, std::memory_order_relaxed);
             g_reg_ok.fetch_add(1);
             return &r;
         }
@@ -92,6 +107,7 @@ MeterRec* meter_register()
     g_reg_fail.fetch_add(1);
     return nullptr;
 }
+
 
 }   // namespace
 
@@ -127,7 +143,17 @@ public:
 
     OXIE16Meter() : mpc::Plugin(makeInfo())
     {
+        for (mpc::Param p : { mpc::boolParam("stem", "Arm Track", true), mpc::boolParam("run", "Record Stems", false) })
+        {
+            p.automatable = false;                       // nothing for an automation lane
+            addParam(p);
+        }
         m_rec = meter_register();
+        if (m_rec != nullptr)
+        {
+            const std::lock_guard<std::mutex> hold(g_owner_lock);
+            m_rec->owner = this;
+        }
         // Program 0 doubles as the marker for the Lua preset-name scan
         // (GetPluginPresetName must find a unique name on a metered track).
         addProgram("OXIE16 Meter", {});
@@ -139,6 +165,10 @@ public:
     {
         if (m_rec != nullptr)
         {
+            {
+                const std::lock_guard<std::mutex> hold(g_owner_lock);
+                m_rec->owner = nullptr;
+            }
 #ifdef __linux__
             stem::on_destroy((int)(m_rec - g_meter));
 #endif
@@ -146,6 +176,27 @@ public:
             m_rec->id.store(0, std::memory_order_relaxed);   // free the registry slot
             m_rec = nullptr;
         }
+    }
+
+    void parameterChanged(int index, float plain) override
+    {
+        if (index == kArm && m_rec != nullptr) m_rec->armed.store(plain >= 0.5f, std::memory_order_relaxed);
+        // not what a project or a preset brings along: see loadExtraState
+        if (index == kRun && !m_following && now_ms() - m_born > 3000)
+        {
+            g_run_at.store(now_ms(), std::memory_order_relaxed);
+            g_run_req.store(plain >= 0.5f ? 2 : 1, std::memory_order_release);
+        }
+    }
+
+    // A parameter follows the mixer page or the recorder. The host hears of it in process().
+    void follow(int index, bool on)
+    {
+        if (getBool(index) == on) return;
+        m_following = true;
+        set(index, on ? 1.0f : 0.0f);
+        m_following = false;
+        m_tell.fetch_or(1 << index);
     }
 
     int64_t regId() const { return m_rec ? m_rec->id.load(std::memory_order_relaxed) : 0; }
@@ -168,6 +219,10 @@ public:
             
 
 
+
+            if (const int tell = m_tell.exchange(0))
+                for (int i = 0; i < numParams(); ++i)
+                    if (tell >> i & 1) notifyHostParameterChanged(i);
 
             // Preset marker: "Meter 1".."Meter 16" (program 0 = neutral).
             // Polled every block so the host switching presets at any time is
@@ -216,6 +271,9 @@ private:
             ;
     }
     MeterRec* m_rec = nullptr;
+    std::atomic<bool> m_following{false};
+    std::atomic<int> m_tell{0};
+    const int64_t m_born = now_ms();
     int m_stagedProgram = -1;   // from loadExtraState (UI thread), swapped in reset()
 public:
     // The program index rides in the chunk so a "Meter N" marker survives a
@@ -230,6 +288,7 @@ public:
     }
     void loadExtraState(const uint8_t* data, size_t size) override
     {
+        g_run_req.store(0);                              // "Record Stems" as it was when the project was saved: no reason to start
         if (size < 4) return;
         uint32_t v = (uint32_t)data[0] | ((uint32_t)data[1] << 8)
                    | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
@@ -242,6 +301,40 @@ public:
         m_stagedProgram = -1;
     }
 };
+
+#ifdef __linux__
+namespace {
+
+// The switch "Arm Track" of one instance, from the Lua side. The value goes into the
+// parameter, so the MPC shows it and saves it with the project.
+void meter_arm(int64_t id, bool on)
+{
+    const std::lock_guard<std::mutex> hold(g_owner_lock);
+    for (MeterRec& r : g_meter)
+        if (id != 0 && r.id.load(std::memory_order_relaxed) == id && r.owner != nullptr) r.owner->follow(kArm, on);
+}
+
+// Called with every read: hands on what was switched by hand, otherwise "Record Stems"
+// of every instance shows whether the recorder runs.
+int meter_run()
+{
+    const int st = stem::state_agg();
+    const bool runs = st == stem::ARMED || st == stem::REC;
+    const int req = g_run_req.load(std::memory_order_acquire);
+    if (req != 0)
+    {
+        if (now_ms() - g_run_at.load(std::memory_order_relaxed) < 100) return 0;   // a project load takes it back, see loadExtraState
+        g_run_req.store(0);
+        if ((req == 2) != runs) return req;
+    }
+    const std::lock_guard<std::mutex> hold(g_owner_lock);
+    for (MeterRec& r : g_meter)
+        if (r.owner != nullptr) r.owner->follow(kRun, runs);
+    return 0;
+}
+
+}   // namespace
+#endif
 
 #ifdef __linux__
 OXIE16_TRACKMAP_ENTRY(OXIE16Meter)
@@ -379,7 +472,9 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     //   [0] magic, [1] instance count,
     //   then per instance i: id, blocks, peak (x1e6, max-since-last-read),
     //   assigned slot (-1 unknown), sides: 1 << 48 | left << 24 | right
-    //   (x1e6, at most 24 bits; older builds: always 0).
+    //   (x1e6, at most 24 bits; older builds: always 0). 1 << 49 = there is a
+    //   "Arm Track" switch, 1 << 50 = it is on. 1 << 51 / 1 << 52, once: "Record
+    //   Stems" was switched off / on by hand on some instance.
     constexpr int kN = 2 + kMaxMeterInstances * 5;
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
@@ -393,6 +488,10 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     vals[0] = kMeterMagic;
     int count = 0;
     int w = 2;
+    int64_t run = 0;
+#ifdef __linux__
+    run = meter_run();
+#endif
     for (int i = 0; i < kMaxMeterInstances; ++i)
     {
         const int64_t id = g_meter[i].id.load(std::memory_order_relaxed);
@@ -405,7 +504,8 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
         {
             const int64_t top = (1 << 24) - 1;
             const int64_t l = g_meter[i].left.exchange(0, std::memory_order_relaxed), r = g_meter[i].right.exchange(0, std::memory_order_relaxed);
-            vals[w + 4] = (int64_t)1 << 48 | (l < top ? l : top) << 24 | (r < top ? r : top);
+            vals[w + 4] = (int64_t)(g_meter[i].armed.load(std::memory_order_relaxed) ? 7 : 3) << 48 | run << 51 | (l < top ? l : top) << 24 | (r < top ? r : top);
+            run = 0;
         }
         if (id != 0) ++count;
         w += 5;

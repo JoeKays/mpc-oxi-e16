@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -94,6 +94,8 @@
     if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC'; s.head.addEventListener('click', () => { for (const x of strips.values()) x.el.classList.toggle('sel', x === s); chosen = performance.now() + 800; Live.mix(OP.select, id, 0); }); }
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
+    s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Record this channel with the stem recorder (FLAC)' }, '\u25CF Stem'); s.keys.append(s.st); s.stem = '-';
+    s.st.addEventListener('click', () => { s.stem = s.stem === '1' ? '0' : '1'; s.until.stem = performance.now() + 900; marks(s); Live.mix(OP.stem, id, +s.stem); });
     s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
     s.mon = h('button', { type: 'button' }); s.f = {};
     s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
@@ -171,13 +173,31 @@
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
+    s.st.hidden = s.stem === '-'; s.st.disabled = rolling; s.st.className = 'mx-stem' + (s.stem !== '1' ? '' : rolling ? ' on rec' : ' on');
+    s.st.setAttribute('aria-pressed', String(s.stem === '1')); s.st.setAttribute('aria-label', 'Stem recording ' + s.title);
     s.a.hidden = s.auto < 0; s.a.className = 'mx-auto a' + s.auto; s.a.textContent = AUTO[s.auto] || '';
     s.a.setAttribute('aria-label', 'Automation ' + (AUTO[s.auto] || '') + ' ' + s.title);
   }
 
   // ---------------------------------------------------------------- a picture arrived
   let chosen = 0;                                             // until then our own choice counts, the MPC needs a moment
+  const FULL_DRIVE = 'writing failed. Is the drive full?';
+  const RECS = [                                              // the two recorders; fails = count of errors, a new one is said for a while
+    { key: 'stems', go: 5, bit: 2, name: 'Stems', fails: null, err: { 1: 'no channel with the OXIE16 Meter insert was found.', 2: 'the folder for recordings cannot be written.', 3: 'not enough memory.', 5: FULL_DRIVE, 6: 'the last recording is still being finished.', 8: 'no channel is switched on. Tap Stem on the channels to record.' } },
+    { key: 'master', go: 6, bit: 1, name: 'Master', fails: null, err: { 0: 'the meter add-in is missing or too old.', 1: 'no sound was played yet.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
+  ];
+  let failed = '', failedAt = 0;
+  let rolling = false;                                        // the stem recorder runs: no switching now
   function take(mix) {
+    rolling = !!(Live.data.rec & 2);
+    for (const r of RECS) {
+      const t = mix[r.key], b = $('mx-go').querySelector(`[data-go="${r.go}"]`), on = !!(Live.data.rec & r.bit);
+      b.hidden = !t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Record ' + r.name);
+      if (!t) continue;
+      b.textContent = on ? `\u25CF ${Math.floor(t[0] / 60)}:${String(t[0] % 60).padStart(2, '0')}` : r.name;
+      if (r.fails !== null && t[3] !== r.fails) { failed = r.name + ': ' + (r.err[t[2]] || 'the recorder does not answer (error ' + t[2] + ').'); failedAt = performance.now(); }
+      r.fails = t[3];
+    }
     for (const [x, on] of [[1, mix.play], [3, mix.rec], [4, mix.dub]]) {
       const b = $('mx-go').querySelector(`[data-go="${x}"]`);
       b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); b.setAttribute('aria-pressed', String(!!on));
@@ -198,7 +218,7 @@
       groups();
     }
     mix.ch.forEach((d, i) => {
-      const s = strips.get(d[0]), sig = d.join('|') + (mix.sel === d[0]);
+      const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
       s.meter.classList.toggle('mono', s.side[1].u === null);
       const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
@@ -217,6 +237,7 @@
       if (now >= chosen) s.el.classList.toggle('sel', mix.sel === id && id < 128);
       for (const w in AT) if (s.c[w].ptr === null && now >= s.c[w].until && s.c[w].x !== d[AT[w]]) show(s, w, d[AT[w]]);
       if (!(now < s.until.monitor)) s.midi = d[12] || null;
+      if (!(now < s.until.stem)) s.stem = stem;
       if (!(now < s.until.auto)) s.auto = d[11] == null ? -1 : d[11];
       [['mute', 1], ['solo', 2], ['arm', 4]].forEach(([w, bit]) => { if (!(now < s.until[w])) s.on[w] = !!(f & bit); s.b[w].hidden = !(f & bit * 8); });
       for (const w of SENDS) if (d[AT[w]] < 0) s.c[w].el.classList.add('none');
@@ -279,8 +300,10 @@
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && !mix && performance.now() - since > 4000;
     const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
       : old ? 'The MPC does not send mixer data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. The mixer waits until it is closed.' : mix ? '' : 'Reading the channels...';
-    if ($('mx-note').textContent !== text) $('mx-note').textContent = text;
-    $('mx-note').hidden = !text;
+    if (failed && performance.now() - failedAt > 10000) failed = '';
+    const say = text || failed;
+    if ($('mx-note').textContent !== say) $('mx-note').textContent = say;
+    $('mx-note').hidden = !say;
     $('mixer').classList.toggle('wait', !!text);
   }
   function update(what) {

@@ -6,6 +6,9 @@
 - **Mixer in the browser:** `http://<address of the MPC>:8616/#mixer`, made for tablets. Faders, stereo meters, pan, sends
   1-4, mute, solo, record arm, automation, MIDI monitor and MIDI ports for all tracks, submixes, returns and outputs, all on one page, with the transport buttons. A tap on the
   head of a track makes it the active one. Works with several fingers and without an E16. Guide: [docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+- **Choose the stems:** the OXIE16 Meter insert has a page with `Arm Track` (on for new inserts) and `Record Stems`, which starts and stops the
+  stem recorder and shows that it runs. Only armed channels are recorded. The mixer has the same buttons, and one for the
+  recorder of the outputs. Needs the new plugin.
 
 ### Changed
 - **OXIE16 Meter insert and meter add-in:** measure left and right separately. Copy the new plugin folder over the old one for stereo

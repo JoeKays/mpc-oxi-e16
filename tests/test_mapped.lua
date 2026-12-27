@@ -370,6 +370,7 @@ end)
 
 H.test("the mixer of the web page: all channels, with and without an E16", function()
   local pic, todo, sides
+  local stem, busy, outs, armed = 0, 0, 0, {}
   local blocks = 0
   local function lib(_, sym)
     if sym == "oxie16_meter_read" then return function()
@@ -377,6 +378,11 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       local v = { 0x4F584D31, 1, sides and 7 or 0, blocks, 1000000, sides and 4 or -1, sides or 0 }
       for i = 8, 242 do v[i] = (i - 3) % 5 == 3 and -1 or 0 end
       return table.unpack(v, 1, 242)
+    end end
+    if sym == "oxie16_rec" then return function(cmd) if cmd == 1 then outs = 1 elseif cmd == 2 then outs = 0 end return outs, 9, 0, 0, 0 end end
+    if sym == "oxie16_meter_rec" then return function(cmd, a, b)
+      if cmd == 3 then stem = b; armed[#armed + 1] = a elseif cmd == 1 then if stem == 9 then return 0, 0, 0, 0, 0, 8 end busy = 2 elseif cmd == 2 then busy = 0 end
+      return busy, 1, 65, 0, 0, 0
     end end
     if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
     if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
@@ -434,6 +440,16 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     -- the meters: left and right from the insert, before fader and pan; an older plugin gives one
     sides = 1 << 48 | 1000000 << 24 | 100000
     m.tracks[4].Volume.value, m.tracks[4].Pan.value = 10 ^ (-6 / 40), 0.5
+    go(90); H.eq(pic.mix.st, ("-"):rep(48), "a plugin without the switch: no button"); go(8, { 20, 4, 1 }); H.eq(#armed, 0)
+    sides = 7 << 48 | 1000000 << 24 | 100000; go(20); H.eq(pic.mix.st:sub(1, 6), "----1-", "armed for stems"); H.eq(#pic.mix.st, 48)
+    go(8, { 20, 4, 0 }, { 20, 5, 0 }); H.eq(armed[1], 7, "the instance of that track"); H.eq(#armed, 1, "a track without the insert has none"); H.eq(stem, 0, "switched off")
+    sides = 3 << 48 | 1000000 << 24 | 100000; go(20); H.eq(pic.mix.st:sub(5, 5), "0", "and the page shows it")
+    go(8, { 14, 0, 5 }); go(40, { 20, 4, 1 }); H.eq(#armed, 1, "not while it records"); H.eq(pic.rec, 2, "started from here"); H.eq(table.concat(pic.mix.stems, " "), "65 1 0 0", "seconds, channels, no error")
+    go(8, { 14, 0, 5 }); go(60); H.eq(pic.rec, 0, "and stopped")
+    sides = (7 | 2 << 3) << 48; run(1); sides = 7 << 48; go(20); H.eq(pic.rec, 2, "started in the plugin"); sides = (7 | 1 << 3) << 48; run(1); sides = 7 << 48; go(60); H.eq(pic.rec, 0, "stopped in the plugin")
+    go(8, { 14, 0, 6 }); go(40); H.eq(pic.rec, 1, "the outputs"); H.eq(table.concat(pic.mix.master, " "), "9 0 0 0"); go(8, { 14, 0, 6 }); go(60); H.eq(pic.rec, 0)
+    stem = 9; go(40, { 14, 0, 5 }); H.eq(pic.rec, 0); H.eq(pic.mix.stems[3], 8, "nothing is armed"); H.eq(pic.mix.stems[4], 1, "one failure"); armed, stem = {}, 0; w.S.stem.fails, w.S.stem.err = nil, nil
+    sides = 7 << 48 | 1000000 << 24 | 100000
     go(90); H.eq(select(2, ch(4)), "7f55", "left 0 dB, right -20 dB")
     m.tracks[4].Pan.value = 0; go(100); go(100); H.eq(select(2, ch(4)), "7f00", "panned to the left"); m.tracks[4].Pan.value = 0.5
     m.tracks[4].Mute.value = true; go(20); H.eq(select(2, ch(4)), "0000", "muted"); m.tracks[4].Mute.value = false

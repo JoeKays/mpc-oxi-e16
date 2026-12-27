@@ -13,9 +13,16 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **Pan:** drag sideways, a double tap centers.
 - **Record, Overdub, Stop, Play, Play Start** are in the bar on top. Play is green while the MPC plays, Record and
   Overdub are red while they are on and blink until the MPC plays.
+- **Stems** and **Master** in the same bar start and stop the two recorders and show how long they run. Stems writes one FLAC
+  file per channel, Master one per output pair. They do not start the MPC, press Play too. The files are in
+  `MPC Documents/Recordings`.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
+- **Stem** (channels with the OXIE16 Meter insert): red text means this channel is recorded by the stem recorder, which writes
+  one FLAC file per channel. New inserts are on. The button is solid red and locked while stems record. On the MPC it is the
+  switch `Arm Track` on the page of the plugin, saved with the project. `Record Stems` next to it starts and stops the recorder
+  for all armed channels, no matter in which insert you press it.
 - **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it you choose
   the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
 

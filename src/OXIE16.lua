@@ -3390,8 +3390,15 @@ do
       elseif x == 3 then                                   -- the button itself: it arms, and takes that back
         local ok, b = pcall(function() return mpc.controlSurface.record end)
         if ok and callm(b, "Press") then callm(b, "Release") else callm(mpc.sequencer, X.Record and "RecordOff" or "Record") end
-      elseif x == 4 then callm(mpc.sequencer, "Overdub") end
+      elseif x == 4 then callm(mpc.sequencer, "Overdub")
+      elseif x == 5 then S.stemToggle()
+      elseif x == 6 then S.recToggle() end
       X.playing()
+      return
+    end
+    if op == 20 then                                       -- stem recording of this channel: a switch in our own insert
+      local s = TVU.stem and TVU.stem[id]
+      if s and not S.stem.active then S.stemCall(3, s[1], x ~= 0 and 1 or 0) end
       return
     end
     if not X.ch[id] or popupOpen() then return end
@@ -3435,7 +3442,7 @@ do
     look(id, op > 11)
   end
   function X.json()                                        -- u = the meters, left and right, two hex digits each, -60..0 dBFS after the fader
-    local ch, u = {}, {}
+    local ch, u, st = {}, {}, {}
     local function hex(lv) return lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--" end
     for i, id in ipairs(sorted()) do
       local c = X.ch[id]
@@ -3446,10 +3453,12 @@ do
         local g, pan = c.mute and 0 or faderGain(math.max(0, c.v[1]) / FULL), c.v[2] < 0 and 0.5 or c.v[2] / FULL
         l, r = l * g * (r and math.min(1, 2 - 2 * pan) or 1), r and r * g * math.min(1, 2 * pan)
       end
-      ch[i], u[i] = c.json, hex(l) .. hex(r)
+      local sw = TVU.stem and TVU.stem[id]
+      ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
     end
-    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s"}', tostring(X.pop == true),
-      tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u))
+    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d]}', tostring(X.pop == true),
+      tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
+      S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0)
   end
   function W.json()
     local cells, qs = {}, {}
@@ -3613,9 +3622,8 @@ function S.recCall(cmd, a, b)
 end
 function S.recToggle(k)                              -- long press on VOL B output cell: record ALL outputs as FLAC
   local R = S.rec
-  if popupOpen() then return end
   local s = S.recCall(0, 0, 0)
-  if not s then return end
+  if not s then R.err, R.fails = 0, (R.fails or 0) + 1 return end
   if s[1] ~= 0 then
     if s[1] == 1 then
       log("recorder: STOP requested (all outputs)")
@@ -3629,11 +3637,12 @@ function S.recToggle(k)                              -- long press on VOL B outp
   local r = S.recCall(1, 0, -1)
   if not r then return end
   if r[1] == 1 then
-    R.active, R.cell, R.pair = true, k, nil
+    R.active, R.cell, R.pair, R.secs = true, k, nil, 0
     log("recorder: STARTED all output pairs as FLAC")
     for i = 12, 15 do if connected and S.bp() == 14 then sendName(i, S.recLabel(i) or "REC ") end end
     sendRecState()
   else
+    R.err, R.fails = r[5], (R.fails or 0) + 1
     log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
   end
 end
@@ -3642,7 +3651,9 @@ function S.recPoll()                                 -- twice a second: notice t
   if not R.active then return end
   local r = S.recCall(0, 0, 0)
   if not r then return end
+  R.secs = r[2]
   if r[1] == 0 then
+    if r[5] ~= 0 then R.err, R.fails = r[5], (R.fails or 0) + 1 end
     R.active, R.cell, R.pair = false, nil, nil
     sendRecState()
     log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
@@ -3792,8 +3803,9 @@ end
 -- fmt: 0 = float32 WAV (no clipping above 0 dBFS, recommended for pre-fader stems), 1 = 24-bit WAV, 2 = 24-bit FLAC
 S.stem = S.stem or { active = false, fmt = 2, fn = nil }
 S.stem.errs = { [1] = "no mapped meter instance", [2] = "cannot write to the target folder", [3] = "out of memory",
-  [4] = "thread start failed", [5] = "write error (disk full?)", [6] = "busy (still finalising)", [7] = "bad format" }
-function S.stemCall(cmd, mask, fmt)
+  [4] = "thread start failed", [5] = "write error (disk full?)", [6] = "busy (still finalising)", [7] = "bad format",
+  [8] = "no track is armed for stem recording" }
+function S.stemCall(cmd, mask, fmt)                    -- 0 status, 1 start, 2 stop, 3 arm (instance id, 1 or 0)
   local R = S.stem
   if not S.stemPath then log("stems: plugin path unknown yet (track meter registry not loaded)") return nil end
   if not R.fn then
@@ -3811,20 +3823,21 @@ function S.stemCall(cmd, mask, fmt)
   if type(r) ~= "table" or r[1] == nil or r[6] == MARK then log("stems: bridge call refused (no results)") return nil end
   return r                                            -- { state, n, secs, kib, gapframes, err }
 end
+function S.stemFail(err) S.stem.err, S.stem.fails = err, (S.stem.fails or 0) + 1 end   -- for the mixer of the web page
 function S.stemToggle()
   local R = S.stem
-  if popupOpen() then return end
   local s = S.stemCall(0, 0, 0)
-  if not s then return end
+  if not s then S.stemFail(1) return end
   if s[1] == 0 then
     local r = S.stemCall(1, 0, R.fmt)
     if not r then return end
     if r[1] == 1 or r[1] == 2 then
-      R.active = true
+      R.active, R.secs, R.count = true, 0, 0
       sendRecState()
-      log(string.format("stems: STARTED (%s), all mapped instances begin in the same host cycle",
+      log(string.format("stems: STARTED (%s), all armed tracks begin in the same host cycle",
         R.fmt == 0 and "float32 WAV" or (R.fmt == 1 and "24-bit WAV" or "24-bit FLAC")))
     else
+      S.stemFail(r[6])
       log(string.format("stems: start FAILED err=%s (%s)", tostring(r[6]), tostring(R.errs[r[6]] or "?")))
     end
   elseif s[1] == 1 or s[1] == 2 then
@@ -3840,8 +3853,10 @@ function S.stemPoll()                                 -- twice a second: report 
   if not R.active then return end
   local r = S.stemCall(0, 0, 0)
   if not r then return end
+  R.secs, R.count = r[3], r[2]
   if r[1] == 0 then
     R.active = false
+    if r[6] ~= 0 then S.stemFail(r[6]) end
     sendRecState()
     log(string.format("stems: FINISHED %d s, %d KiB, %d silence frames inserted (host skips/dropped blocks), err=%d%s",
       r[3], r[4], r[5], r[6], r[6] ~= 0 and (" (" .. tostring(R.errs[r[6]] or "?") .. ")") or ""))
@@ -4100,6 +4115,7 @@ function S.HandleTimer()
       end
       if p then
         local unmapped, msMap, slotById = 0, {}, {}
+        TVU.stem = {}                                      -- by channel: { instance, armed for stem recording }
         for i = 0, 47 do
           local id = p[3 + i * 5]
           if type(id) == "number" and id > 0 then
@@ -4118,8 +4134,11 @@ function S.HandleTimer()
             msMap[slot] = true
             local x = (db > 0) and pk or 0
             local lr = p[7 + i * 5]                          -- both sides, plugins before v1.8.0 have 0 here
-            if slot >= 0 and type(lr) == "number" and lr > 0 then
-              lr = math.floor(lr)
+            lr = type(lr) == "number" and math.floor(lr) or 0
+            local req = lr >> 51 & 3                         -- "Record Stems" was switched in the plugin: 1 off, 2 on
+            if req ~= 0 and (req == 2) ~= S.stem.active then S.stemToggle() end
+            if slot >= 0 and lr > 0 then
+              if lr >> 49 & 1 == 1 then TVU.stem[slot] = { id, lr >> 50 & 1 } end
               TVU.sides(slot, db > 0 and (lr >> 24 & 0xFFFFFF) / 1e6 or 0, db > 0 and (lr & 0xFFFFFF) / 1e6 or 0)
             end
             if slot >= 0 and slot <= 127 then            -- mapped pages reach past track 16

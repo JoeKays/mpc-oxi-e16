@@ -65,6 +65,10 @@ proven `out_nums(...) ? 16 : 0`):
     -- pages 1..rows-1 read the same result. The hashes are FNV-1a and DJB2,
     -- each 32-bit over the full track name.
 
+    local rec = package.loadlib(..., "oxie16_meter_rec")
+    -- the stem recorder, see the end of src/oxie16_stem.h. rec(3, id, on, 0, 0, 0) sets
+    -- the parameter "Arm Track" of one instance; instances switched off are not recorded.
+
 ## Automatic track mapping
 
 The standard VST2 API passes no track context to an insert, so the bridge

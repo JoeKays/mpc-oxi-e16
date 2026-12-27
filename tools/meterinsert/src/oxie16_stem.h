@@ -54,7 +54,7 @@ constexpr int      kGapSlots  = 64;
 
 enum State { IDLE = 0, ARMED = 1, REC = 2, DRAIN = 3 };
 enum Fmt   { F_FLOAT = 0, F_PCM24 = 1, F_FLAC = 2 };
-enum Err   { E_NONE = 0, E_NOINST = 1, E_FILE = 2, E_ALLOC = 3, E_THREAD = 4, E_WRITE = 5, E_BUSY = 6, E_FMT = 7 };
+enum Err   { E_NONE = 0, E_NOINST = 1, E_FILE = 2, E_ALLOC = 3, E_THREAD = 4, E_WRITE = 5, E_BUSY = 6, E_FMT = 7, E_NOARM = 8 };
 
 struct Gap { uint64_t at; uint64_t frames; };
 
@@ -481,7 +481,7 @@ inline void* writer_main(void*)
 }
 
 // ----------------------------------------------------------------- control thread
-struct Target { bool live; int64_t slot; int64_t id; };
+struct Target { bool live; int64_t slot; int64_t id; bool off = false; };   // off = "Arm Track" is off
 
 inline void sanitize(char* s)
 {
@@ -543,13 +543,15 @@ inline int start(const Target* t, int64_t mask, int fmt)
 
     const double secs = 8.0;                        // ring length; rate assumed <= 96 kHz
     int chosen[kMax], nc = 0;
+    bool off = false;
     for (int i = 0; i < kMax; ++i)
     {
         if (!t[i].live || t[i].slot < 0) continue;  // unmapped instances have no name: skipped
         if (mask != 0 && !((mask >> t[i].slot) & 1)) continue;
+        if (t[i].off) { off = true; continue; }
         chosen[nc++] = i;
     }
-    if (nc == 0) return E_NOINST;
+    if (nc == 0) return off ? E_NOARM : E_NOINST;
 
     char stamp[24];
     time_t tt = time(nullptr);
@@ -618,7 +620,7 @@ inline void stop()
 // ---------------------------------------------------------------------------
 // Lua bridge (include AFTER the lx* helpers and g_meter of OXIE16Meter.cpp):
 //   rec(cmd, mask, fmt, 0, 0, mark) -> state, n, secs, kib, gapframes, err      (6 integer slots)
-//   cmd 0 = status, 1 = start, 2 = stop;  mask: bit s = registry slot s (0 = all mapped);
+//   cmd 0 = status, 1 = start, 2 = stop, 3 = arm (mask = instance id, fmt = 1 on, 0 off);  mask: bit s = registry slot s (0 = all mapped);
 //   fmt 0 = float32 WAV, 1 = 24-bit WAV, 2 = 24-bit FLAC (slot 3 of the call; the mark in slot 6 is ignored here)
 //   state 0 idle, 1 armed, 2 recording, 3 finalising;  n = instances recording
 extern "C" MPC_EXPORT int oxie16_meter_rec(void* L)
@@ -630,6 +632,7 @@ extern "C" MPC_EXPORT int oxie16_meter_rec(void* L)
     for (int i = 0; i < kN; ++i)
         if (!lxReadInt(func, i, &a[i])) return 0;
 
+    if (a[0] == 3) meter_arm(a[1], a[2] != 0);
     if (a[0] == 1 || a[0] == 2)
     {
         if (a[0] == 1)
@@ -638,7 +641,7 @@ extern "C" MPC_EXPORT int oxie16_meter_rec(void* L)
             for (int i = 0; i < stem::kMax; ++i)
             {
                 const int64_t id = g_meter[i].id.load(std::memory_order_relaxed);
-                t[i] = { id != 0, g_meter[i].slot.load(std::memory_order_relaxed), id };
+                t[i] = { id != 0, g_meter[i].slot.load(std::memory_order_relaxed), id, g_meter[i].armed.load(std::memory_order_relaxed) == 0 };
             }
             const int e = stem::start(t, a[1], (int)a[2]);
             if (e != stem::E_NONE) stem::g_err.store(e);

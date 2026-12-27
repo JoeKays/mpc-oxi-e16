@@ -1,0 +1,13 @@
+{
+  "kit": "mpc-red",
+  "qlinkGroups": "rows",
+  "pages": [
+    {
+      "name": "STEMS",
+      "controls": [
+        { "param": "Arm Track", "widget": "switch" },
+        { "param": "Record Stems", "widget": "switch" }
+      ]
+    }
+  ]
+}

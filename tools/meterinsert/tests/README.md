@@ -28,4 +28,10 @@ OXIE16_STEM_DIR=/tmp/stem_out ./test_stem 0 /tmp/stem_out
 python3 ../src/verify_stem.py /tmp/stem_out 0
 ```
 
+`test_switches.cpp` checks the two parameters of the insert. It needs the framework of the SDK:
+
+```sh
+g++ -std=c++17 -pthread -I <sdk>/framework -o test_switches test_switches.cpp && ./test_switches
+```
+
 On Linux `g++ -std=c++17` works too (add `-pthread` for `test_stem`).

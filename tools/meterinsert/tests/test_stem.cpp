@@ -65,6 +65,12 @@ int main(int argc, char** argv)
     stem::Target tg[stem::kMax] = {};
     const int64_t slots[N] = {0, 1, 2, 3, 4, 5, 16, 24, 25, 26};
     for (int i = 0; i < N; ++i) tg[i] = { true, slots[i], 100 + i };
+    // switched off: left out; all switched off: an error of its own
+    stem::Target off[stem::kMax] = {};
+    off[0] = { true, 0, 1, true };
+    printf("all off: err=%d (8 expected)\n", stem::start(off, 0, fmt));
+    if (stem::start(off, 0, fmt) != stem::E_NOARM) return 1;
+    tg[N] = { true, 30, 200, true };
     while (g_cycle.load() < 300) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     int e = stem::start(tg, 0, fmt);
     printf("start err=%d (cycle %d)\n", e, g_cycle.load());
@@ -78,5 +84,6 @@ int main(int argc, char** argv)
         printf("  inst %d (%s): frames=%llu gapframes=%llu bytes=%llu\n", i, stem::g_inst[i].label, (unsigned long long)stem::g_inst[i].frames_done.load(),
                (unsigned long long)stem::g_inst[i].gapframes.load(), (unsigned long long)stem::g_inst[i].bytes.load()); }
     printf("final state=%d err=%d\n", stem::state_agg(), stem::g_err.load());
+    if (stem::g_inst[N].frames_done.load() != 0 || stem::g_inst[N].label[0]) { printf("FAIL: recorded although off\n"); return 1; }
     return 0;
 }
