@@ -19,6 +19,12 @@
 //     integer argument slots (the contract meter.c proved on the device); a
 //     refused call leaves mark where it was.
 //
+//   oxie16_live(dir, text, 0) -> dir, text, 1 if somebody watches (<dir>/watch exists), else 0
+//     Writes text to <dir>/live.json for the web server; "" writes nothing and only asks.
+//
+//   oxie16_web(program, dir, mark) -> program, dir, 0 = started, 3 = one is running already, else what went wrong
+//     Starts tools/web/oxie16web.c as a process of its own, without the add-ins of the MPC app.
+//
 // The reader is Sidekick's add-in inside the MPC app (LD_PRELOAD); it runs one
 // panel-cmd line per poll and remembers the highest seq it ran, so this
 // appends with seq = the highest seq in the file + 1: both writers stay
@@ -50,6 +56,10 @@ extern ssize read(int, void *, size);
 extern ssize write(int, const void *, size);
 extern int close(int);
 extern int rename(const char *, const char *);
+extern int access(const char *, int);
+extern int mkdir(const char *, unsigned);
+extern int waitpid(int, int *, int);
+extern int posix_spawn(int *, const char *, const void *, const void *, char *const[], char *const[]);
 
 #ifdef __linux__
 struct iov {
@@ -226,4 +236,55 @@ int oxie16_read(void *L) {
 		out[2 + i / 8] |= (long long)((unsigned long long)file[off + i] << (8 * (i % 8)));
 	for (int i = 1; i < READ_ARGS; i++) *(long long *)(void *)(func + 16 * (i + 1)) = out[i - 1];   // the tag stays the caller's
 	return READ_ARGS;
+}
+
+// The third argument's slot, where the result goes; 0 if the call is not (string, string, number).
+static long long *result(const void *L) {
+	struct state s;
+	struct value v;
+	u8 *func;
+	if (!peek(&s, L, sizeof s) || !peek(&func, s.ci, sizeof func) || s.top - func != 16 * 4) return 0;
+	if (!peek(&v, func + 16 * 3, sizeof v) || !IS_NUM(v.tt)) return 0;
+	return (long long *)(void *)(func + 16 * 3);
+}
+
+int oxie16_live(void *L) {
+	static u8 text[32768];
+	char tmp[256], dst[256], watch[256], dir[256];
+	size n;
+	const u8 *t = arg(L, 3, 2, &n);
+	long long *r = result(L);
+	if (!t || !r || n > sizeof text) return 0;
+	if (!path(L, 3, "/live.tmp", tmp) || !path(L, 3, "/live.json", dst) || !path(L, 3, "/watch", watch) || !path(L, 3, "", dir)) return 0;
+	if (n) {
+		if (!peek(text, t, n)) return 0;
+		int fd = creat(tmp, 0644);
+		if (fd < 0) {
+			mkdir(dir, 0755);
+			fd = creat(tmp, 0644);
+		}
+		if (fd >= 0) {
+			int ok = write(fd, text, n) == (ssize)n;
+			close(fd);
+			if (ok) rename(tmp, dst);
+		}
+	}
+	*r = access(watch, 0) == 0;
+	return 3;
+}
+
+int oxie16_web(void *L) {
+	char prog[256], dir[256];
+	size n;
+	const u8 *d = arg(L, 3, 2, &n);
+	long long *r = result(L);
+	if (!d || !r || n == 0 || n >= sizeof dir || !peek(dir, d, n) || !path(L, 3, "", prog)) return 0;
+	dir[n] = 0;
+	char *argv[] = {prog, "-d", dir, 0}, *env[] = {"PATH=/usr/bin:/bin", 0};   // no LD_PRELOAD
+	int pid = 0, st = 0;
+	int e = posix_spawn(&pid, prog, 0, 0, argv, env);
+	if (e) { *r = 1000 + e; return 3; }
+	// it detaches at once and this first process ends; if the app collects its children itself, waitpid fails and that is fine
+	*r = waitpid(pid, &st, 0) == pid ? (st & 0x7f ? 2000 + (st & 0x7f) : (st >> 8) & 255) : 0;
+	return 3;
 }

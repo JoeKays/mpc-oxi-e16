@@ -6,7 +6,8 @@
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
 #   3. the OXIE16 Meter add-in            -> /data/mpc-addins/oxie16-meter/
-#   4. the oxie16bridge.so (mode sync)    -> /data/mpc-addins/oxie16/
+#   4. the oxie16bridge.so (mode sync) and the editor's web server
+#                                          -> /data/mpc-addins/oxie16/
 #   5. the OXIE16 Meter VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
 #   7. one `systemctl restart acvs` at the very end

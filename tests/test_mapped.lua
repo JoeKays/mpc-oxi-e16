@@ -275,6 +275,47 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   w.page(16); run(80); H.eq(w.m.boundat(3), 3, "a built-in Q page is not rearranged"); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("the live view for the editor shows what the E16 shows", function()
+  local ql, watched, pic, n, started = {}, false, nil, 0, 0
+  for i = 0, 15 do ql[i] = MM.qlink({ name = i < 12 and "Param \"" .. string.char(65 + i) .. "\\" or "", text = i .. " %", pos = i * 8, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end
+  local function lib(_, sym)
+    if sym == "oxie16_live" then return function(d, s, m) assert(m == 0 and #s <= 32000); if s ~= "" then n = n + 1; pic = J.decode(s) end return d, s, watched and 1 or 0 end end
+    if sym == "oxie16_web" then return function(p, d) started = started + 1; return p, d, 0 end end
+  end
+  local w = pair({ ntracks = 12, qlinks = ql, lib = lib })
+  local mp = map(); mp.pages[#mp.pages + 1] = { id = "q", e16page = 2, title = "Q", qlinkMode = "track", slots = { { e16 = 4, source = { type = "qlink", index = 9 } }, slot(5, "track", 2, "volume") } }
+  w.load(mp); w.ticks(300)
+  H.eq(started, 1, "the server is started once"); H.eq(n, 0, "nobody looks: nothing is made")
+  watched = true; w.ticks(60)
+  local seen = {}
+  local function same(what)
+    H.eq(pic.page, w.e.pg, what .. ": page"); H.eq(pic.on, true, what .. ": connected")
+    for k = 0, 15 do
+      local c, e = pic.cells[k + 1], w.cell(k) or ""
+      seen[c.k] = true
+      if not c.m and not (c.k == "q" and w.e.pg == 0) then H.eq((c.l or ""):gsub("%s+$", ""), (e:gsub("%s+$", "")), what .. ": encoder " .. k + 1) end
+    end
+    if pic.map then
+      local t = pic.t
+      if pic.tk then local x = w.cell(pic.tk); t = t:gsub("\1", function() return (x:gsub("%s+$", "")) end) end
+      H.eq(t, w.title(), what .. ": title")
+    end
+  end
+  for _, p in ipairs({ 13, 9, 5, 6, 2, 14, 10, 1, 16, 11, 13 }) do w.page(p); w.ticks(260); same("page " .. p) end
+  H.eq(seen.ch and seen.q and seen.dark, true, "all kinds were there")
+  w.page(6); w.ticks(100); w.page(14); w.ticks(60); same("built-in after mapped, a second later")
+  H.eq(pic.q[1][1], "Param \"A\\", "the full Q-Link name"); H.eq(pic.q[3][2], "2 %", "its text"); H.eq(pic.q[13][1], "", "an unused one")
+  w.page(2); w.ticks(100); H.eq(pic.cells[5].q, 9, "which Q-Link is on the encoder"); H.eq(pic.cells[1].k, "dark", "nothing there")
+  w.page(13); w.ticks(100)
+  w.turn(1, 4); w.ticks(12); H.eq(pic.cells[2].m, 1, "a turn is marked"); H.eq(pic.tk, 1, "the title follows it"); same("turning")
+  w.ticks(80); H.eq(pic.cells[2].m, nil, "and over again"); same("after the turn")
+  w.turn(14, 4); w.ticks(12); H.eq(pic.page, 13); w.ticks(100)
+  w.push(2); w.ticks(80); H.eq(pic.cells[3].l, "MUTE", "mute"); same("muted")
+  local a = n; w.ticks(500); H.eq(n - a <= 14, true, "an idle mixer costs one picture a second, not ten: " .. n - a)
+  watched = false; w.ticks(30); a = n; w.ticks(200); H.eq(n, a, "nobody looks any more")
+  H.eq(w.errors(), nil, "no errors")
+end)
+
 H.test("the page picker shows the names of the mapping", function()
   local m = map(); m.pages[1].short = "VOL"; m.pages[4].short = "MIX 1"
   local w = pair(); w.ticks(60); w.load(m); w.ticks(60)

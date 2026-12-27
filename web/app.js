@@ -1,13 +1,13 @@
 // app.js -- the editor page. Rules and simulation live in core.js; this file only draws and edits.
 (function () {
   'use strict';
-  const C = window.Core, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping';
+  const C = window.Core, Live = window.Live, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping';
   const MIX = '\u0001';                                      // "the selected encoders differ"
 
   // ---------------------------------------------------------------- state
   let map = load();
   const sim = C.createSim();
-  const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, picker: false, tab: 'enc', dir: 'up',
+  const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, live: false, picker: false, tab: 'enc', dir: 'up',
     fill: { type: 'track', start: 1, param: 'volume' }, offset: 4 };
   const undo = [], redo = [];
   let editKey = null;
@@ -104,7 +104,7 @@
   }
 
   // ---------------------------------------------------------------- page picker: same places as on the E16
-  function openPage(n) { ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
+  function openPage(n) { ui.live = false; ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
   function renderPages() {
     $('pages').replaceChildren(h('h2', {}, 'Pages'), h('div', { className: 'picker' }, C.BUILTIN.map((name, i) => {
       const p = pageAt(i + 1), on = ui.pos === i + 1;
@@ -152,6 +152,7 @@
     el.addEventListener('pointercancel', stop);
     el.addEventListener('click', (ev) => {
       if (ui.picker) { openPage((3 - (e16 >> 2)) * 4 + (e16 & 3) + 1); return; }
+      if (ui.live) return;
       if (!ui.play) pick([e16], ev.ctrlKey || ev.metaKey || ev.shiftKey || ui.multi);
       else if (ev.detail === 0) action(e16, ev.shiftKey ? 'hold' : 'press');            // keyboard: Enter / Shift+Enter
     });
@@ -173,6 +174,7 @@
     if (r.goto) { const t = map.pages.find((x) => x.id === r.goto); if (t) openPage(t.e16page); }
   }
   function pick(list, add) {
+    if (ui.live) return;
     if (ui.play) { ui.play = false; }
     if (add) list.forEach((e) => (ui.sel.has(e) && ui.sel.size > 1 ? ui.sel.delete(e) : ui.sel.add(e)));
     else ui.sel = new Set(list);
@@ -185,19 +187,20 @@
     const p = cur();
     $('device').classList.toggle('play', ui.play);
     knobs.forEach((k, e16) => {
-      const slot = p && C.slotAt(p, e16), r = slot && C.resolve(map, p, slot), on = !ui.play && ui.sel.has(e16) && !!p;
+      const slot = p && C.slotAt(p, e16), r = slot && C.resolve(map, p, slot), on = !ui.play && !ui.live && ui.sel.has(e16) && !!p;
       k.el.classList.toggle('sel', on);
       k.el.setAttribute('aria-pressed', String(on));
       k.el.setAttribute('aria-label', `Encoder ${e16 + 1}: ${r ? `${C.TYPES[r.source.type].name} ${C.channelText(r.source)}${r.source.type === 'qlink' ? '' : ', ' + C.PARAMS[r.param]}` : 'not assigned'}`);
-      k.info.replaceChildren(...(!r ? [] : r.source.type === 'qlink' ? [h('b', {}, 'Q' + r.source.index), 'Q-LINK'] : [h('b', {}, C.abbrOf(map)[r.source.type] + C.channelNo(r.source)), PSHORT[r.param]]));
+      if (ui.live) k.info.replaceChildren(h('b', {}, k.live = Live.cell(e16).info)); else k.info.replaceChildren(...(!r ? [] : r.source.type === 'qlink' ? [h('b', {}, 'Q' + r.source.index), 'Q-LINK'] : [h('b', {}, C.abbrOf(map)[r.source.type] + C.channelNo(r.source)), PSHORT[r.param]]));
     });
     $('bar').replaceChildren(
-      h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => { ui.play = false; render(); }, { className: ui.play ? '' : 'on', ariaPressed: String(!ui.play) }),
-        btn('Try out', () => { ui.play = true; render(); }, { className: ui.play ? 'on' : '', ariaPressed: String(ui.play) })),
-      ui.play ? null : btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) }));
+      h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => mode('edit'), { className: ui.play || ui.live ? '' : 'on', ariaPressed: String(!ui.play && !ui.live) }),
+        btn('Try out', () => mode('play'), { className: ui.play ? 'on' : '', ariaPressed: String(ui.play) }),
+        btn('Live', () => mode('live'), { className: ui.live ? 'on' : '', ariaPressed: String(ui.live), title: 'What the E16 on the MPC shows right now' })),
+      ui.play || ui.live ? null : btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) }));
     $('shift').classList.toggle('on', ui.picker);
     $('shift').setAttribute('aria-pressed', String(ui.picker));
-    $('hint').textContent = ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
+    $('hint').textContent = ui.live ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
       : !p ? 'This page is not in the mapping and keeps its built-in function. You can reassign it in the settings.'
         : ui.play ? 'Scroll or drag up/down to turn, click to press, keep pressed for half a second to hold. The Shift key turns finely.'
           : 'Click selects an encoder, Ctrl+click several, the arrows whole rows and columns.';
@@ -239,7 +242,8 @@
   function paint() {
     const p = cur(), texts = Array(16).fill('');
     knobs.forEach((k, e16) => {
-      const c = p ? C.cell(map, p, sim, e16) : { text: '', leds: null };
+      const c = ui.live ? Live.cell(e16) : p ? C.cell(map, p, sim, e16) : { text: '', leds: null };
+      if (ui.live && c.info !== k.live) k.info.replaceChildren(h('b', {}, k.live = c.info));
       texts[(3 - (e16 >> 2)) * 4 + (e16 & 3)] = c.text;
       const key = c.leds ? c.leds.join(';') : '';
       if (key !== k.last || !k.painted) {
@@ -247,6 +251,7 @@
         k.leds.forEach((l, i) => { const v = c.leds && c.leds[i], lit = v && (v[0] || v[1] || v[2]); l.setAttribute('fill', lit ? `rgb(${v.join()})` : '#25292c'); });
       }
     });
+    if (ui.live) { drawOled(Live.title(), texts, -1, Live.align()); return; }
     const align = C.titleBar(map, p).align;
     for (const k of ['master', 'stems']) { const b = $('rec-' + k); if (b && b.checked !== sim.rec[k]) b.checked = sim.rec[k]; }
     const title = p ? C.title(map, p, sim) : C.BUILTIN[ui.pos - 1];
@@ -263,6 +268,7 @@
   }
 
   function renderProject() {
+    $('project').hidden = ui.live;
     const out = h('output', {}, String(sim.counts.track));
     $('project').replaceChildren(h('label', {}, 'Tracks in the test project', h('input', { type: 'range', min: 0, max: 32, value: sim.counts.track, oninput: (ev) => { sim.counts.track = +ev.target.value; out.textContent = ev.target.value; } }), out),
       h('label', {}, h('input', { type: 'checkbox', checked: sim.signal, onchange: (ev) => { sim.signal = ev.target.checked; } }), 'Meter signal'),
@@ -413,6 +419,7 @@
   }
   function renderInspector() {
     const p = cur();
+    if (ui.live) { $('inspector').replaceChildren(...liveTab()); liveList(); return; }
     if (!p && ui.tab === 'enc') ui.tab = 'page';
     $('inspector').replaceChildren(h('div', { className: 'tabs seg', role: 'group', ariaLabel: 'Section' }, [['enc', 'Encoder'], ['page', 'Page'], ['map', 'Mapping']].map(([k, t]) => btn(t, () => { ui.tab = k; renderInspector(); }, { className: ui.tab === k ? 'on' : '', ariaPressed: String(ui.tab === k), disabled: k === 'enc' && !p }))),
       ...(ui.tab === 'enc' ? encoderTab(p) : ui.tab === 'page' ? pageTab(p) : mapTab()).filter(Boolean));
@@ -432,7 +439,7 @@
   // Shift as on the E16: a tap opens the page picker, the next encoder opens its page. It stays on until then
   // (the E16 closes the picker after 4 s). Holding it with one finger and tapping an encoder works too.
   function buildShift() {
-    const b = $('shift'), set = (on) => { ui.picker = on; renderKnobs(); };
+    const b = $('shift'), set = (on) => { if (ui.live) return; ui.picker = on; renderKnobs(); };
     let d = null;
     b.addEventListener('pointerdown', (ev) => { if (ev.button) return; d = { was: ui.picker, t: performance.now() }; if (!ui.picker) set(true); });
     b.addEventListener('pointerup', () => { if (d && ui.picker && (d.was || performance.now() - d.t > 1000)) set(false); d = null; });
@@ -441,10 +448,50 @@
   }
 
   $('oled').addEventListener('click', () => {                 // the display leads to its title settings
+    if (ui.live) return;
     ui.tab = 'page'; renderInspector();
     const t = [...$('inspector').querySelectorAll('input')].find((e) => e.getAttribute('aria-label') === 'Title');
     if (t) { t.focus(); t.select(); }
   });
+
+  // ---------------------------------------------------------------- live: the picture comes from the MPC
+  function mode(m) {
+    ui.play = m === 'play'; ui.live = m === 'live'; ui.picker = false; editKey = null;
+    if (ui.live) { if (Live.status === 'off') { if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address); } if (Live.data) ui.pos = Live.data.page; }
+    else Live.close();
+    if (!ui.live && !cur() && ui.tab === 'enc') ui.tab = 'page';
+    render();
+  }
+  function liveHint() {
+    if (Live.status === 'off') return 'Enter the address of the MPC on the right to see here what the E16 shows.';
+    if (Live.status === 'connecting') return 'Looking for the MPC...';
+    if (Live.status === 'lost') return 'No data from the MPC. It is tried again all the time; a restarting MPC takes a moment.';
+    return Live.data.on ? 'Live from the MPC: turn the encoders on the E16 or change its page.' : 'The MPC answers, but it does not hear the E16.';
+  }
+  let rows = [];
+  function liveTab() {
+    const STATUS = { off: 'Not connected', connecting: 'Connecting...', on: 'Connected', lost: 'Connection lost' };
+    const addr = h('input', { type: 'text', ariaLabel: 'Address of the MPC', value: Live.address, placeholder: '192.168.1.20', onkeydown: (ev) => { if (ev.key === 'Enter') go(); } });
+    const go = () => { if (Live.connect(addr.value)) render(); else toast('This is not an address. It looks like 192.168.1.20 and is in the network settings of the MPC.'); };
+    rows = Array.from({ length: 16 }, () => [h('td', {}), h('td', {})]);
+    return [h('h2', {}, 'Live from the MPC'),
+      group('Connection', h('p', { id: 'live-status', role: 'status' }, STATUS[Live.status]),
+        Live.onMpc ? null : [field('MPC address', addr, btn('Connect', go)), h('p', { className: 'mut' }, 'Computer and MPC must be in the same network.')]),
+      group('Q-Links on the MPC now', h('p', { className: 'mut', id: 'live-mode' }), h('table', { className: 'ql' }, h('tbody', {}, rows.map((r, i) => h('tr', {}, h('th', { scope: 'row' }, String(i + 1)), r)))))];
+  }
+  function liveList() {
+    const q = Live.qlinks(), m = Live.mode(), put = (e, s) => { if (e && e.textContent !== s) e.textContent = s; };
+    put($('live-mode'), m ? 'Last mode opened from the E16: ' + m : 'Full names, as the MPC gives them.');
+    rows.forEach(([a, b], i) => { put(a, q[i] ? q[i][0] || '-' : ''); put(b, q[i] ? q[i][1] : ''); });
+  }
+  Live.listen((what) => {
+    if (!ui.live) return;
+    if (what === 'data') { liveList(); return; }
+    if (Live.data) ui.pos = Live.data.page;
+    if (document.activeElement && document.activeElement.getAttribute('aria-label') === 'Address of the MPC' && what === 'status') { renderKnobs(); return; }
+    renderPages(); renderKnobs(); renderInspector();
+  });
+  Live.detect();
 
   buildKnobs();
   buildShift();

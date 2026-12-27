@@ -1773,12 +1773,12 @@ function S.recLabel(i)                               -- the cell's label while i
   return nil
 end
 
-local function sendState()                           -- the current page, as CC value/name/colour/text
+local function sendState(a, b)                       -- the current page, as CC value/name/colour/text (cells a..b, default all)
   if isQ(cur) then sendQState() return end
   if pgd(cur).map then S.mp.enter() return end
   if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
   local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: a muted channel prints "MUTE", not its name
-  for i = 0, 15 do
+  for i = a or 0, b or 15 do
     sendVal(i, last[i] or 0)
     sendName(i, (isVol and S.recLabel(i)) or (isVol and mutd[i] and "MUTE") or names[i] or "    ")
     local c = cols[i] or DEFCOL
@@ -2313,12 +2313,20 @@ do
     if not lit and r.display ~= "none" then
       v.value, v.max = r.display == "db" and "\1 dB" or "\1", r.display == "pan" and 3 or 4
     end
-    mp.line, mp.lineK, mp.lineV, mp.linePend = id, k, v, 1
+    mp.line, mp.lineK, mp.lineV, mp.linePend, mp.lineT = id, k, v, 1, tick
   end
   function mp.touchQ(k, fresh)
     if mp.tb.qlink == "off" then unline() return end
     if "q" .. k == mp.line and not fresh and tick - mp.lineAt < 50 then return end
-    mp.line, mp.lineK, mp.linePend = "q" .. k, k, 1
+    mp.line, mp.lineK, mp.linePend, mp.lineT = "q" .. k, k, 1, tick
+  end
+  function mp.shown()                                      -- the title as the E16 has it: text, encoder whose number goes in at mark 1, alignment
+    local al = ALIGN[mp.tb.align] or 0
+    if mp.line then
+      local h = mp.tb[mp.line:sub(1, 1) == "q" and "qlink" or "mixer"] == "turning" and mp.tb.seconds or 0
+      if h == 0 or tick - math.max(mp.lineT or 0, S.web.at[mp.lineK] or -1000) < h * 50 then return lineText(), mp.lineK, al end
+    end
+    return M.titleLine(mp.tb, M.title(mp.page, mp.sends), tag()), nil, al
   end
   function mp.qline(k)                                     -- a Q-Link's text changed (sendFullValue / sendFullName)
     if mp.line == "q" .. k and not mp.linePend then mp.linePend = 2 end
@@ -2582,6 +2590,88 @@ do
   end
 end
 
+-- ---------------------------------------------------------------- LIVE VIEW
+-- The picture of the E16 for the web editor. The web server (tools/web/oxie16web.c) is a program of its own; the
+-- bridge starts it and hands it a small JSON text, only while somebody looks. Everything here comes from what this
+-- script knows anyway, plus the 16 Q-Link names and texts, two per tick. Nothing here ever sends to the E16 or the MPC.
+do
+  local W = { at = {}, qn = {}, qt = {}, k = 0 }           -- at[ch] = tick of the last turn
+  S.web = W
+  local DIR, PROG, SO = "/dev/shm/oxie16", "/data/mpc-addins/oxie16/oxie16web", "/data/mpc-addins/oxie16/oxie16bridge.so"
+  local function lib(name)
+    local ok, f = pcall(function() return package and package.loadlib and package.loadlib(SO, name) end)
+    return ok and type(f) == "function" and f or false
+  end
+  local function call(f, a, b, mark)                       -- the bridge answers in the third argument's place
+    local ok, r = pcall(function() return { f(a, b, mark) } end)
+    return ok and math.type(r[3]) == "integer" and r[3] or nil
+  end
+  function W.start()
+    local f = lib("oxie16_web")
+    local r = f and call(f, PROG, DIR, 987654321)
+    log("web: " .. (not f and "oxie16bridge.so has no web server start" or r == 0 and "server started, port 8616" or r == 3 and "server is running already, port 8616"
+      or "server not started (" .. tostring(r) .. ")"))
+  end
+  local function str(s)
+    return '"' .. tostring(s or ""):gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+  end
+  local function cell(k)
+    local moved = tick - (W.at[k] or -1000) < 50 and ',"m":1' or ""
+    local d = pgd(cur)
+    if isQ(cur) or hyb[k] then
+      return string.format('{"k":"q","q":%d,"l":%s,"t":%s,"x":%d,"c":%d%s}', (S.mp.qof[k] or k) + 1, str(Q.qname[k]), str(Q.qtxt[k] and Q.qtxt[k] ~= "" and valtext(Q.qtxt[k])),
+        Q.qp[k] or 0, qthemeColor(k) or 0, moved)
+    end
+    if d.map then
+      local c = S.mp.st[k]
+      if not c or c.kind ~= "ch" then return '{"k":"dark"}' end
+      return string.format('{"k":"ch","l":%s,"x":%d,"c":%d,"s":%d,"u":%d%s}', str(c.label), c.val or 0, c.colour or 0, c.style or 0, S.mp.vu[k] or 0, moved)
+    end
+    if not d.prop then return '{"k":"dark"}' end
+    local vol = d.prop == "Volume"
+    local vu = not vol and 0 or d.bank == 1 and TVU.tpc[k] or d.bank == 2 and (k >= 12 and pc[k] or k < 12 and TVU.spc[k]) or 0
+    return string.format('{"k":"ch","l":%s,"x":%d,"c":%d,"s":%d,"u":%d%s}', str(vol and (S.recLabel(k) or mutd[k] and "MUTE") or names[k]), last[k] or 0, cols[k] or 0,
+      vol and 13 or d.prop == "Pan" and 2 or 0, vu, moved)
+  end
+  function W.json()
+    local cells, qs = {}, {}
+    for k = 0, 15 do
+      cells[k + 1] = cell(k)
+      qs[k + 1] = "[" .. str(W.qn[k]) .. "," .. str(W.qt[k]) .. "]"
+    end
+    local d, t, tk, al = pgd(cur), nil, nil, 0
+    if d.map then t, tk, al = S.mp.shown()
+    elseif lastTurn and (isQ(cur) or hyb[lastTurn]) then
+      local o = ql(lastTurn)
+      local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+      t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
+    end
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
+      tostring(d.map == true), S.mp.qmode or 0, (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
+      table.concat(cells, ","), table.concat(qs, ","))
+  end
+  function W.tick()
+    if tick == 150 then W.start() end
+    if W.fn == nil then W.fn = lib("oxie16_live") end
+    if not W.fn then return end
+    if tick % 25 == 3 then W.on = call(W.fn, DIR, "", 0) == 1 end
+    if not W.on then return end
+    for _ = 1, 2 do
+      local k = W.k
+      W.k = (k + 1) % 16
+      local ok, o = pcall(function() return mpc.controlSurface.qlinks[k] end)
+      o = ok and o or {}
+      W.qn[k] = tostring(getv(o.TargetName) or "")
+      local v = getv(o.ValueString)
+      if v == nil or v == "" then v = select(2, callm(o, "GetValueString")) end
+      W.qt[k] = W.qn[k] ~= "" and tostring(v or "") or ""
+    end
+    if tick % 5 ~= 0 then return end                       -- ten pictures a second; "n" makes one a second a sign of life
+    local s = W.json()
+    if s ~= W.sent and #s <= 32000 then W.sent = s; call(W.fn, DIR, s, 0) end
+  end
+end
+
 -- ---------------------------------------------------------------- receive
 
 -- RECORDER TEST (v1.7.1): control side, see S.recLabel above.
@@ -2682,12 +2772,13 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           local newPage = page ~= cur or pgd(page).map   -- the E16 starts a mapped page empty, even on the same one
           local oldPage = cur
           cur = page
+          S.mp.half = nil
           if S.mp.on then S.mp.sendPages() end   -- first: the E16 drops everything until it hears its page confirmed
           if not newPage and S.mp.on then S.mp.resend = tick + 1 end   -- it asked again: what came before was dropped
           if newPage then
             hybPrevPage = oldPage               -- V160: where we came from (page 12 guarantees mode 12 for VOL A)
             log(string.format("V143 diag: page entry %d (was %d)%s", page, oldPage, QMODE[page] and (" mode demand " .. QMODE[page]) or " no mode demand"))
-            if S.mp.pages[oldPage] and not pgd(page).map then S.mp.resend = tick + 15 end   -- the E16 dropped its labels: no gap may stay
+            if S.mp.on and not pgd(page).map then S.mp.resend = tick + 15 end   -- the E16 may have dropped its labels: no gap may stay
             if page ~= HYBRID.page or pgd(page).map or S.mp.pages[oldPage] then
               -- v1.5.1: leaving VOL A -- SILENT: the scene clears its own
               -- hybrid flags on every page change (enterPage), so no CC 4
@@ -2759,6 +2850,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       end
     end
     if not connected then return end
+    if ccnum == CCLO then S.web.at[ch] = tick end
     if (isQ(cur) or hyb[ch]) and (ccnum == CCHI or ccnum == CCLO) then
       -- a bound Q-page turn: the MPC engine already applied it natively, the
       -- software path is gone (v1.1.1) -- only the meter and the ring-follow
@@ -3369,7 +3461,10 @@ function S.HandleTimer()
       return
     end
     if pgd(cur).map then S.mp.meters(); S.mp.tick() return end
-    if S.mp.resend and tick >= S.mp.resend then S.mp.resend = nil; sendState() end
+    if S.mp.resend and tick >= S.mp.resend then         -- in two halves: all 16 cells at once are more than the E16's 128 message queue holds
+      if S.mp.half then S.mp.resend, S.mp.half = nil, nil; sendState(8, 15)
+      else S.mp.resend, S.mp.half = tick + 5, true; sendState(0, 7) end
+    end
     if emptyPage(cur) then return end
     if cur == HYBRID.page and tick % 25 == 0 then updateHyb() end   -- v1.5.1: the mirror lives on VOL A only
     local changed = readValues()
@@ -3383,6 +3478,8 @@ function S.HandleTimer()
     end
   end)
   if not ok then log("timer error: " .. tostring(err)) end
+  ok, err = pcall(S.web.tick)
+  if not ok and err ~= S.web.err then S.web.err = err; log("web: " .. tostring(err)) end
 end
 
 function S.OnLoad(...)

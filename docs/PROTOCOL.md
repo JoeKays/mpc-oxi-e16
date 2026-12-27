@@ -97,6 +97,23 @@ The same messages serve encoders with a chosen Q-Link (`source.type` `qlink`): t
 Q-Link sits on which encoder (it binds and reads Q-Link n for channel k), the E16 sees no difference. After a mode
 change the Q-Links stay hidden until their names have changed, or for 0.8 s at most.
 
+## Live view
+
+`S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
+bridge writes it to `/dev/shm/oxie16/live.json` (`oxie16_live`), the web server (`tools/web/oxie16web.c`, port 8616, a
+process of its own that `oxie16_web` starts 3 s after the script) sends it on as `/api/events`. The server creates
+`/dev/shm/oxie16/watch` while somebody reads; without that file the script makes no picture. At most ten pictures a
+second, at least one.
+
+| Field | Meaning |
+| --- | --- |
+| `v`, `n` | 1; a counter of seconds, so that an idle mixer still shows a sign of life |
+| `on`, `page`, `map` | the E16 is there; its page 1-16; a mapped page |
+| `mode`, `rec` | Q-Link mode demanded last (4, 5, 12, 15); 1 = master, 2 = stems record |
+| `t`, `tk`, `al` | title; encoder (0-15) whose number replaces mark 1 in it; alignment 0-2 |
+| `cells` | 16, encoder 1 first. `k`: `ch` channel, `q` Q-Link, `dark`. `l` label, `x` value 0-16383, `c` color, `m` 1 = just turned. `ch`: `s` style as CC 16, `u` meter 0-127. `q`: `q` Q-Link number, `t` value text |
+| `q` | the MPC's 16 Q-Links in their own order: full name, value text |
+
 ## Q-Link identity and order
 
 MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). Since v1.4.6

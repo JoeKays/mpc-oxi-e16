@@ -48,6 +48,7 @@ need tools/metering/install.sh
 
 # --- oxie16bridge mode-sync
 need tools/oxie16bridge.so
+need build/web/oxie16web.arm64           # sh tools/web/build.sh arm64
 
 # --- VST2 meter insert
 VSTDIR="tools/meterinsert/build/JoeKays - VST - OXIE16 Meter"
@@ -85,17 +86,15 @@ cp tools/metering/build-aarch64/meter.so \
 # 4. oxie16bridge mode-sync add-in
 mkdir -p "$PKG/oxie16"
 cp tools/oxie16bridge.so "$PKG/oxie16/oxie16bridge.so"
-# the oxie16 addin needs its own manifest + installer; reuse existing pkg if present, else build from sidekick's
-if [ -f release/launcher/pkg.prev/oxie16/addin.manifest ]; then
-    cp release/launcher/pkg.prev/oxie16/addin.manifest "$PKG/oxie16/"
-else
-    cat > "$PKG/oxie16/addin.manifest" <<'EOF'
+cp build/web/oxie16web.arm64 "$PKG/oxie16/oxie16web"
+# the oxie16 addin needs its own manifest; the installer is sidekick's
+cat > "$PKG/oxie16/addin.manifest" <<'EOF'
 ADDIN_ID=oxie16
 ADDIN_NAME="OXIE16 Mode Bridge"
 ADDIN_SO=oxie16bridge.so
 ADDIN_CONF=
+ADDIN_FILES=oxie16web
 EOF
-fi
 cat > "$PKG/oxie16/mpc-plugin.json" <<'EOF'
 {"type": "bridge", "arch": "aarch64"}
 EOF

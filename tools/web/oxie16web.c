@@ -1,0 +1,348 @@
+// oxie16web.c -- the small web server of the OXIE16 editor on the MPC.
+//
+// A program of its own, not a library in the MPC app: whatever happens here, the
+// project keeps running. OXIE16.lua starts it through oxie16bridge.so
+// (oxie16_web). It lives in the control group of the MPC service, so it ends
+// with it; a second copy finds the port taken and leaves.
+//
+//   GET /             the editor (the files of web/, built in by embed.py)
+//   GET /api/info     {"app":"oxie16","api":1}
+//   GET /api/live     the last picture of the E16, once
+//   GET /api/events   the same as a stream (server-sent events), up to 25 a second
+//
+// The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
+// that file is there exactly while somebody looks at the stream.
+//
+// Read only so far. Pages from other places may read the API only if they come
+// from this computer (localhost, or a file opened from disk).
+//
+//   oxie16web [-p port] [-d dir] [-w webroot] [-f]
+//     -w  serve files from a folder instead of the built-in ones (development)
+//     -f  stay in the foreground
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+struct asset { const char *name, *type; const unsigned char *data; unsigned size; };
+#include "assets.h"   // static const struct asset ASSETS[]; made by embed.py
+
+#define MAXC 24
+#define LIVEMAX 32768
+#define REQMAX 4096
+
+struct client {
+	int fd;                 // -1 = free
+	int stream;             // reads /api/events
+	char req[REQMAX];
+	int have;
+	char origin[128];
+	char *out;              // what is still to be sent, malloc'd
+	size_t len, off;
+	int closing;            // close once out is empty
+	long long since;        // last sign of life, ms
+};
+static struct client C[MAXC];
+static const char *dir = "/dev/shm/oxie16", *root;
+static char live[LIVEMAX + 1];
+static int livelen;
+static struct stat livest;
+static int watching = -1;
+
+static long long now(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static void drop(struct client *c) {
+	close(c->fd);
+	free(c->out);
+	memset(c, 0, sizeof *c);
+	c->fd = -1;
+}
+
+static void flush(struct client *c) {
+	while (c->off < c->len) {
+		ssize_t n = send(c->fd, c->out + c->off, c->len - c->off, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (n > 0) { c->off += (size_t)n; c->since = now(); continue; }
+		if (n < 0 && errno == EINTR) continue;
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+		drop(c);
+		return;
+	}
+	free(c->out);
+	c->out = NULL;
+	c->len = c->off = 0;
+	if (c->closing) { shutdown(c->fd, SHUT_WR); drop(c); }
+}
+
+static void put(struct client *c, const char *head, size_t hn, const void *body, size_t bn) {
+	c->out = malloc(hn + bn);
+	if (!c->out) { drop(c); return; }
+	memcpy(c->out, head, hn);
+	if (bn) memcpy(c->out + hn, body, bn);
+	c->len = hn + bn;
+	c->off = 0;
+	flush(c);
+}
+
+static void reply(struct client *c, const char *status, const char *type, const void *body, size_t n, int headonly) {
+	char head[700], cors[200] = "";
+	if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);
+	int h = snprintf(head, sizeof head, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-cache\r\n"
+		"X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n", status, type, n, cors);
+	c->closing = 1;
+	put(c, head, (size_t)h, body, headonly ? 0 : n);
+}
+static void fail(struct client *c, const char *status) { reply(c, status, "text/plain", status, strlen(status), 0); }
+
+static int readlive(void) {     // 1 = there is a new picture
+	char name[256];
+	struct stat s;
+	snprintf(name, sizeof name, "%s/live.json", dir);
+	int fd = open(name, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return 0;
+	if (fstat(fd, &s) || (s.st_ino == livest.st_ino && s.st_mtim.tv_sec == livest.st_mtim.tv_sec && s.st_mtim.tv_nsec == livest.st_mtim.tv_nsec)) { close(fd); return 0; }
+	ssize_t n = read(fd, live, LIVEMAX);
+	close(fd);
+	if (n <= 0) return 0;
+	livest = s;
+	livelen = (int)n;
+	for (int i = 0; i < livelen; i++) if ((unsigned char)live[i] < 32) live[i] = ' ';   // one event = one line
+	live[livelen] = 0;
+	return 1;
+}
+
+static void event(struct client *c) {   // a slow reader skips pictures, it never gets a queue of old ones
+	if (!c->stream || c->len || !livelen) return;
+	static char buf[LIVEMAX + 16];
+	int n = snprintf(buf, sizeof buf, "data: %s\n\n", live);
+	put(c, buf, (size_t)n, NULL, 0);
+}
+
+static void watch(int on) {
+	char name[256];
+	if (on == watching) return;
+	watching = on;
+	snprintf(name, sizeof name, "%s/watch", dir);
+	if (!on) { unlink(name); return; }
+	mkdir(dir, 0755);
+	int fd = open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd >= 0) close(fd); else watching = -1;
+}
+
+// the value of a header line, "" if there is none
+static void header(const char *req, const char *name, char *out, size_t max) {
+	size_t n = strlen(name);
+	out[0] = 0;
+	for (const char *p = strstr(req, "\r\n"); p; p = strstr(p, "\r\n")) {
+		p += 2;
+		if (strncasecmp(p, name, n) || p[n] != ':') continue;
+		p += n + 1;
+		while (*p == ' ') p++;
+		size_t k = strcspn(p, "\r\n");
+		if (k >= max) k = max - 1;
+		memcpy(out, p, k);
+		out[k] = 0;
+		return;
+	}
+}
+// "1.2.3.4:80", "[::1]", "mpc", "mpc.local": how a device in the house is called. A public name that points here is a trick (DNS rebinding).
+static int goodhost(char *h) {
+	if (h[0] == '[') return 1;
+	h[strcspn(h, ":")] = 0;
+	size_t n = strlen(h);
+	if (!n) return 0;
+	if (strspn(h, "0123456789.") == n || !strchr(h, '.')) return 1;
+	const char *ends[] = {".local", ".lan", ".home", ".box", ".internal", ".home.arpa"};
+	for (size_t i = 0; i < sizeof ends / sizeof *ends; i++) {
+		size_t k = strlen(ends[i]);
+		if (n > k && !strcasecmp(h + n - k, ends[i])) return 1;
+	}
+	return 0;
+}
+static int goodorigin(const char *o) {
+	if (!strcmp(o, "null")) return 1;                     // a page opened from disk
+	const char *ok[] = {"http://localhost", "http://127.0.0.1"};
+	for (int i = 0; i < 2; i++) {
+		size_t k = strlen(ok[i]);
+		if (!strncmp(o, ok[i], k) && (o[k] == 0 || (o[k] == ':' && strspn(o + k + 1, "0123456789") == strlen(o + k + 1)))) return 1;
+	}
+	return 0;
+}
+
+static const char *typeof_(const char *n) {
+	const char *e = strrchr(n, '.');
+	return !e ? "text/plain" : !strcmp(e, ".html") ? "text/html; charset=utf-8" : !strcmp(e, ".js") ? "text/javascript; charset=utf-8"
+		: !strcmp(e, ".css") ? "text/css; charset=utf-8" : "text/plain; charset=utf-8";
+}
+static void file(struct client *c, const char *name, int headonly) {
+	if (!*name) name = "index.html";
+	if (name[0] == '.' || strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != strlen(name)) { fail(c, "404 Not Found"); return; }
+	if (root) {
+		char p[512];
+		struct stat s;
+		snprintf(p, sizeof p, "%s/%s", root, name);
+		int fd = open(p, O_RDONLY | O_CLOEXEC);
+		if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_size > 4 << 20) { if (fd >= 0) close(fd); fail(c, "404 Not Found"); return; }
+		char *b = malloc((size_t)s.st_size + 1);
+		ssize_t n = b ? read(fd, b, (size_t)s.st_size) : -1;
+		close(fd);
+		if (n < 0) fail(c, "500 Internal Server Error"); else reply(c, "200 OK", typeof_(name), b, (size_t)n, headonly);
+		free(b);
+		return;
+	}
+	for (size_t i = 0; i < sizeof ASSETS / sizeof *ASSETS; i++)
+		if (!strcmp(ASSETS[i].name, name)) { reply(c, "200 OK", ASSETS[i].type, ASSETS[i].data, ASSETS[i].size, headonly); return; }
+	fail(c, "404 Not Found");
+}
+
+static void request(struct client *c) {
+	char method[8] = "", path[256] = "", host[128], origin[128];
+	if (sscanf(c->req, "%7s %255s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
+	int head = !strcmp(method, "HEAD");
+	header(c->req, "Host", host, sizeof host);
+	header(c->req, "Origin", origin, sizeof origin);
+	if (!goodhost(host)) { fail(c, "403 Forbidden"); return; }
+	if (goodorigin(origin)) strcpy(c->origin, origin);
+	if (strcmp(method, "GET") && !head) { fail(c, "405 Method Not Allowed"); return; }
+	path[strcspn(path, "?#")] = 0;
+	if (!strcmp(path, "/api/info")) {
+		static const char info[] = "{\"app\":\"oxie16\",\"api\":1}";
+		reply(c, "200 OK", "application/json", info, sizeof info - 1, head);
+	} else if (!strcmp(path, "/api/live")) {
+		readlive();
+		if (livelen) reply(c, "200 OK", "application/json", live, (size_t)livelen, head); else fail(c, "404 Not Found");
+	} else if (!strcmp(path, "/api/events") && !head) {
+		char h[500], cors[200] = "";
+		if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);
+		int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n%sConnection: close\r\n\r\nretry: 1000\n\n", cors);
+		c->stream = 1;
+		put(c, h, (size_t)n, NULL, 0);
+	} else file(c, path + 1, head);
+}
+
+static void input(struct client *c) {
+	char junk[512];
+	ssize_t n = c->stream || c->closing ? recv(c->fd, junk, sizeof junk, MSG_DONTWAIT) : recv(c->fd, c->req + c->have, (size_t)(REQMAX - 1 - c->have), MSG_DONTWAIT);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { drop(c); return; }
+	if (n < 0 || c->stream || c->closing) return;
+	c->have += (int)n;
+	c->req[c->have] = 0;
+	if (strstr(c->req, "\r\n\r\n")) request(c);
+	else if (c->have >= REQMAX - 1) fail(c, "431 Request Header Fields Too Large");
+}
+
+static void closefds(void) {    // the MPC app's audio and MIDI devices came along: let go of them
+	DIR *d = opendir("/proc/self/fd");
+	if (!d) { for (int i = 3; i < 4096; i++) close(i); return; }
+	int list[4096], n = 0;
+	for (struct dirent *e; (e = readdir(d)) && n < 4096;) if (atoi(e->d_name) > 2 && atoi(e->d_name) != dirfd(d)) list[n++] = atoi(e->d_name);
+	closedir(d);
+	while (n) close(list[--n]);
+}
+
+int main(int argc, char **argv) {
+	int port = 8616, fg = 0;
+	for (int o; (o = getopt(argc, argv, "p:d:w:f")) != -1;) {
+		if (o == 'p') port = atoi(optarg);
+		else if (o == 'd') dir = optarg;
+		else if (o == 'w') root = optarg;
+		else if (o == 'f') fg = 1;
+		else return 2;
+	}
+	closefds();
+	// started from the MPC's timer thread: give back its priority and its signal settings
+	struct sched_param sp = {0};
+	sched_setscheduler(0, SCHED_OTHER, &sp);
+	setpriority(PRIO_PROCESS, 0, 10);
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
+	for (int s = 1; s < 32; s++) signal(s, SIG_DFL);
+	signal(SIGPIPE, SIG_IGN);
+
+	int one = 1, off = 0, ls = socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0), bad;
+	if (ls >= 0) {
+		struct sockaddr_in6 a = {.sin6_family = AF_INET6, .sin6_port = htons((unsigned short)port)};
+		setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		setsockopt(ls, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off);
+		bad = bind(ls, (struct sockaddr *)&a, sizeof a);
+	} else bad = 1;
+	if (bad && !(ls >= 0 && errno == EADDRINUSE)) {          // no IPv6 here
+		struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((unsigned short)port)};
+		if (ls >= 0) close(ls);
+		ls = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+		setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+		bad = bind(ls, (struct sockaddr *)&a, sizeof a);
+	}
+	if (bad || listen(ls, 16)) {
+		int e = errno;
+		fprintf(stderr, "[OXIE16] web server: port %d: %s\n", port, strerror(e));
+		return e == EADDRINUSE ? 3 : 4;                       // 3 = one is already running
+	}
+	if (!fg) {
+		pid_t p = fork();
+		if (p < 0) return 5;
+		if (p) return 0;                                      // the bridge waits for this exit, a moment
+		setsid();
+		int z = open("/dev/null", O_RDWR);                     // stderr stays: it is the journal
+		if (z >= 0) { dup2(z, 0); dup2(z, 1); if (z > 2) close(z); }
+	}
+	if (chdir("/")) {}
+	fprintf(stderr, "[OXIE16] web server: listening on port %d\n", port);
+	for (int i = 0; i < MAXC; i++) C[i].fd = -1;
+	watch(0);
+
+	long long beat = 0;
+	for (;;) {
+		struct pollfd p[MAXC + 1] = {{ls, POLLIN, 0}};
+		int who[MAXC + 1], n = 1, streams = 0;
+		for (int i = 0; i < MAXC; i++) {
+			if (C[i].fd < 0) continue;
+			streams += C[i].stream;
+			who[n] = i;
+			p[n++] = (struct pollfd){C[i].fd, (short)(POLLIN | (C[i].len ? POLLOUT : 0)), 0};
+		}
+		watch(streams > 0);
+		if (poll(p, (nfds_t)n, streams ? 40 : n > 1 ? 1000 : -1) < 0 && errno != EINTR) return 6;
+		long long t = now();
+		for (int k = 1; k < n; k++) {
+			struct client *c = &C[who[k]];
+			if (p[k].revents & (POLLERR | POLLNVAL)) { drop(c); continue; }
+			if (p[k].revents & POLLOUT) flush(c);
+			if (c->fd >= 0 && p[k].revents & (POLLIN | POLLHUP)) {
+				int was = c->stream;
+				input(c);
+				if (c->fd >= 0 && c->stream && !was) { readlive(); event(c); }
+			}
+			if (c->fd >= 0 && t - c->since > (c->stream ? 30000 : 10000)) drop(c);   // gone without a word
+		}
+		if (p[0].revents & POLLIN) {
+			int fd = accept4(ls, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK), i = 0;
+			while (i < MAXC && C[i].fd >= 0) i++;
+			if (fd >= 0 && i == MAXC) close(fd);
+			else if (fd >= 0) { setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); C[i].fd = fd; C[i].since = t; }
+		}
+		if (streams && readlive()) for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0) event(&C[i]);
+		if (t - beat > 5000) {                                // finds out about readers that vanished
+			beat = t;
+			for (int i = 0; i < MAXC; i++) if (C[i].fd >= 0 && C[i].stream && !C[i].len) put(&C[i], ":\n\n", 3, NULL, 0);
+		}
+	}
+}

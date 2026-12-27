@@ -34,6 +34,7 @@ setup() {   # name
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
         printf 'ADDIN_ID=%s\nADDIN_NAME="%s"\nADDIN_SO=%s\nADDIN_CONF=%s\n' "$id" "$id" "$so" "$conf" > "$L/pkg/$dir/addin.manifest"
         fake_so "$L/pkg/$dir/$so" "new-$id"
+        [ $dir != oxie16 ] || { fake_so "$L/pkg/$dir/oxie16web" web; echo "ADDIN_FILES=oxie16web" >> "$L/pkg/$dir/addin.manifest"; }
         [ -z "$conf" ] || echo "bind=127.0.0.1" > "$L/pkg/$dir/$conf"
     done
 }
@@ -53,6 +54,7 @@ setup fresh; run
 check "fresh: install ok" status_ok
 check "fresh: our panel add-in is installed" cmp -s "$L/pkg/sidekick/panel.so" "$A/sidekick/panel.so"
 for x in sidekick/panel.so oxie16-meter/meter.so oxie16/oxie16bridge.so; do check "fresh: $x registered" preloads "$x"; done
+check "fresh: the web server is installed and may run" test -x "$A/oxie16/oxie16web"
 check "fresh: bridge has its uninstaller" test -f "$A/oxie16/uninstall.sh"
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/x.so"
 check "fresh: exactly one MPC restart" restarted_once
