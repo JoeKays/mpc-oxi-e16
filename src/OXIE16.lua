@@ -879,7 +879,12 @@ local function resolveB(force)
       end
     end
   end
-  if (#SUBS + #RETS) > 0 or bTries >= 120 then bDone = true end
+  -- The submixes can be there before the outputs: then the mixer had no outputs to choose until the next start. So all of
+  -- them have to be there, or two scans in a row have to find the same.
+  local found = #SUBS .. " " .. #RETS .. " " .. #MASTS
+  local whole = #SUBS + #RETS > 0 and #MASTS > 0
+  if whole and (#SUBS == 8 and #RETS == 4 and #MASTS == 16 or found == S.foundB) or bTries >= 120 then bDone = true end
+  S.foundB = found
   -- quiet retries: the full dump only on try 1, on the deciding try and
   -- every 24th try in between
   if bTries == 1 or bDone or bTries % 24 == 0 then
@@ -895,6 +900,18 @@ local function resolveB(force)
       log("bank B: submixes resolved on retry " .. bTries .. " (the project loaded late)")
     end
   end
+end
+-- every 250 ticks: are they still what we found? Another project may have them in other places
+function S.checkB()
+  local function is(o, want)
+    local ok, ty = pcall(function() return o.GetType and o.GetType() or o.Type end)
+    local okN, nm = pcall(function() return getv(o.Name) end)
+    return ok and tostring(type(ty) == "table" and getv(ty) or ty) == want and okN and tostring(nm or "") ~= ""
+  end
+  if not bDone or bTries >= 120 then return end
+  if is(MASTS[1], "Output") and is(MASTS[#MASTS], "Output") and (not RETS[1] or is(RETS[1], "Send")) then return end
+  bDone, S.foundB = false, nil
+  log("bank B: the outputs are not where they were, looking again")
 end
 -- the track object behind E16 channel k (0-based) on the CURRENT page
 local function slot(k)
@@ -2181,6 +2198,7 @@ local function projectTick()                 -- V159: called every 250 ticks fro
     hybDemanded = false                      -- project (re)loaded: re-arm the VOL A demand
     hybPrevPage = nil                        -- V160: the "came from page 12" guarantee died with the old project
     hybModeSet = false                       -- V160b: and the mode knowledge with it
+    bDone, bTries, S.foundB = false, 0, nil  -- its submixes, returns and outputs may be in other places
     log("V159: project (re)loaded (" .. s .. ") -- VOL A demand re-armed")
   end
   projSig = s
@@ -4147,6 +4165,7 @@ end
 
 function S.HandleTimer()
   tick = tick + 1
+  if tick % 250 == 0 then pcall(S.checkB) end
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
   if tick % 250 == 0 then pcall(projectTick) end
   if tick % 100 == 50 then S.mp.watch() end

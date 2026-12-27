@@ -301,6 +301,38 @@ H.test("bank B: the type scan survives spilled-in tracks (09.12. field case)", f
   H.almost(m.masters[0].Volume.value, 0.5, "the spilled track 17 stays untouched")
 end)
 
+H.test("bank B: outputs that come after the submixes are found, and found again when they move", function()
+  local m = M.new{}
+  local late = {}
+  for i = 12, 27 do late[i], m.masters[i] = m.masters[i], nil end   -- the project is still loading
+  m.loadscript(LUA_MPC)
+  m.onload()
+  m.connect()
+  m.page(14)
+  m.ticks(300)
+  for i = 12, 14 do m.masters[i] = late[i] end                      -- three of them
+  m.ticks(250)
+  for i = 15, 27 do m.masters[i] = late[i] end
+  m.ticks(800)
+  m.connect(); m.page(14)
+  m.pair(12, 12000)
+  H.almost(late[12].Volume.value, 12000 / 16383, "output 1 volume")
+  m.pair(15, 11000)
+  H.almost(late[15].Volume.value, 11000 / 16383, "output 4 volume")
+  local old = {}                                                    -- another project: two tracks sit in front
+  for i = 0, 27 do old[i] = m.masters[i]; m.masters[i] = nil end
+  for i = 0, 1 do m.masters[i] = M.track("Track " .. i, 0.5, 0x40E080) end
+  for i = 0, 27 do
+    local o = old[i]
+    m.masters[i + 2] = M.track(o.Name.value, 0.5, 0x40E080, i < 8 and "Submix" or i < 12 and "Send" or "Output")
+    o.Name.value = ""
+  end
+  m.ticks(1000)
+  m.connect(); m.page(14)
+  m.pair(12, 9000)
+  H.almost(m.masters[14].Volume.value, 9000 / 16383, "output 1 of the other project")
+end)
+
 H.test("bank B: unknown types fall back to IsTrackMaster", function()
   local masters = {}
   for i = 1, 8 do masters[i] = M.track("Submix " .. i, 0.5, 0x40E080, "Foo") end
