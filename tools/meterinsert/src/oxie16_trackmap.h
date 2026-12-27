@@ -31,7 +31,9 @@
 // Lua: oxie16_meter_vst(13, page, input, nameHash1, nameHash2): the same for the input of an audio track
 //   Input: first the stereo pairs, then the single channels; hardware inputs first, then USB. cmd 12 with page -1 also
 //   returns the number of hardware and USB input channels (0 = unknown, then inputs cannot be set). cmd 11 returns the
-//   input in bits 16 and up of the output, plus 1; 0 = no audio track.
+//   input in bits 16-23 of the output, plus 1; 0 = no audio track.
+// Lua: oxie16_meter_vst(14, page, monitor, nameHash1, nameHash2): the same for the monitor of an audio track, 0 off, 1 in,
+//   2 auto, 3 merge. cmd 11 returns it in bits 24 and up, plus 1; 0 = no audio track, or it cannot be set.
 //   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
@@ -461,12 +463,91 @@ inline bool isAudioProgram(uint64_t prog)
 
 constexpr uint64_t kAudioProgramInput = 0x3f0c;
 
+// ---- the monitor of audio tracks ----------------------------------------------------------------------
+// A property of the AudioProgram that is no mixer parameter. The screen of the MPC sets it directly, on the main thread,
+// with Property::set(this, value). That function is not virtual and exists many times with the same code, so the place
+// where the screen calls it is searched: mov x2, #0x3d78; add x0, x0, x2; b set. It has to be there exactly once, and
+// the function has to look as expected. If the offset moves the place is not found, and the monitor stays hidden.
+constexpr uint64_t kAudioMonitor = 0x3d78, kPropertyValue = 0x50;
+constexpr uint32_t kMonitorSetter[68] = {
+    0xd503233f, 0xd101c3ff, 0xd002fce2, 0xf9467842, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4,
+    0xa9045bf5, 0x2a0103f6, 0xa90563f7, 0x91008018, 0x910023f7, 0xa9066bf9, 0xaa1803e0, 0x910043f9,
+    0xf9400041, 0xf9000fe1, 0xd2800001, 0xa900dff9, 0x97b7f948, 0x35000840, 0xb9405280, 0x6b16001f,
+    0x54000340, 0xf9400a93, 0x91002295, 0x79c03280, 0xb9005296, 0x11000401, 0x79003281, 0xeb1302bf,
+    0x540001e0, 0xf0fffffa, 0x9117035a, 0xb40008d3, 0xf9400e62, 0x927ef440, 0xf240045f, 0xfa400804,
+    0x540003a1, 0xf9400673, 0xeb1302bf, 0x54ffff01, 0x79403280, 0x51000400, 0x13003c00, 0x39406a81,
+    0x79003280, 0x37000441, 0xaa1803e0, 0x97b7f921, 0xaa1703e0, 0x9420c21b, 0xd002fce0, 0xf9467800,
+    0xf9400fe2, 0xf9400001, 0xeb010042, 0xd2800001, 0x54000581, 0xa9427bfd, 0xa94353f3, 0xa9445bf5,
+    0xa94563f7, 0xa9466bf9, 0x9101c3ff, 0xd50323bf,
+};
+constexpr uint32_t kMonitorSetterMask[68] = {
+    0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+};
+
+inline uint64_t scannedMonitor = 0, g_monitor = 0;      // Property::set, 0 = not found
+
+inline bool isMonitorSetter(const uint32_t* v)
+{
+    for (int i = 0; i < 68; ++i)
+        if ((v[i] & kMonitorSetterMask[i]) != (kMonitorSetter[i] & kMonitorSetterMask[i])) return false;
+    return true;
+}
+
+// the target of the branch in these three instructions at `at`, 0 = something else
+inline uint64_t monitorCall(const uint32_t* w, uint64_t at)
+{
+    if (w[0] != (0xd2800002 | (uint32_t)kAudioMonitor << 5) || w[1] != 0x8b020000 || (w[2] & 0xfc000000) != 0x14000000) return 0;
+    const int64_t words = (int64_t)(w[2] & 0x3ffffff) - (w[2] & 0x2000000 ? 0x4000000 : 0);
+    return at + 8 + (uint64_t)(words * 4);
+}
+
+// after readRegions()
+inline uint64_t findMonitorSetter()
+{
+#if defined(__aarch64__)
+    char exe[160] = {};
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) <= 0) return 0;
+    std::vector<unsigned char> buf(kChunk);
+    uint64_t fn = 0;
+    int hits = 0;
+    for (const Region& r : regions())
+        if (r.readable && !strcmp(r.name, exe))
+            chunks(r, buf.data(), 8, [&](uint64_t base, const unsigned char* b, size_t n)
+            {
+                uint32_t w[3];
+                for (size_t o = 0; o + 12 <= n; o += 4)
+                {
+                    memcpy(w, b + o, 12);
+                    if (const uint64_t to = monitorCall(w, base + o)) { fn = to; ++hits; }
+                }
+            });
+    uint32_t v[68];
+    if (hits == 1 && vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) && isMonitorSetter(v)) return fn;
+#endif
+    return 0;
+}
+
+inline bool readMonitor(uint64_t prog, uint32_t& x)
+{
+    return isAudioProgram(prog) && vstPeek(&x, (const void*)(uintptr_t)(prog + kAudioMonitor + kPropertyValue), 4) && x < 4;
+}
+
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
     readRegions();
     std::vector<uint64_t> tracks, inserts, channels;
     findObjects(tracks, inserts, &channels);
     scannedUsb = usbInputs(channels);
+    static bool looked = false;                         // once is enough, the program does not change
+    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); }
     if (g_hardware < 0)
     {
         char code[16] = {};
@@ -606,6 +687,7 @@ inline void readRoutes(int page, int64_t* vals)
         }
         g_routes.swap(scannedRoutes);
         g_usb = scannedUsb;
+        g_monitor = scannedMonitor;
         routeState.store(0);
     }
     vals[0] = (int64_t)g_routes.size();
@@ -621,11 +703,13 @@ inline void readRoutes(int page, int64_t* vals)
     uint32_t in = 0;
     const uint64_t prog = programOf(r.track);
     if (isAudioProgram(prog) && vstPeek(&in, (const void*)(uintptr_t)(prog + kAudioProgramInput), 4) && in < 200) vals[1] |= (int64_t)(in + 1) << 16;
+    if (g_monitor && readMonitor(prog, in)) vals[1] |= (int64_t)(in + 1) << 24;
 }
 
-// vals in: 12 or 13, page, output or input, hash1, hash2; out: status
-inline void writeRoute(int page, bool input, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
+// vals in: 12, 13 or 14, page, output, input or monitor, hash1, hash2; out: status
+inline void writeRoute(int page, int cmd, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
 {
+    const bool input = cmd == 13;
     int64_t now[5] = {};
     for (int i = 0; i < 5; ++i) vals[i] = 0;
     if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
@@ -636,10 +720,19 @@ inline void writeRoute(int page, bool input, int64_t code, int64_t h1, int64_t h
         return;
     }
     vals[0] = -2;
-    if (input ? !isInput(code) : code < 1 || code > 24) return;
+    if (cmd == 14 ? code < 0 || code > 3 : input ? !isInput(code) : code < 1 || code > 24) return;
     readRoutes(page, now);
     if (now[4] != 1 || now[2] != h1 || now[3] != h2) return;
-    const uint64_t prog = programOf(g_routes[page].track), set = setterOf(prog);
+    const uint64_t prog = programOf(g_routes[page].track);
+    if (cmd == 14)
+    {
+        uint32_t x = 0;
+        if (!readMonitor(prog, x)) return;
+        vals[0] = g_monitor ? 1 : 0;
+        if (g_monitor && x != (uint32_t)code) ((void (*)(void*, int))(uintptr_t)g_monitor)((void*)(uintptr_t)(prog + kAudioMonitor), (int)code);
+        return;
+    }
+    const uint64_t set = setterOf(prog);
     if (input && !isAudioProgram(prog)) return;
     vals[0] = set ? 1 : 0;
     if (set) ((void (*)(void*, uint32_t, uint32_t, float))(uintptr_t)set)((void*)(uintptr_t)prog, kMixer, input ? kAudioInput : kAudioRoute, (float)code);
@@ -708,12 +801,12 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 13 || !lxReadInt(func, 1, &page)) return 0;
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 14 || !lxReadInt(func, 1, &page)) return 0;
     if (cmd >= 12)
     {
         int64_t code = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &code) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        trackmap::writeRoute((int)page, cmd == 13, code, h1, h2, vals);
+        trackmap::writeRoute((int)page, (int)cmd, code, h1, h2, vals);
     }
     else if (cmd == 11) trackmap::readRoutes((int)page, vals);
     else trackmap::read((int)page, vals);

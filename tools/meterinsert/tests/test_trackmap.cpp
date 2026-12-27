@@ -42,7 +42,7 @@ struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEf
 #define V(n) virtual void v##n() {}                      // the destructor takes two places, setParameter is at +0x50
 struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
-struct AudioProgram : Program { char more[0x3f0c - sizeof(Program)] = {}; uint32_t input = 0; char end[64] = {}; };
+struct AudioProgram : Program { char more[0x3dc8 - sizeof(Program)] = {}; uint32_t monitor = 2; char more2[0x3f0c - 0x3dcc] = {}; uint32_t input = 0; char end[64] = {}; };
 static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
 struct MpcAudioIOChannelTypes { virtual ~MpcAudioIOChannelTypes() {} char pad[0x48] = {}; uint64_t usb = 24, device = 0; bool in = true, out = true; };
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
@@ -97,6 +97,7 @@ static bool rowIs(const int64_t* v, const char* name)
 }
 
 static int g_sets = 0;
+static void setMonitor(void* property, int x) { *(int*)((char*)property + 0x50) = x; ++g_sets; }
 void Program::setParameter(uint32_t component, uint32_t parameter, float value)
 {
     const int x = (int)value;
@@ -173,7 +174,7 @@ int main()
     call(-1, v, 12); if (v[0] != 1 && v[0] != 0) { printf("inputs: status %lld\n", (long long)v[0]); return 1; }
     trackmap::g_setter = (*(uint64_t**)audio)[10];
     call(-1, v, 12); if (v[0] != 1 || v[1] != 2 || v[2] != 24) { printf("inputs: %lld + %lld\n", (long long)v[1], (long long)v[2]); return 1; }
-    if (out("Renamed") >> 16 != 4 || out("Drum Track") >> 16) { printf("input is %lld\n", (long long)(out("Renamed") >> 16)); return 1; }
+    if (out("Renamed") >> 16 != 4 /* and no monitor without its function */ || out("Drum Track") >> 16) { printf("input is %lld\n", (long long)(out("Renamed") >> 16)); return 1; }
     int drumPage = -1;
     for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Renamed")) page = p; if (rowIs(v, "Drum Track")) drumPage = p; }
     for (const int64_t raw : { 0, 13, 16, 43 }) { call(page, v, 13, raw, h1, h2); if (v[0] != 1 || (out("Renamed") >> 16) - 1 != raw) { printf("input %lld failed\n", (long long)raw); return 1; } }
@@ -181,6 +182,19 @@ int main()
     for (const int64_t raw : { -1, 14, 15, 44 }) { call(page, v, 13, raw, h1, h2); if (v[0] != -2) { printf("input out of range\n"); return 1; } }
     call(drumPage, v, 11); { const int64_t a = v[2], b = v[3]; call(drumPage, v, 13, 1, a, b); }
     if (v[0] != -2 || g_sets != sets) { printf("input of a drum track\n"); return 1; }
+    // cmd 14: the monitor of an audio track
+    call(page, v, 14, 1, h1, h2); if (v[0] != 0 || audio->monitor != 2) { printf("monitor without the function\n"); return 1; }
+    trackmap::g_monitor = (uint64_t)(uintptr_t)&setMonitor;
+    if (out("Renamed") >> 24 != 3 || (out("Renamed") >> 16 & 0xff) != 44 || out("Drum Track") >> 16) { printf("monitor is %lld\n", (long long)(out("Renamed") >> 24)); return 1; }
+    for (const int64_t x : { 0, 1, 2, 3 }) { call(page, v, 14, x, h1, h2); if (v[0] != 1 || audio->monitor != x || (out("Renamed") >> 24) - 1 != x) { printf("monitor %lld failed\n", (long long)x); return 1; } }
+    const int before = g_sets;
+    for (const int64_t x : { -1, 4 }) { call(page, v, 14, x, h1, h2); if (v[0] != -2) { printf("monitor out of range\n"); return 1; } }
+    call(page, v, 14, 1, h1 + 1, h2); if (v[0] != -2) { printf("monitor of another track\n"); return 1; }
+    call(drumPage, v, 11); { const int64_t a = v[2], b = v[3]; call(drumPage, v, 14, 1, a, b); }
+    if (v[0] != -2 || g_sets != before) { printf("monitor of a drum track\n"); return 1; }
+    audio->monitor = 77; if (out("Renamed") >> 24) { printf("another layout\n"); return 1; }
+    const uint32_t there[3] = { 0xd287af02, 0x8b020000, 0x17e16610 }, other[3] = { 0xd287af02, 0x8b020000, 0x97e16610 };
+    if (trackmap::monitorCall(there, 0x25ec19c) != 0x1e459e4 - 0 || trackmap::monitorCall(other, 0x25ec19c)) { printf("branch %llx\n", (unsigned long long)trackmap::monitorCall(there, 0x25ec19c)); return 1; }
     trackmap::g_hardware = 4; if (trackmap::isInput(14) || trackmap::isInput(15) || !trackmap::isInput(13) || !trackmap::isInput(16) || !trackmap::isInput(43) || trackmap::isInput(44)) { printf("14 pairs\n"); return 1; }
     if (trackmap::hardwareInputs("ACVG") != 2 || trackmap::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
     printf("track map: ok\n");

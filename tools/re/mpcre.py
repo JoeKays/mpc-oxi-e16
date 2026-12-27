@@ -130,7 +130,7 @@ def check(e):
     """the same tests the plugin makes before it calls Program::setParameter, and the classes it looks for"""
     with open(HEADER, encoding="utf-8") as f:
         src = f.read()
-    table = lambda name: [int(x, 16) for x in re.search(name + r"\[96\] = \{(.*?)\}", src, re.S)[1].split(",") if x.strip()]
+    table = lambda name: [int(x, 16) for x in re.search(name + r"\[\d+\] = \{(.*?)\}", src, re.S)[1].split(",") if x.strip()]
     want, mask, slot = table("kSetter"), table("kSetterMask"), int(re.search(r"kSetParameterSlot = (\w+)", src)[1], 16)
     good = True
     for name in ("5Track", "7Inserts", "22MpcAudioIOChannelTypes"):
@@ -144,6 +144,15 @@ def check(e):
         same = fn is not None and all((int(x) & m) == (w & m) for x, w, m in zip(e.code[i:i + 96], want, mask))
         good &= same
         print("%-26s setParameter at %s: %s" % (name, hex(fn) if fn else "-", "as expected" if same else "DIFFERENT, outputs and inputs stay read only"))
+    c, m = e.code, re.search(r"kAudioMonitor = (\w+)", src)
+    at = np.nonzero((c[:-2] == (0xD2800002 | int(m[1], 16) << 5)) & (c[1:-1] == 0x8B020000) & ((c[2:] & 0xFC000000) == 0x14000000))[0]
+    same = False
+    if len(at) == 1:
+        imm = int(c[at[0] + 2]) & 0x3FFFFFF
+        i = int(at[0]) + 2 + imm - (1 << 26 if imm >> 25 else 0)
+        same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 68], table("kMonitorSetter"), table("kMonitorSetterMask")))
+    good &= same
+    print("audio monitor              called at %s: %s" % ([hex(e.base + 4 * int(a)) for a in at], "as expected" if same else "DIFFERENT, the monitor of audio tracks is hidden"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

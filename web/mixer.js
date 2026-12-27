@@ -273,11 +273,11 @@
     }
   }
   function marks(s) {
-    s.midiBox.classList.toggle('none', !s.midi); s.outBox.hidden = !s.midi || !midi(s);
+    s.midiBox.classList.toggle('none', !s.midi); s.midiBox.classList.toggle('audio', !!s.midi && s.midi[1] == null); s.outBox.hidden = !s.midi || !midi(s);
     if (s.midi) {
       const m = s.midi[0];
       s.mon.textContent = MON[m] || '?'; s.mon.className = m === 0 ? '' : 'on';
-      s.mon.title = 'MIDI monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'MIDI monitor ' + (MON[m] || '') + ' ' + s.title);
+      s.mon.title = 'Monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'Monitor ' + (MON[m] || '') + ' ' + s.title);
       choices(s);
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }

@@ -3340,11 +3340,11 @@ do
         o.map, o.new, o.page, o.newPage, o.k = o.new, {}, o.newPage, {}, 0
         for k, w in pairs(o.want) do                       -- what was set from here: did the MPC take it?
           local now = o.map[w.key]
-          if now and now >> w.at & 0xFFFF == w.x then
+          if now and now >> w.at & w.mask == w.x then
             if tick >= w.due - 40 then o.want[k] = nil end
           elseif tick >= w.due then
             o.want[k] = nil
-            log("mixer: " .. w.what .. " of " .. w.name .. " is " .. tostring(now and now >> w.at & 0xFFFF) .. ", not " .. w.x)
+            log("mixer: " .. w.what .. " of " .. w.name .. " is " .. tostring(now and now >> w.at & w.mask) .. ", not " .. w.x)
             X.tell("The MPC did not take the " .. w.what .. " of " .. w.name .. ".")
           else o.put(w) end                                -- the audio thread of the MPC does it a moment later
         end
@@ -3394,8 +3394,10 @@ do
       + (m ~= nil and 8 or 0) + (s ~= nil and 16 or 0) + (a ~= nil and 32 or 0)
     if not c.key and S.tmi and S.tmi.nameHash then c.key = string.format("%d:%d", S.tmi.nameHash(raw)) end
     local out = id < 140 and X.o.map[c.key]
-    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]" or out and ",null" or "")
-      .. (out and "," .. (out & 0xFFFF) or "") .. (out and out >> 16 > 0 and "," .. (out >> 16) - 1 or "") .. "]"
+    local mon = out and out >> 24 or 0                     -- of an audio track
+    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]"
+        or mon > 0 and ",[" .. mon - 1 .. ",null,null,null,null]" or out and ",null" or "")
+      .. (out and "," .. (out & 0xFFFF) or "") .. (out and out >> 16 & 0xFF > 0 and "," .. (out >> 16 & 0xFF) - 1 or "") .. "]"
     return true
   end
   local function sorted()
@@ -3526,22 +3528,24 @@ do
   end
   function X.o.put(w)
     local now = X.o.map[w.key]
-    if now then X.o.map[w.key] = now & ~(0xFFFF << w.at) | w.x << w.at end
+    if now then X.o.map[w.key] = now & ~(w.mask << w.at) | w.x << w.at end
   end
-  function X.output(id, code, input)                       -- 1-8 submix, 9-24 output pair. input: that of an audio track
+  function X.output(id, code, cmd)                         -- 12 output: 1-8 submix, 9-24 output pair; 13 input, 14 monitor of an audio track
     local c, o = X.ch[id], X.o
-    local page, what = c and c.key and o.page[c.key], input and "input" or "output"
+    local page, what = c and c.key and o.page[c.key], cmd == 14 and "monitor" or cmd == 13 and "input" or "output"
     if not c or popupOpen() or o.set ~= 1 or o.scan then return end
-    if input then
-      if (o.map[c.key] or 0) >> 16 == 0 or o.hw * o.usb == 0 then return end
+    if cmd == 14 then
+      if (o.map[c.key] or 0) >> 24 == 0 or code > 3 then return end
+    elseif cmd == 13 then
+      if (o.map[c.key] or 0) >> 16 & 0xFF == 0 or o.hw * o.usb == 0 then return end
     elseif code < (id < 128 and 1 or 9) or code > 24 or not X.ch[code < 9 and 127 + code or 131 + code] then return end
     if not page or page < 0 then tell("The " .. what .. " of " .. c.name .. " cannot be changed: another channel has the same name.") return end
     local a, b = c.key:match("^(%d+):(%d+)$")
     a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
-    local ok, r = pcall(function() return { o.fn(input and 13 or 12, page, code, a, b) } end)
+    local ok, r = pcall(function() return { o.fn(cmd, page, code, a, b) } end)
     log("mixer: " .. what .. " of " .. c.name .. " -> " .. code .. ": " .. tostring(ok and r[1] or r))
     if ok and r[1] == 1 then
-      local w = { key = c.key, at = input and 16 or 0, x = input and code + 1 or code, due = tick + 75, name = c.name, what = what }
+      local w = { key = c.key, at = cmd == 12 and 0 or cmd * 8 - 88, mask = cmd == 12 and 0xFFFF or 0xFF, x = cmd == 12 and code or code + 1, due = tick + 75, name = c.name, what = what }
       o.want[what .. c.key] = w; o.put(w); look(id)
     else tell("The MPC did not take the " .. what .. " of " .. c.name .. "."); o.due = o.due or tick + 25 end
   end
@@ -3628,8 +3632,8 @@ do
       if op == 21 and id < 128 then X.remove(id, x)
       elseif op == 22 and id < 40 and x < 256 then X.text = X.text or {}; X.text[id] = x
       elseif op == 23 and id < 128 then X.rename(id, x)
-      elseif op == 25 and id < 140 then X.output(id, x)
-      elseif op == 26 and id < 128 then X.output(id, x, true)
+      elseif op == 25 and id < 140 then X.output(id, x, 12)
+      elseif op == 26 and id < 128 then X.output(id, x, 13)
       elseif op == 24 and id <= 40 then X.textEnd = { id, x } end
       return
     end
@@ -3658,6 +3662,7 @@ do
       X.sel = id                                           -- step() looks again
     elseif op == 12 and X.ch[id].auto >= 0 and AUTO[x + 1] then
       callm(mpc.tracks, "SetAutomationFilterType", X.ch[id].raw, AUTO[x + 1])
+    elseif op == 13 and id < 128 and not X.ch[id].midi then X.output(id, x, 14)   -- SetTrackMonitorState takes audio tracks too, but that is not what one hears
     elseif op == 13 and X.ch[id].midi and x < 4 then       -- 0 off, 1 in, 2 auto, 3 merge
       callm(mpc.tracks, "SetTrackMonitorState", X.ch[id].raw, x)
     elseif op > 14 and X.ch[id].midi then                  -- 15, 16 channel in, out; 17-19 a port number in three parts, the last one says which

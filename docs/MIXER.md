@@ -47,5 +47,5 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   The outputs need the meter add-in of the same version.
 - While a window is open on the MPC, the mixer waits until it is closed.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
-- Send To, the monitor of audio tracks and the insert effects cannot be changed here yet.
+- Send To and the insert effects cannot be changed here yet.
 - There is no password. Everybody in the same network can move the faders.

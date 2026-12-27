@@ -131,7 +131,11 @@ input[type=range]{padding:0}
 #mixer .mx-to select{appearance:none;display:block;width:calc(100% - 6px);height:20px;min-height:0;margin:0 3px;padding:0 2px;border:1px solid #30343a;border-radius:4px;background:#1b1d20;color:#e8ebee;font-size:10px;line-height:18px;text-align:center;text-align-last:center;text-overflow:ellipsis}
 #mixer .mx-to select[hidden],#mixer .mx-to .steps[hidden]{display:none}
 #mixer .mx-midi:not(.mx-out){position:relative}
-#mixer .mx-in{position:absolute;inset:0;height:auto;visibility:visible}
+#mixer .mx-in{position:absolute;inset:32px 0 0;height:auto;visibility:visible}
+#mixer .mx-in small{line-height:10px}
+#mixer .mx-midi .mx-in .steps{margin-top:2px}
+#mixer .mx-midi .mx-in .steps button{height:20px}
+.mx-midi.audio>small:nth-of-type(2),.mx-midi.audio>select{visibility:hidden}
 #mixer .mx-in[hidden]{display:none}
 #mixer .mx-to .steps{display:flex;gap:3px;margin:3px 3px 0}
 #mixer .mx-to .steps button{flex:1;min-width:0;min-height:0;height:26px;padding:0;font-size:15px;line-height:1}

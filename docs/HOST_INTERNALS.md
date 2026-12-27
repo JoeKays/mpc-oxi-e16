@@ -35,7 +35,8 @@ The names of the functions are ours, the program has no symbols. The class names
                             +0x3f0  Program*      submixes and returns
 Program                     +0x610  output route, the copy for the screen
                             +0xa30  Inserts*
-AudioProgram : Program      +0x3f0c uint32 input
+AudioProgram : Program      +0x3dc8 int monitor
+                            +0x3f0c uint32 input
 ```
 
 **[device]** The plugin has no pointer to start from. It searches the heap once for the vtable pointers of `5Track`, in a
@@ -114,8 +115,23 @@ last ones, so the mixer lists them too.
 | ADA2S | 22 | Force | 2 | 4 | no |
 
 The other models are left out because their number of channels is not known, and with it where the single ones start. The input
-is not shown there. To add one, compare its list with the raw values (cmd 11, bits 16 and up) and extend
+is not shown there. To add one, compare its list with the raw values (cmd 11, bits 16-23) and extend
 `hardwareInputs()` and `isInput()`, `inReal()` in `web/mixer.js`.
+
+## The monitor of audio tracks
+
+There are two monitors. `SetTrackMonitorState` of the Lua API is the one for MIDI, in the track. It takes an audio track too and
+even reports the new value, but the switch on the screen and the sound do not change **[device]**. The one of audio tracks is in
+the `AudioProgram`, a property at `+0x3d78` with the value at `+0x50` in it, so `+0x3dc8`: 0 off, 1 in, 2 auto, 3 merge
+**[code]**, the order is that of the screen **[device]**.
+
+It is no mixer parameter. The screen sets it directly on the main thread, with `Property::set(this, int)` (`0x1e459e0`): lock, value,
+listeners. This looks like the first, wrong try with the output (see below), but here the screen itself does it (`0x25ec18c`), and so
+do the loading of a project (`0x2025ca4`) and a template (`0x2be9510`).
+
+`Property::set` is not virtual, and at least 20 functions in the program have the same code. So the plugin looks for the place where the
+screen calls it: `mov x2, #0x3d78; add x0, x0, x2; b set`. It has to be there exactly once, and the function has to look as expected.
+Otherwise the monitor of audio tracks is hidden.
 
 ## The function
 
@@ -148,10 +164,11 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 | Cmd | Page | Returns |
 |---|---|---|
 | 11 | -1 | scan: rows, or -1 while it runs |
-| 11 | row | rows, output code + (input + 1) << 16, hash1, hash2, valid |
+| 11 | row | rows, output code + (input + 1) << 16 + (monitor + 1) << 24, hash1, hash2, valid |
 | 12 | -1 | status, hardware inputs, USB inputs |
 | 12 | row | sets the output to `a`: status |
 | 13 | row | sets the input to `a`: status |
+| 14 | row | sets the monitor of an audio track to `a`: status |
 
 Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value.
 
@@ -211,4 +228,3 @@ The tests use stand-ins with the same class names and offsets: `tools/meterinser
 
 - **Send To** of a track.
 - **Single outputs** can be shown, not chosen.
-- **Monitor of audio tracks:** loading a project also sets `AudioProgram + 0x3ce0` and `+0x3d78`. One of them may be it **[guess]**.
