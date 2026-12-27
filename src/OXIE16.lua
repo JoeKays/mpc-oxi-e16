@@ -3870,8 +3870,8 @@ function S.HandleTimer()
       if ok and type(f) == "function" then
         meterPairs = f
         log("meter: getPairs loaded")
-        local ok2, f2 = pcall(package.loadlib, "/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getLevels")
-        TVU.main = ok2 and type(f2) == "function" and f2 or nil
+        local ok2, f2 = pcall(package.loadlib, "/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getSides")
+        TVU.outs = ok2 and type(f2) == "function" and f2 or nil
       elseif ok then
         log("meter: getPairs export missing: " .. tostring(f))
       else
@@ -3895,9 +3895,12 @@ function S.HandleTimer()
             pv[i] = math.max(fresh and x or 0, (pv[i] or 0) * 0.94)
             if fresh and x >= CFG.clipAt then clipAt[i] = tick end  -- 0 dBFS on the pair: arm the clip flash
           end
-          if TVU.main and S.web.mix.on() then                -- left and right of Out 1/2, only the mixer of the web page shows them
-            local l, r = TVU.main(0, 0, 0, 0, 0)
-            if type(l) == "number" and type(r) == "number" then TVU.sides(140, fresh and l / 1e6 or 0, fresh and r / 1e6 or 0) end
+          if TVU.outs and S.web.mix.on() then                -- left and right, only the mixer of the web page shows them
+            local o = { TVU.outs(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }
+            for i = 0, #o == 16 and 14 or -1 do
+              local lr = fresh and o[i + 1] or 0
+              TVU.sides(140 + i, (lr >> 24 & 0xFFFFFF) / 1e6, (lr & 0xFFFFFF) / 1e6)
+            end
           end
           -- VU sends skip the 25-tick resync bursts (32 value CCs + names):
           -- the E16's midi-in drops burst tails, VU can wait one tick

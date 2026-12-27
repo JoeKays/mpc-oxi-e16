@@ -8,7 +8,7 @@
   head of a track makes it the active one. Works with several fingers and without an E16. Guide: [docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
 
 ### Changed
-- **OXIE16 Meter insert:** measures left and right separately. Copy the new plugin folder over the old one for stereo
+- **OXIE16 Meter insert and meter add-in:** measure left and right separately. Copy the new plugin folder over the old one for stereo
   meters in the mixer. Everything else works with the old one too.
 
 ### Fixed

@@ -95,9 +95,9 @@
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
     s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
-    s.mon = h('button', { type: 'button' }); s.route = h('small', {});
+    s.mon = h('button', { type: 'button' }); s.route = h('div', {});
     s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
-    s.midiBox = h('div', { className: 'mx-midi' }, s.mon, s.route);
+    s.midiBox = h('div', { className: 'mx-midi' }, h('small', {}, 'Monitor'), s.mon, s.route);
     s.pos = h('i', {}); s.panText = h('span', {});
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
     s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
@@ -120,7 +120,7 @@
     marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
   }
   // the MPC's fixed numbers for its own ports; every other number is made from the name of a connected device
-  const PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All', 0x7ffffffc: 'None', 0x7ffffff6: 'DIN', 0x7ffffff5: 'None', 0x7ffffffb: 'DAW', 0x7ffffff4: 'DAW' };
+  const PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All Ports', 0x7ffffffc: '<none>', 0x7ffffff6: 'DIN', 0x7ffffff5: '<none>', 0x7ffffffb: 'DAW', 0x7ffffff4: '<none>' };
   const port = (p) => (p == null ? '?' : PORTS[p] || 'USB');
   const input = (c) => (c == null ? '?' : c ? String(c) : 'All'), output = (c) => (c == null ? '?' : c > 15 ? 'off' : String(c + 1));   // counted differently
   function marks(s) {
@@ -129,7 +129,9 @@
       const [m, ip, ic, op, oc] = s.midi;
       s.mon.textContent = MON[m] || '?'; s.mon.className = m === 0 ? '' : 'on';
       s.mon.title = 'MIDI monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'MIDI monitor ' + (MON[m] || '') + ' ' + s.title);
-      s.route.replaceChildren(h('span', {}, `${port(ip)} ${input(ic)}`), h('span', {}, `\u2192 ${port(op)} ${output(oc)}`));
+      const line = (t) => h('span', {}, t), send = !midi(s);     // the names of the I/O page of the MPC
+      s.route.replaceChildren(h('small', {}, 'MIDI In'), line(port(ip)), line(input(ic)), h('small', {}, send ? 'Send To' : 'MIDI Out'),
+        line(send ? (PORTS[op] || (op == null ? '?' : '#' + op)) : port(op) + ' ' + output(oc)));
       s.route.title = `MIDI in: port ${port(ip)}, channel ${input(ic)}. MIDI out: port ${port(op)}, channel ${output(oc)}`;
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }

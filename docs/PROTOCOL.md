@@ -146,7 +146,7 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | `pop` | a window is open on the MPC: nothing is read or changed |
 | `play`, `rec`, `dub` | the sequencer runs; record is on; overdub is on |
 | `done`, `sel` | all channels were looked for once; the selected track, -1 = not known |
-| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks that are no audio tracks have one more: `[MIDI monitor, input port, input channel, output port, output channel]`, `null` = not known. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC` and `F5` none, `F6` DIN, `FB` and `F4` DAW; any other number is a hash of the name of a connected device. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
+| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks that are no audio tracks have one more: `[MIDI monitor, input port, input channel, output port, output channel]`, `null` = not known. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC`, `F5` and `F4` none, `F6` DIN, `FB` DAW; any other number is a hash of the name of a connected device. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
 | `u` | the meters in the order of `ch`, left and right, two hex digits each, 0-127 for -60 to 0 dBFS after fader and pan. `--` = none; only the right one `--` = one bar for both |
 
 Reading is spread out: per tick at most a few channels, those on the screen first.

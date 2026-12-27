@@ -114,7 +114,7 @@ input[type=range]{padding:0}
 #mx-note{margin:0;padding:8px 12px;background:#f0b83a;color:#17191b;flex:none}
 #mx-strips{flex:1;min-height:0;display:flex;gap:2px;overflow:auto;position:relative;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a5055 #0b0c0d}
 .wait #mx-strips{opacity:.5}
-.strip{flex:0 0 clamp(64px,5.4vw,80px);min-width:0;height:100%;min-height:384px;max-height:620px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
+.strip{flex:0 0 clamp(64px,5.4vw,80px);min-width:0;height:100%;min-height:428px;max-height:660px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
 .here .mx-head{animation:mx-here 1.2s ease-out}
 @keyframes mx-here{0%,40%{box-shadow:inset 0 0 0 2px #fff}}
 .strip.first{margin-left:12px}
@@ -136,8 +136,9 @@ input[type=range]{padding:0}
 .mx-midi{padding:0 3px 2px;text-align:center;flex:none}
 #mixer .mx-midi button{display:block;width:100%;min-height:0;height:22px;padding:0;font-size:10px;font-weight:600;color:#a3abb2;border-radius:4px}
 #mixer .mx-midi button.on{color:#7cc4ff}
-.mx-midi small{display:block;font-size:9px;line-height:11px;height:23px;padding-top:1px;color:#a3abb2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mx-midi small span{display:block}
+.mx-midi small{display:block;font-size:8px;line-height:10px;color:#8b9399;text-transform:uppercase;letter-spacing:.03em}
+.mx-midi div{height:56px}
+.mx-midi span{display:block;font-size:10px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mx-sends{display:grid;grid-template:repeat(2,34px)/1fr 1fr;padding:0 2px;flex:none}
 .mx-send{position:relative;display:grid;place-items:center;cursor:ns-resize;touch-action:pan-x;font-size:10px;font-variant-numeric:tabular-nums}
 .mx-send>*{grid-area:1/1}

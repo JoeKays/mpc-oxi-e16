@@ -40,7 +40,7 @@ _Static_assert(offsetof(struct st, ci) == 32, "st.ci");
 #define TV_NUMFLT 0x03
 #define TV_NUMINT 0x13
 #define TV_THREAD 8
-#define MAXSLOTS 8           /* func + up to 6 args + top sentinel */
+#define MAXSLOTS 20          /* func + up to 16 args + top sentinel */
 
 struct tv slots[MAXSLOTS];    /* [0]=func, [1..n]=args, [n+1]=top sentinel */
 struct st L;
@@ -58,8 +58,8 @@ static void frame_reset(int nargs, int tag)
     L.top = (unsigned char *)&slots[nargs + 1];
 }
 
-static double slotd(int i) { double d; memcpy(&d, &slots[i].u, 8); return d; }
 static long long sloti(int i) { long long v; memcpy(&v, &slots[i].u, 8); return v; }
+static double slotd(int i) { return (double)sloti(i); }   /* the results are integers, levels scaled 1e6 */
 
 static int fails;
 #define CHECK(cond, msg) do { \
@@ -147,9 +147,9 @@ int main(void)
     getLevels(&L);
     CHECK(slotd(5) == blocks_before, "non-pcm fd not tracked");
 
-    CHECK(feq(slotd(1), 16383.0 / 32768.0, 1e-4), "peak L ~ 0.5");
-    CHECK(feq(slotd(2), 0.25, 1e-6), "peak R == 0.25");
-    CHECK(feq(slotd(4), 0.25, 1e-4), "rms R ~ 0.25");
+    CHECK(feq(slotd(1) / 1e6, 16383.0 / 32768.0, 1e-4), "peak L ~ 0.5");
+    CHECK(feq(slotd(2) / 1e6, 0.25, 1e-6), "peak R == 0.25");
+    CHECK(feq(slotd(4) / 1e6, 0.25, 1e-4), "rms R ~ 0.25");
 
     frame_reset(4, TV_NUMFLT);
     n = info(&L);
@@ -166,14 +166,32 @@ int main(void)
     ioctl(fd, OX_PCM_IOCTL_WRITEI_FRAMES, &xi);
     frame_reset(5, TV_NUMFLT);
     getLevels(&L);
-    CHECK(feq(slotd(1), 0.5, 1e-6), "float peak L == 0.5");
-    CHECK(feq(slotd(2), 0.75, 1e-6), "float peak R == 0.75 (abs)");
-    CHECK(feq(slotd(3), 0.5, 1e-4), "float rms L == 0.5");
-    CHECK(feq(slotd(4), 0.75, 1e-4), "float rms R == 0.75");
+    CHECK(feq(slotd(1) / 1e6, 0.5, 1e-6), "float peak L == 0.5");
+    CHECK(feq(slotd(2) / 1e6, 0.75, 1e-6), "float peak R == 0.75 (abs)");
+    CHECK(feq(slotd(3) / 1e6, 0.5, 1e-4), "float rms L == 0.5");
+    CHECK(feq(slotd(4) / 1e6, 0.75, 1e-4), "float rms R == 0.75");
     frame_reset(4, TV_NUMFLT);
     info(&L);
     CHECK(slotd(2) == (double)OX_FMT_FLOAT_LE, "info: fmt == FLOAT_LE");
     CHECK(slotd(3) == 44100.0, "info: rate updated by second hw_params");
+
+    /* --- both sides of every pair --- */
+    int (*getSides)(void *) = (int (*)(void *))dlsym(RTLD_DEFAULT, "oxie16_getSides");
+    CHECK(getSides != NULL, "getSides exported");
+    if (!getSides) return 1;
+    frame_reset(16, TV_NUMINT);
+    n = getSides(&L);
+    CHECK(n == 16 && sloti(1) == (500000LL << 24 | 750000), "getSides: left 0.5, right 0.75");
+    CHECK(sloti(2) == 0 && sloti(16) >= 2, "getSides: no second pair, blocks last");
+    hw_params_fill(&hp, OX_FMT_FLOAT_LE, 4, 44100);
+    ioctl(fd, OX_PCM_IOCTL_HW_PARAMS, &hp);
+    for (int i = 0; i < NFR * 2; i++) f32[i] = 0.25f * (float)(i % 4);
+    xi.buf = f32; xi.frames = NFR / 2;
+    ioctl(fd, OX_PCM_IOCTL_WRITEI_FRAMES, &xi);
+    frame_reset(16, TV_NUMINT);
+    getSides(&L);
+    CHECK(sloti(1) == 250000 && sloti(2) == (500000LL << 24 | 750000), "getSides: the second pair too");
+    blocks_before += 1;
 
     /* --- pass 3: pre-6.1 ioctl number must parse too --- */
     hw_params_fill(&hp, OX_FMT_S32_LE, 1, 96000);

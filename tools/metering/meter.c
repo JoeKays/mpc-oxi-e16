@@ -436,6 +436,24 @@ int oxie16_getPairs(const void *L)
     return out_nums(L, 16, v) ? 16 : 0;
 }
 
+/* getSides(0,0,..,0) -> s0..s14, blocks: like getPairs, but both channels of
+ * the pair, packed as left << 24 | right (each scaled 1e6, at most 24 bits). */
+int oxie16_getSides(const void *L)
+{
+    Slot *s = pick_slot();
+    int64_t v[16] = {0};
+    if (s) {
+        v[15] = (int64_t)atomic_load_explicit(&s->blocks, memory_order_relaxed);
+        unsigned ch = (s->channels <= MAXCH) ? s->channels : 0;
+        for (unsigned c = 0; c < 30 && c < ch; c++) {
+            float p = atomic_load_explicit(&s->peak[c], memory_order_relaxed);
+            int64_t x = p > 0 ? (p < 16.0f ? (int64_t)(p * 1e6) : 16000000) : 0;
+            v[c / 2] |= (c & 1) ? x : x << 24;
+        }
+    }
+    return out_nums(L, 16, v) ? 16 : 0;
+}
+
 /* ---- interposers --------------------------------------------------- */
 static int (*real_open)(const char *, int, ...);
 static int (*real_open64)(const char *, int, ...);
