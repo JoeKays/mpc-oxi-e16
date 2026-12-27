@@ -406,12 +406,30 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     m.tracks[2].Type = { value = "Plugin" }
     E.project = E.project or {}
     E.project.SaveTrack = function(n, p) assert(type(n) == "string" and type(p) == "string"); saved = n .. "|" .. p return true end
-    E.project.LoadTrack = function(p, c, a) assert(type(p) == "string"); if not p:find("xtp") then return false end loaded = { p, c, a }; m.tracks[20] = MM.track("Track 3", 0.5, 1); m.tracks[20].SetName = function(n) m.tracks[20].Name.value = n end return true end
-    tpl = function(run)
+    local stuck
+    E.tracks.CreateTrack = function(kind)                  -- one argument, the kind; throws like the MPC
+      if kind ~= "Plugin" then error("Failed to create Track") end
+      local t = MM.track("Plugin 021", 0.5, 1, "Plugin"); t.SetName = function(n) t.Name.value = n end
+      m.tracks[20] = t
+    end
+    E.project.LoadTrack = function(p, c, a)                -- like the MPC: replaces the current track, named after the file
+      loaded = { p, c, a, E.tracks.currentTrack.Index.value }
+      m.tracks[loaded[4]].Name.value = "track-template"
+      return true
+    end
+    tpl = function(go)
+      local function run(n, ...) go(8, ...); for _ = 1, n // 40 do go(40) end end   -- the page keeps asking
+      local cur, select = E.tracks.currentTrack.Index, E.tracks.SetCurrentTrack
       run(8, { 14, 0, 7 }); H.eq(saved, "Track 3|/nvme/MPC Documents/Devices/OXIE16/track-template.xtp", "the selected track, the ending says its kind"); H.eq(pic.mix.say[2], "Plugin template saved: Track 3")
-      run(8, { 14, 0, 8 }); H.eq(pic.mix.say[2], "The MPC could not load the Drum template.")
-      run(80, { 14, 0, 10 }); H.eq(loaded[2] or loaded[3], false, "without clips"); H.eq(pic.mix.say[2], "New track 21: Track 21", "a name of its own"); H.eq(pic.mix.say[1], 3)
-      m.tracks[20].Name.value = ""; run(140); m.tracks[20] = nil
+      run(8, { 14, 0, 8 }); H.eq(pic.mix.say[2], "The MPC could not create a Drum track."); H.eq(loaded, nil, "no track of its own: nothing is loaded")
+      E.tracks.SetCurrentTrack = function() stuck = true end
+      run(220, { 14, 0, 10 }); H.eq(stuck, true); H.eq(loaded, nil, "the new one is not selected: the other track stays as it is")
+      H.eq(pic.mix.say[2], "Could not select Plugin 021, it is empty and nothing was loaded.")
+      E.tracks.SetCurrentTrack = select; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
+      run(150, { 14, 0, 10 }); H.eq(loaded[4], 20, "into the new track"); H.eq(loaded[2] or loaded[3], false, "without clips")
+      H.eq(m.tracks[20].Name.value, "Plugin 021", "its own name, not the one of the file"); H.eq(m.tracks[2].Name.value, "Track 3")
+      H.eq(pic.mix.say[2], "New track 21: Plugin 021"); H.eq(pic.mix.say[1], 4)
+      cur.value = 2; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
     end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
     E.controlSurface.record = { Press = function() held = held + 1; E.sequencer.RecordState.value = 1 - E.sequencer.RecordState.value end, Release = function() held = held - 1 end }

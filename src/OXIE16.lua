@@ -3380,31 +3380,49 @@ do
       end
       tell("No template from this kind of track (" .. kind .. ").")
     elseif KINDS[k] then
+      -- LoadTrack replaces the CURRENT track (field log 27.12.), so: make an empty one, select it, look, then load.
       local _, before = names()
-      local ok, r = pcall(function() return mpc.project.LoadTrack(TPL .. KINDS[k][2], false, false) end)
-      log("template: LoadTrack " .. KINDS[k][2] .. " -> " .. tostring(ok) .. " " .. tostring(r))
-      if ok and r ~= false then X.made = { at = tick + 50, before = before }
-      else tell("The MPC could not load the " .. KINDS[k][1] .. " template.") end
+      local ok, r = pcall(function() return mpc.tracks.CreateTrack(KINDS[k][1]) end)
+      log("template: CreateTrack " .. KINDS[k][1] .. " -> " .. tostring(ok) .. " " .. tostring(r))
+      if ok and r ~= false then X.made = { kind = KINDS[k], at = tick + 10, stop = tick + 150, before = before }
+      else tell("The MPC could not create a " .. KINDS[k][1] .. " track.") end
     end
   end
-  local function made()                                    -- the new track is there; two of one name would confuse the meter insert
-    local t, n = names()
-    local new
-    for i = #t, 1, -1 do
-      local s = t[i][2]
-      if n[s] > (X.made.before[s] or 0) then new = t[i] break end
+  local function made()                                    -- the steps after CreateTrack; loads only into the track it made
+    local q = X.made
+    q.at = tick + 10
+    local function over(text) X.made, X.find, X.done = nil, 0, false; tell(text) end
+    if popupOpen() then return over("A window opened on the MPC, nothing was loaded.") end
+    if not q.id then                                       -- 1. which one is new?
+      local t, n = names()
+      for i = #t, 1, -1 do
+        local id, s = t[i][1], t[i][2]
+        if n[s] == 1 and not q.before[s] then q.id, q.name, q.raw = id, s, get(strip(id), "Name") break end
+      end
+      if not q.id then
+        if tick >= q.stop then over("The new track did not appear, nothing was loaded.") end
+        return
+      end
+    elseif not q.loaded then                               -- 2. is it selected, and still the empty one?
+      local o = strip(q.id) or {}
+      if trim(get(o, "Name")) == q.name and tostring(get(o, "Type") or ""):lower():find(q.kind[1]:lower(), 1, true) and X.current() == q.id then
+        local ok, r = pcall(function() return mpc.project.LoadTrack(TPL .. q.kind[2], false, false) end)
+        log("template: LoadTrack " .. q.kind[2] .. " into track " .. (q.id + 1) .. " -> " .. tostring(ok) .. " " .. tostring(r))
+        if not ok or r == false then return over("The MPC could not load the template, " .. q.name .. " is empty.") end
+        q.loaded, q.at = true, tick + 50
+        return
+      end
+      if tick >= q.stop then return over("Could not select " .. q.name .. ", it is empty and nothing was loaded.") end
+    else                                                   -- 3. it is called like the file now: give it its own name back
+      local o = strip(q.id)
+      local s = trim(get(o or {}, "Name"))
+      if s ~= q.name then
+        local ok, why = callm(o, "SetName", q.name)
+        log("template: name " .. s .. " -> " .. q.name .. " " .. tostring(ok) .. " " .. tostring(why))
+      end
+      return over("New track " .. (q.id + 1) .. ": " .. q.name)
     end
-    X.made, X.find, X.done = nil, 0, false
-    if not new then tell("The MPC loaded the template, but no new track is there.") return end
-    local s = new[2]
-    if n[s] > 1 then
-      local base, i = s:gsub(" %d+$", ""), 2
-      while n[base .. " " .. i] do i = i + 1 end
-      s = base .. " " .. i
-      local ok, why = callm(strip(new[1]), "SetName", s)
-      log("template: track " .. (new[1] + 1) .. " " .. new[2] .. " -> " .. s .. " " .. tostring(ok) .. " " .. tostring(why))
-    end
-    tell("New track " .. (new[1] + 1) .. ": " .. s)
+    if X.current() ~= q.id then callm(mpc.tracks, "SetCurrentTrack", q.raw) end
   end
   function X.step()
     if X.made and tick >= X.made.at then made() end
