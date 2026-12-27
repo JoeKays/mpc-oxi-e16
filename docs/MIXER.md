@@ -21,9 +21,9 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   output, inserts and sound, without clips. There is one template for each kind of track. Your other tracks stay as they are.
   An encoder of the E16 can do it too: choose `New track from template` for press or hold in the editor.
 - **Output:** the list under the fader shows where the audio goes and changes it: `Sub 1`, `Out 1/2` and so on,
-  `-` and `+` step through it. It needs the
-  OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no function for this, so the plugin uses
-  the one behind the screen of the MPC. If a firmware is different, the line only shows the output, or nothing.
+  `-` and `+` step through it. It needs the OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no
+  function for this, so the plugin uses the one behind the screen of the MPC. If a firmware is different, the line only
+  shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
 - **Rename or delete a track:** right click on its head, on a tablet press it longer. You are asked again before it is
   deleted.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
@@ -34,8 +34,8 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   switch `Arm Track` on the page of the plugin, saved with the project. `Record Stems` next to it starts and stops the recorder
   for all armed channels, no matter in which insert you press it.
 - **Audio in** (audio tracks): the input the track records from, by list or with `-` and `+`: first the stereo pairs, then
-  the single channels. It works like the output, on the MPC Live III (and the XL,
-  not tested).
+  the single channels, `none` are those your MPC does not have. It works like the output, on the MPC Live III (and the
+  XL, not tested).
 - **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it you choose
   the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
 
@@ -47,5 +47,5 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   The outputs need the meter add-in of the same version.
 - While a window is open on the MPC, the mixer waits until it is closed.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
-- Audio inputs and outputs, Send To, the monitor of audio tracks and the insert effects cannot be changed here yet.
+- Send To, the monitor of audio tracks and the insert effects cannot be changed here yet.
 - There is no password. Everybody in the same network can move the faders.

@@ -1,0 +1,214 @@
+# Host internals: audio inputs and outputs of the MPC
+
+How the mixer reads and sets the audio output of every channel and the audio input of audio tracks. The Lua API of the MPC
+has no function for either. This page has the results, the way there with its wrong turns, and what to do after a
+firmware update.
+
+- Code: [`tools/meterinsert/src/oxie16_trackmap.h`](../tools/meterinsert/src/oxie16_trackmap.h) (in the OXIE16 Meter plugin),
+  `X.outs` and `X.output` in `src/OXIE16.lua`, `output` and `input` in `web/mixer.js`
+- Tool: [`tools/re/mpcre.py`](../tools/re/mpcre.py), looks things up in the MPC program
+- Addresses are those of the program of MPC 3.10.0.49 (arm64, stripped, position independent). They only help to find the
+  place again: the plugin uses no fixed address.
+- **[device]** = confirmed on an MPC Live III, **[code]** = read from the disassembly only, **[guess]** = not checked
+
+## In short
+
+1. Output and input are **mixer parameters** of a `Program`, like volume and pan.
+2. They are set with the virtual function `Program::setParameter(component, parameter, value)`, at `+0x50` in the vtable
+   of every kind of program. It puts the value into a queue to the audio thread, so it may be called from the script thread.
+3. They are read from two fields in the memory of the program.
+
+| What | Component | Parameter | Value |
+|---|---|---|---|
+| Volume | 0x101 | 7 | float |
+| Pan | 0x101 | 10 | float |
+| **Audio output** | 0x101 | **0x145** (325) | list index as float, see below |
+| **Audio input** (`AudioProgram` only) | 0x101 | **0x48a** (1162) | list index as float, see below |
+
+The names of the functions are ours, the program has no symbols. The class names are real, from its RTTI.
+
+## From a track to its program
+
+```
+5Track (a secondary base)   +0x058  name (juce::String)
+                            +0x178  X*            normal tracks;  X + 0xa0 = Program*
+                            +0x3f0  Program*      submixes and returns
+Program                     +0x610  output route, the copy for the screen
+                            +0xa30  Inserts*
+AudioProgram : Program      +0x3f0c uint32 input
+```
+
+**[device]** The plugin has no pointer to start from. It searches the heap once for the vtable pointers of `5Track`, in a
+thread of its own with low priority, because that takes far too long for the script thread. The vtables come from the RTTI:
+class name <- typeinfo + 8, typeinfo <- vtable - 8. After that every read is a few `process_vm_readv` calls, which fail
+instead of crashing on a bad pointer. Before a use the vtable pointer and the hash of the name are compared again, so a
+deleted or renamed track is noticed.
+
+In the code the MPC itself gets the program from `+0xc08` of the whole `Track` object (3080). `+0x178`/`+0x3f0` count from the
+secondary base the scan finds.
+
+## The output
+
+### Reading
+
+`Program + 0x610`, 32 bytes **[device]**:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0 | int | destination: 0 none, 1 submix, 2 output |
+| 4 | int | number of the submix or the output pair, from 0 |
+| 8 | uint64 | channels, bit 0 left, bit 1 right (3 = stereo) |
+| 16, 20 | int | seen as 0 and 1 |
+| 24 | float | gain: 1.0 stereo, 0.5 for a single output **[code]** |
+
+This is the value of a property at `Program + 0x5f0` (listeners first, the value at `+0x20`).
+
+### Setting
+
+The value is the index in the list of the MPC (`0x2a7d8c0` index to route, `0x2a7d844` route to index):
+
+| Index | Output |
+|---|---|
+| 0 | none |
+| 1-8 | submix 1-8, tracks only |
+| 9 ... | output pairs, 9 = Out 1/2 |
+| 9 + number of pairs ... | single outputs, left and right in turn **[code]** |
+
+The plugin offers 1-24 **[device]**. Cmd 11 reports single outputs with codes of its own, 101-132, because the index
+depends on the number of pairs. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
+
+The names on the web page are those of the output channels of the mixer (`masterTracks`). On the Live III outputs 1-6 are the
+jacks, from 7 on they are USB outputs and count from 1 again **[device]**.
+
+## The input
+
+`AudioProgram + 0x3f0c`, a uint32, the value of a property at `+0x3ef0` **[device]**. Reading and setting use the same numbers:
+
+| Raw value | Input |
+|---|---|
+| 0-13 | stereo pairs, 0 = channels 1/2 |
+| 14, 15 | nothing, the MPC takes them as 0 |
+| 16-43 | single channels, 16 = channel 1 |
+
+The gap: the numbers are made for 16 pairs, but the Live III has 14. So the list index of its screen is not the raw value.
+`0x2da03f0` (index to raw) adds 2 to everything above 13 when there are 14 pairs, `0x2da040c` goes back.
+
+### Which channel is what
+
+The MPC always counts 28 channels: first the hardware inputs, then USB, the rest is `<none>` **[device]**. It does not hide the
+last ones, so the mixer lists them too.
+
+- **Hardware inputs** depend on the device. `0x26d7ce4` tells the type of a channel (0 hardware, 1 USB, 2 none), and asks
+  `0x2706a50` for the model. The model comes from `/sys/firmware/devicetree/base/inmusic,product-code` and a table at
+  `0x7a14760` (112 bytes for each model; its position is the model id).
+- **USB channels**: the object `MpcAudioIOChannelTypes` has them at `+0x50` (24 when it is made, the setting
+  `USBAudioIOConfiguration` can make it 8), at `+0x60` a bool: the inputs are those of the MPC itself. The plugin finds the object in
+  the same scan as the tracks.
+
+| Product code | Model id | Device | Hardware in | Hardware out | In the plugin |
+|---|---|---|---|---|---|
+| ACVG | 16 | MPC Live III | 2 | 6 | yes **[device]** |
+| ACVC | 14 | MPC XL | 4 | 8 | yes **[code]** |
+| ACVA3 | 12 | MPC One | 2 | 2 | no |
+| ACVR2 | 20 | MPC Key 37 | 2 | 2 | no |
+| ADA2S | 22 | Force | 2 | 4 | no |
+
+The other models are left out because their number of channels is not known, and with it where the single ones start. The input
+is not shown there. To add one, compare its list with the raw values (cmd 11, bits 16 and up) and extend
+`hardwareInputs()` and `isInput()`, `inReal()` in `web/mixer.js`.
+
+## The function
+
+`Program::setParameter(this, uint32 component, uint32 parameter, float value)`, at `0x2c7a804`:
+
+- **Where:** entry `+0x50` in the main vtable of all 18 program classes (`AudioProgram`, `DrumProgram`, `SubmixProgram`,
+  `SendProgram`, ...), always the same function.
+- **What it does:** a few parameter numbers are handled at once, everything else goes with a lock into the queue of the audio
+  thread. `0x2c85000` takes it out there and sets the parameter, `0x2b6fcc0` has the case for 0x145. The copy for the screen
+  follows a moment later through a `PropertyPairThreadBridge`.
+- **Who else calls it that way:** loading a project (`0x2025b2c`: 7, 10, 0x145 one after the other). The screen uses the same
+  parameters (0x145 at `0x25ef744`, 0x48a at `0x25ea680`) through `0x1fbee4c`, which is about undo **[guess]**. So a change from
+  the mixer is probably not in the undo list.
+
+### What the plugin checks before it calls
+
+1. It runs on the main thread. The scripts of the MPC do.
+2. The name hash of the track is the one the script meant, and the track object is still the same one.
+3. The 96 instructions of the function look as expected. Page addresses and targets of calls are masked out, they change with
+   every build. The result is remembered.
+4. For an input: the program is an `AudioProgram` and the value exists.
+
+If anything does not fit nothing is called. The mixer then only shows the values. `X.outs` compares what was set with
+what is read for about 1.5 seconds and reports a value the MPC did not take.
+
+## Commands of the plugin
+
+`oxie16_meter_vst(cmd, page, a, hash1, hash2)` returns five integers. The hashes are FNV-1a and DJB2 of the track name.
+
+| Cmd | Page | Returns |
+|---|---|---|
+| 11 | -1 | scan: rows, or -1 while it runs |
+| 11 | row | rows, output code + (input + 1) << 16, hash1, hash2, valid |
+| 12 | -1 | status, hardware inputs, USB inputs |
+| 12 | row | sets the output to `a`: status |
+| 13 | row | sets the input to `a`: status |
+
+Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value.
+
+## The way there
+
+What did not work is here too, so that nobody has to try it twice.
+
+1. **The Lua API** (dump of all names): MIDI ports, channels and monitor of a track, but nothing for audio routing. Only
+   a track template (`LoadTrack`) brings an output with it.
+2. **Reading:** `AudioOutputRoute` in the RTTI names led to the listeners of the property, and from there to `Program + 0x5f0`.
+   Compared with the MPC, all outputs were right.
+3. **First try to set it, wrong:** the function that sets this property (`0x20e8140`) looked right: it tells all listeners, and
+   the program calls it itself. It was found by its code and called. **On the device the value was in memory, but the sound
+   and the screen of the MPC did not change, and after that the mixer showed wrong values.** The property is the copy for the
+   screen. The bridge fills it from the audio side, not the other way round.
+4. **The right way:** the code that loads a project does not touch the property. It calls one function three times, with
+   7, 10 and 0x145. 7 and 10 are volume and pan, so 0x145 had to be the output. The vtables of all programs point to the
+   same function, which also made the search for its code unnecessary.
+5. **The input:** `audioInput` strings led nowhere. The users of `AudioInputRoute` did: two of them ask with a `dynamic_cast` for an
+   `AudioProgram` and read `+0x3f0c`. The page of the audio track on the screen passes its choice on as parameter 0x48a.
+6. **The numbers of the input:** 2 + 24 channels make 13 pairs, so the first version started the single channels at 13. The
+   comparison with the list on the device showed 28 channels, with `Input 27,28 <none>` as a pair. With 14 pairs
+   the gap from `0x2da03f0` made sense.
+
+A check on the device is worth more than another hour of disassembly: steps 3 and 6 looked right in the code.
+
+## Do it again
+
+```sh
+export MPC_BIN=/path/to/MPC                 # the program from a firmware image or from the device
+python3 tools/re/mpcre.py check             # does the plugin fit this firmware?
+
+python3 tools/re/mpcre.py strings 'AudioOutputRoute|AudioInputRoute'
+python3 tools/re/mpcre.py class 12AudioProgram          # +0x50 is setParameter
+python3 tools/re/mpcre.py callers 0x2c7a804             # 0x2025b2c... is the loading of a project
+python3 tools/re/mpcre.py const 0x48a                   # who uses the parameter of the input
+python3 tools/re/mpcre.py dis 0x2025af0 0x60            # volume, pan and output in a row
+```
+
+The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
+
+### After a firmware update
+
+1. `mpcre.py check` with the new program. On the device the log says the same:
+   `journalctl -u acvs | grep OXIE16 | grep "outputs of"` has `setting works` or `setting is off (0)`.
+2. **`setParameter` is different:** look at the new code in `mpcre.py class 12AudioProgram`, entry `+0x50`, and compare it with
+   `dis`. Only if it still does the same, take its first 96 instructions into `kSetter` and `kSetterMask` (mask branches with
+   `0xfc000000`, `adrp` with `0x9f00001f`, and the `ldr`/`add` that uses the page with `0xffc003ff`).
+3. **Outputs or inputs are missing or wrong in the mixer:** an offset moved. Follow the loading of a project again: it
+   reads the output at `+0x610` (`0x2025448`) and the input at `+0x3f0c` (`0x2025868`).
+4. Compare a submix, an output pair, a single output, an input pair and a single input with the screen of the MPC, then set
+   each of them and listen.
+
+The tests use stand-ins with the same class names and offsets: `tools/meterinsert/tests/test_trackmap.cpp`.
+
+## Not done
+
+- **Send To** of a track.
+- **Single outputs** can be shown, not chosen.
+- **Monitor of audio tracks:** loading a project also sets `AudioProgram + 0x3ce0` and `+0x3d78`. One of them may be it **[guess]**.
