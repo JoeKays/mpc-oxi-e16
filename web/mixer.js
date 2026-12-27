@@ -226,7 +226,7 @@
     if (x === 0) return 'Off';
     if (x < 9) return names[127 + x] || 'Sub ' + x;
     const pair = x < 25 ? x - 9 : (x - 101) >> 1, name = names[140 + pair] || `Out ${2 * pair + 1}/${2 * pair + 2}`;
-    return x < 25 ? name : name.replace(/(\d+)\D+(\d+)\s*$/, x % 2 ? '$1' : '$2');
+    return x < 25 ? name : name.replace(/(\d+)\D+(\d+)(?=\D*$)/, x % 2 ? '$1' : '$2');   // "31,32 <none>" too
   }
   function output(s) {
     const x = /^(midi|cv)/i.test(s.type) ? null : s.out, list = canSet && x != null;
