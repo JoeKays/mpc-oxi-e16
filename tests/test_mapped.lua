@@ -499,8 +499,8 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       H.eq(pic.mix["in"][1] .. " " .. pic.mix["in"][2], "2 24"); H.eq(ch(0)[15], nil, "no audio track: no input")
       wrote = nil; go(8, { 26, 0, 3 }); H.eq(wrote, nil, "and none to be set")
       routes[1][3] = 0; run(400); H.eq(ch(0)[15], 0, "Input 1,2"); H.eq(ch(0)[14], 3, "the output is still there")
-      go(8, { 26, 0, 13 }); H.eq(ch(0)[15], 13, "at once"); run(400); H.eq(wrote[2], 13); H.eq(ch(0)[15], 13, "Input 1"); H.eq(ch(0)[14], 3)
-      deaf = true; go(8, { 26, 0, 5 }); run(800); H.eq(ch(0)[15], 13, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the input of Track 1."); deaf = nil
+      go(8, { 26, 0, 16 }); H.eq(ch(0)[15], 16, "at once"); run(400); H.eq(wrote[2], 16); H.eq(ch(0)[15], 16, "Input 1"); H.eq(ch(0)[14], 3)
+      deaf = true; go(8, { 26, 0, 5 }); run(800); H.eq(ch(0)[15], 16, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the input of Track 1."); deaf = nil
       wrote = nil
       go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); H.eq(wrote, nil, "only what there is")
       routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")

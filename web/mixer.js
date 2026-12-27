@@ -173,22 +173,24 @@
     const go = (x) => { s.in = x; s.until.in = performance.now() + 2000; input(s); Live.mix(OP.input, s.id, x); };
     s.inList = h('select', { title: 'Audio input' });
     s.inList.addEventListener('change', () => { const x = +s.inList.value; s.inList.blur(); go(x); });
-    s.inStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous input' : 'Next input' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.inAll[s.inAll.indexOf(s.in) + n]; if (x != null) go(x); }); return b; });
+    s.inStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous input' : 'Next input' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.inAll[s.inAll.indexOf(s.in === 14 || s.in === 15 ? 0 : s.in) + n]; if (x != null) go(x); }); return b; });
     s.inBox = h('div', { className: 'mx-to mx-in', hidden: true }, h('small', {}, 'Audio In'), s.inList, h('div', { className: 'steps' }, ...s.inStep));
     s.midiBox.append(s.inBox);
   }
-  const inPairs = () => (inputs[0] + inputs[1]) / 2, inFirst = () => (inPairs() === 14 ? 16 : inPairs());
+  // The MPC counts 28 channels: 0-13 pairs, 14 and 15 nothing (it takes them as 0), 16-43 single ones. Those the device has not are "<none>".
+  const inChannel = (x) => (x > 15 ? x - 16 : 2 * x), inReal = (x) => (x > 15 ? x - 15 : 2 * x + 2) <= inputs[0] + inputs[1];
   function inText(x) {
-    const one = x >= inFirst(), a = one ? x - inFirst() : 2 * x, usb = a >= inputs[0], n = usb ? a - inputs[0] : a;
-    return (usb ? 'USB ' : 'In ') + (one ? n + 1 : `${n + 1}/${n + 2}`);
+    const a = inChannel(x), usb = a >= inputs[0], n = usb ? a - inputs[0] : a;
+    return inReal(x) ? (usb ? 'USB ' : 'In ') + (x > 15 ? n + 1 : `${n + 1}/${n + 2}`) : 'None';
   }
   function input(s) {
-    const x = s.in, on = canSet && x != null && inputs[0] * inputs[1] > 0;
+    const x = s.in === 14 || s.in === 15 ? 0 : s.in, on = canSet && x != null && inputs[0] * inputs[1] > 0;
     s.inBox.hidden = !on;
     if (!on) return;
-    const all = [...range(inPairs(), (i) => i), ...range(2 * inPairs(), (i) => inFirst() + i)], sig = String(inputs), at = all.indexOf(x);
+    const all = range(44, (i) => i).filter((i) => i === x || (i !== 14 && i !== 15 && inReal(i)));   // one that is not there only as long as it is set
+    const sig = inputs + ':' + all, at = all.indexOf(x);
     s.inAll = all;
-    s.inStep.forEach((b, i) => { b.disabled = at < 0 || all[at + (i ? 1 : -1)] == null; b.setAttribute('aria-label', b.title + ' ' + s.title); });
+    s.inStep.forEach((b, i) => { b.disabled = all[at + (i ? 1 : -1)] == null; b.setAttribute('aria-label', b.title + ' ' + s.title); });
     if (document.activeElement === s.inList) return;
     if (sig !== s.inSig) { s.inSig = sig; s.inList.replaceChildren(...all.map((n) => h('option', { value: String(n) }, inText(n)))); }
     s.inList.value = String(x); s.inList.setAttribute('aria-label', 'Audio input ' + s.title);

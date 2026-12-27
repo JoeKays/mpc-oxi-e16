@@ -423,8 +423,8 @@ inline bool readRoute(uint64_t prog, int64_t& out)
 // MpcAudioIOChannelTypes: size_t USB channels at +0x50, bool at +0x60: the inputs are those of the MPC itself.
 inline int hardwareInputs(const char* product)
 {
-    static const struct { const char* code; int n; } known[] = { { "ACVG", 2 }, { "ACVC", 4 }, { "ACVA3", 2 }, { "ACVR2", 2 }, { "ADA2S", 2 } };
-    for (const auto& k : known) if (!strcmp(product, k.code)) return k.n;       // Live III, XL, One, Key 37, Force
+    static const struct { const char* code; int n; } known[] = { { "ACVG", 2 }, { "ACVC", 4 } };      // only those with 28 channels
+    for (const auto& k : known) if (!strcmp(product, k.code)) return k.n;       // Live III, XL
     return 0;
 }
 
@@ -447,8 +447,9 @@ inline int64_t usbInputs(const std::vector<uint64_t>& channels)
 
 inline bool isInput(int64_t raw)
 {
-    const int64_t pairs = (g_hardware + g_usb) / 2, first = pairs == 14 ? 16 : pairs;       // the MPC leaves a gap there
-    return g_hardware > 0 && g_usb > 0 && raw >= 0 && (raw < pairs || (raw >= first && raw < first + 2 * pairs));
+    // the MPC always counts 28 channels: 0-13 pairs, 14 and 15 nothing, 16-43 single ones; those it has not are "<none>"
+    const int64_t have = std::min<int64_t>(28, g_hardware + g_usb);
+    return g_hardware > 0 && g_usb > 0 && raw >= 0 && (raw < 14 ? 2 * raw + 1 < have : raw >= 16 && raw - 16 < have);
 }
 
 inline bool isAudioProgram(uint64_t prog)
