@@ -22,6 +22,8 @@
 #                             quickstart
 #   OXIE16Setup/              the one-tap MPC 3.11 Launcher installer (v1.6.0,
 #                             assembled by scripts/pack-launcher.sh)
+#   editor/                   the mapping editor to open on a computer (v1.7.0)
+#   templates/                default.json, the mapping in use without a file
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
 #                             RELEASE_NOTES.md, and the readable source as
@@ -61,6 +63,9 @@ cp docs/*.md "$rel/docs/"
 # the default mapping, as a starting point for the editor
 mkdir -p "$rel/templates"
 cp templates/default.json "$rel/templates/"
+# the editor for a computer without an MPC (the MPC serves the same files itself)
+mkdir -p "$rel/editor"
+cp web/* "$rel/editor/"
 # optional device pieces for the Q-Link mode sync (v1.5.0): prebuilt,
 # so a user needs no docker — only scp and install.sh. The .so files are
 # local build artifacts (gitignored like build/): a tree without them

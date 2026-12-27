@@ -1,8 +1,8 @@
 # OXIE16 — OXI E16 ↔ Akai MPC Live III
 
 Turn an **OXI E16** (running the community *e16-launcher* custom firmware) into a
-full 16-encoder control surface for the **Akai MPC Live III**: an 8-page mixer
-remote (volume, pan, sends), a themed Q-Link page with per-group colours, live
+full 16-encoder control surface for the **Akai MPC Live III**: a 16-page mixer
+remote (volume, pan, sends, Q-Links) that you can rearrange in the browser, a themed Q-Link page with per-group colours, live
 4-character labels, a compact title line, and a per-LED RGB ring renderer
 that the stock firmware simply does not have.
 
@@ -12,7 +12,16 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ![Platform](https://img.shields.io/badge/platform-MPC%20Live%20III%20%2B%20OXI%20E16-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
+![The mapping editor](https://raw.githubusercontent.com/JoeKays/mpc-oxi-e16/main/docs/images/editor.png)
+
 ## Highlights
+
+- **Mapping editor** - since v1.7.0 the MPC serves an editor for the browser at
+  `http://<address of the MPC>:8616`: any channel, parameter or Q-Link on any
+  encoder, with a picture of the E16, live view and `Save to MPC`. Without a
+  mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
+- **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
+  MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 
 - **Mixer pages** — 16 tracks × volume, pan, sends 1–4. MPC fader law on the
   labels (`-inf`, `-6.0`, `+3.5`), pan as `L50 … C … R50`. Since v1.4.5 a
@@ -58,7 +67,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 | Piece | Requirement |
 | --- | --- |
 | MPC | Akai MPC Live III, firmware 3.10.x, launcher-based device-script loader (`acvs` service; `az01-launch-MPC` is only the process name) |
-| E16 | OXI E16 with the community **e16-launcher** custom firmware ([github.com/charlesvestal/e16-sdk-examples](https://github.com/charlesvestal/e16-sdk-examples); the `ring.*` LED API is optional but required for the full renderer). Since v1.2.0 the launcher must be the v119 build (16 scene pages + `controller.setPage`); the scene does not load on v118. See the CHANGELOG's v1.2.0 firmware notice |
+| E16 | OXI E16 with the community **e16-launcher** custom firmware by Charles Vestal. The mixer needs 16 scene pages and `controller.setPage`, which are in the fork [github.com/JoeKays/e16-sdk-examples](https://github.com/JoeKays/e16-sdk-examples) and not yet in the [original](https://github.com/charlesvestal/e16-sdk-examples). The current fork also has `page.setPageName`, so that the page picker shows the names of your own mapping; everything else works without it. How to build and flash it: [`docs/DEPLOY_TOOLCHAIN.md`](docs/DEPLOY_TOOLCHAIN.md) |
 | Link | A working MIDI connection between the two devices (USB or DIN) |
 | Host | Nothing for installation — the release ships ready-to-install files. Only to re-sign the MPC script yourself (different firmware): a machine that can run `build.sh` (see `CONTRIBUTING.md`) |
 
@@ -89,6 +98,16 @@ patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.
 
 Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
+
+**Updating from an older version?** Always do both, the `OXIE16Setup` tile and
+the new `e16mixer.lua` on the E16. The two sides must be from the same version.
+
+### Your own mapping (optional)
+
+Open `http://<address of the MPC>:8616` in a browser in the same network, change
+what you like and press `Save to MPC`. [`docs/EDITOR.md`](docs/EDITOR.md) explains
+it step by step. There is no password: everybody in the same network can open the
+editor and save, so use it only in a network you trust.
 
 ### Manual install (all firmware versions)
 
@@ -232,6 +251,7 @@ oxie16/
 ├── docs/
 │   ├── PROTOCOL.md               ← full CC map, timing, rate limits
 │   ├── LIMITATIONS.md            ← platform limits, evidence tags, workarounds
+│   ├── EDITOR.md                 ← the mapping editor, step by step
 │   ├── USER_MANUAL.md            ← operation, ring semantics, troubleshooting
 │   ├── DEPLOY_TOOLCHAIN.md       ← signing, services, release pipeline, CI
 │   ├── PANEL_RESEARCH.md         ← MPC panel-note research: XL note map, gating result, learn routes
@@ -249,6 +269,7 @@ oxie16/
 
 ## Documentation
 
+- [`docs/EDITOR.md`](docs/EDITOR.md) — the mapping editor, step by step.
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — every CC number, the 14-bit value
   space, the drip sweep, the display pacing ceilings.
 - [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — what the MPC Lua API, the

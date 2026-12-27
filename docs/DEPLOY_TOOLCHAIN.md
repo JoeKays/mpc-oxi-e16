@@ -44,10 +44,12 @@ USB-storage mode.** The output port is bound at service start
 ## Installing the e16-launcher firmware
 
 The E16 side runs on the community
-[e16-launcher](https://github.com/charlesvestal/e16-sdk-examples) firmware
+[e16-launcher](https://github.com/charlesvestal/e16-sdk-examples) firmware,
+in the version of the fork [JoeKays/e16-sdk-examples](https://github.com/JoeKays/e16-sdk-examples)
+(16 scene pages, `controller.setPage`, `page.setPageName`)
 (Lua 5.4 embedded, plus the `ring.*` per-LED API the renderer uses).
 
-1. **Build the firmware** from the launcher repo with the E16 SDK:
+1. **Build the firmware** from the fork with the E16 SDK:
    `git submodule update --init --recursive`, then
    `cmake -S . -B build && cmake --build build` produces `build/launcher.bin`
    (`.hex` and `.syx` next to it). Cross-compiler setup: the launcher repo's

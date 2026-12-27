@@ -1,25 +1,55 @@
 # Changelog
 
-## Unreleased
+## v1.7.0
 
-- **Mapped pages:** a `mapping.json` from the web editor (`web/`) in `MPC Documents/Devices/OXIE16/` gives
-  every encoder its own channel, parameter, label, press and hold. Changes apply within two seconds. Pages the
-  file does not name, and everything without a file, stay as they are. Needs all three parts of this version:
-  `OXIE16.lua`, `oxie16bridge.so` and the E16 scene. Page names in the page picker also need a launcher
-  firmware with `page.setPageName`.
-- **Live view:** the MPC now serves the editor itself at `http://<address of the MPC>:8616`. "Live" shows what the
-  E16 shows right now, with the full names of the 16 Q-Links. The editor on a computer can connect to the MPC too.
-  "Save to MPC" stores the mapping there without copying files, the one before stays as `mapping.json.bak`. There is
-  no password: everybody in the same network can look and save.
-- **Hands on in the live view:** turn, press and hold the encoders there and change the page; MPC and E16 follow.
-- **Q-Link layouts:** the "Q-Links" view of the editor shows the parameters of the screen that is open on the MPC. Drag
-  them to other encoders, give them a label or color, or leave an encoder dark. The screen is recognized by the names of
-  Q-Link 1 and 2, or any others you tick. Stored on the MPC as `qlinks.json`; without it everything stays as it is.
-- **Fixed:** a new track on the built-in VOLUME page could leave its encoder without a name.
-- **Fixed:** built-in pages opened after a mapped page could miss the labels of the last encoders.
-- **Q-Links on mapped pages:** any Q-Link of Project 1, Project 2, Track or Screen on any encoder, next to mixer
-  channels, or a whole page of them. One mode per page (the MPC has only one at a time). Missing channels are
-  still filled with the Q-Link of the same place where the page asks for it.
+*(Released 27.12.2026)*
+
+**The mapping editor.** The MPC now serves an editor for your browser: decide for every encoder what it does, see it on a
+picture of the E16 and save it straight to the MPC. Guide: [docs/EDITOR.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/EDITOR.md)
+
+> **Updating: always install both sides.** The MPC script and the E16 scene of this version belong together.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. Copy `e16mixer.lua` to `/scripts` on the E16 in Disk Mode and start it again.
+> 3. Open `http://<address of the MPC>:8616` in a browser in the same network.
+>
+> **There is no password.** Everybody in the same network can open the editor, turn encoders and save a mapping. Use it
+> only in a network you trust.
+>
+> An installed MPC Sidekick and its settings stay untouched.
+
+### Added
+- **Mapped pages:** every encoder has its own channel, parameter, label, color, press and hold. Volumes, pans, sends and
+  Q-Links can be mixed on one page. Stored as `mapping.json` in `MPC Documents/Devices/OXIE16/`, changes apply within
+  two seconds.
+- **Live view:** the editor shows what the E16 shows right now, with the full names of the 16 Q-Links. Turn, press and
+  hold the encoders there and change the page; MPC and E16 follow.
+- **Save to MPC** without copying files. The mapping before stays as `mapping.json.bak`.
+- **Q-Links on any encoder** of a mapped page, from Project 1, Project 2, Track or Screen. One mode per page, because the
+  MPC has only one at a time. `last opened` keeps the mode that is open and does not switch the MPC.
+- **Q-Link layouts:** drag the parameters of an MPC screen to other encoders, give them a label or color, or leave an
+  encoder dark. The screen is recognized by the names of its Q-Links. Stored as `qlinks.json`.
+- **Quick learn:** hold a Q-Link encoder of Project 1, Project 2 or Track, move a control on the MPC, let go. The Q-Link
+  now moves that control. Needs MPC OS 3.11 and the Sidekick add-in.
+- **Default mapping:** `templates/default.json` holds the 16 default pages as a starting point. Pages your mapping
+  leaves out stay the default ones.
+- **The editor for a computer:** `editor/index.html` in the zip works without an MPC.
+
+### Changed
+- **The title shows the page name** (`VOLUME 1-16`, `PAN MASTER`) without the counter behind it. While you turn, it shows
+  channel and value.
+- **New names in the page picker:** `VOL` is `VOL A`, `VOLB` is `VOL M`, `PANB` is `PAN M`, `QLNK` is `SCREEN`.
+- **Channels with their default name** are labeled `TR1` and `Sub1` instead of `T1` and `S1`. The editor can change that.
+- **Encoders without a channel stay dark** instead of showing a green dot.
+
+### Fixed
+- A new track on the VOLUME page could leave its encoder without a name.
+- The labels of the last encoders could be missing after a page change.
+
+### Good to know
+- The page picker on the E16 shows the names of your own pages only with a launcher firmware that has
+  `page.setPageName` ([fork](https://github.com/JoeKays/e16-sdk-examples)). Everything else works without it.
 
 ## v1.6.0
 

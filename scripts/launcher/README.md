@@ -22,6 +22,12 @@ the E16 -- copy it by Disk Mode to `/scripts` and reload the launcher firmware
 (see `docs/DEPLOY_TOOLCHAIN.md`). After an E16 reboot or USB-mode visit, restart
 the MPC service (or press this tile again).
 
+## The mapping editor
+
+After the install the MPC serves it at `http://<address of the MPC>:8616`, for
+browsers in the same network. There is no password. See `docs/EDITOR.md` in the
+release zip.
+
 ## After a reboot
 
 The addin-restore patch (step 6) detects missing LD_PRELOAD registrations at

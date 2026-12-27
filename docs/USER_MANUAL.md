@@ -69,6 +69,8 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   first. Needs the Sidekick add-in and an MPC OS version it supports (3.11),
   else holding does nothing; `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
+- **Your own pages** - the editor at `http://<address of the MPC>:8616` changes what
+  every encoder does, see [`EDITOR.md`](EDITOR.md).
 - **Default mapping** - without a `mapping.json` the pages above are in use, and a
   page your mapping leaves out stays the one above. `templates/default.json` holds
   exactly these pages, to start your own from (editor: Mapping tab, `Load
