@@ -1,7 +1,7 @@
 -- run: lua5.3 tests/test_qmatch.lua   (from the qm folder)
 local function slurp(p) local f = assert(io.open(p, "rb")); local s = f:read("a"); f:close(); return s end
-local J  = dofile("script/qjson.lua")
-local QM = dofile("script/qmatch.lua")
+local J  = dofile("modular_track_name_matching/qjson.lua")
+local QM = dofile("modular_track_name_matching/qmatch.lua")
 local pass, fail = 0, 0
 local function ok(cond, name) if cond then pass = pass + 1 else fail = fail + 1; print("FAIL: " .. name) end end
 local function eq(a, b, name) if a == b then pass = pass + 1 else fail = fail + 1; print(string.format("FAIL: %s (got %s, want %s)", name, tostring(a), tostring(b))) end end
@@ -18,10 +18,12 @@ eq(QM.norm(QM.norm("Audio 004 (Model)")), "MODEL", "norm: idempotent")
 eq(QM.norm(""), "", "norm: empty")
 
 -- 2. json -------------------------------------------------------------------------------
-local plain = J.decode(slurp("tests/fix_example.json"))
-local esc   = J.decode(slurp("tests/fix_example_escaped.json"))
-local rdraw = J.decode(slurp("tests/fix_example_read_raw.json"))
-local rdesc = J.decode(slurp("tests/fix_example_read_escaped.json"))
+local file = slurp("modular_track_name_matching/screen.example.json")
+local escaped = file:gsub('"[^"]*"', function(x) return (x:gsub(" ", "\\u0020")) end)
+local plain = J.decode(slurp("modular_track_name_matching/screen.example.json"))
+local esc   = J.decode(escaped)
+local rdraw = J.decode((file:gsub("%s", "")))
+local rdesc = J.decode((escaped:gsub("%s", "")))
 eq(plain.pages[1].match.anchors[1].name, "Time Division", "json: plain")
 eq(esc.pages[1].match.anchors[1].name, "Time Division", "json: \\u0020 escapes decode to spaces")
 eq(rdraw.pages[1].match.anchors[1].name, "TimeDivision", "json: Read() drops raw spaces (raw file)")
@@ -35,7 +37,7 @@ eq(J.decode("[]")[1], nil, "json: empty array")
 -- 3. validation + compile -----------------------------------------------------------------
 eq(#QM.validate(plain), 0, "validate: example is valid")
 eq(#QM.validate(rdraw), 0, "validate: Read()-stripped raw file is still valid")
-local function broken(f) local d = J.decode(slurp("tests/fix_example.json")); f(d); return d end
+local function broken(f) local d = J.decode(slurp("modular_track_name_matching/screen.example.json")); f(d); return d end
 local function has(errs, path) for _, e in ipairs(errs) do if e.path == path then return true end end return false end
 ok(has(QM.validate(broken(function(d) d.pages[1].slots[1].label = "TOOLONG" end)), "pages[0].slots[0].label"), "validate: label too long")
 ok(has(QM.validate(broken(function(d) d.pages[2].id = "timing" end)), "pages[1].id"), "validate: duplicate id")
@@ -63,7 +65,8 @@ eq(best(names{ "Time Division" }), nil, "match: min_assigned 3 rejects a 1-name 
 eq(best(names{ "Time Division", "Swing", "x" }), "timing", "match: min_assigned reached")
 eq(best(names{ "Time Division", "Horizontal Zoom", "Swing", "x" }), "timing", "match: exclude removes the view page")
 eq(best(names{ "Foo", "Bar", "Baz", "Qux" }), nil, "match: unknown page")
-eq(best(TIMING, "project2"), nil, "match: only pages of the asked mode")
+eq(best(TIMING, "project2"), "project2", "match: a page without anchors is for its whole mode")
+eq(best(TIMING, "track"), nil, "match: only pages of the asked mode")
 local D = { format = "oxie16-qlayout", version = 1, pages = {
   { id = "a", match = { anchors = { { name = "X" } } }, priority = 1, slots = {} },
   { id = "b", match = { anchors = { { name = "X" } } }, priority = 2, slots = {} },

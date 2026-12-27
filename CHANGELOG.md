@@ -12,6 +12,10 @@
   "Save to MPC" stores the mapping there without copying files, the one before stays as `mapping.json.bak`. There is
   no password: everybody in the same network can look and save.
 - **Hands on in the live view:** turn, press and hold the encoders there and change the page; MPC and E16 follow.
+- **Q-Link layouts:** the "Q-Links" view of the editor shows the parameters of the screen that is open on the MPC. Drag
+  them to other encoders, give them a label or color, or leave an encoder dark. The screen is recognized by the names of
+  Q-Link 1 and 2, or any others you tick. Stored on the MPC as `qlinks.json`; without it everything stays as it is.
+- **Fixed:** a new track on the built-in VOLUME page could leave its encoder without a name.
 - **Fixed:** built-in pages opened after a mapped page could miss the labels of the last encoders.
 - **Q-Links on mapped pages:** any Q-Link of Project 1, Project 2, Track or Screen on any encoder, next to mixer
   channels, or a whole page of them. One mode per page (the MPC has only one at a time). Missing channels are

@@ -50,7 +50,7 @@ return (function()
     if type(groups) ~= "table" then e("colors", "must be an object") groups = {} end
     for k, v in pairs(groups) do if not is_hex(v) then e("colors." .. tostring(k), "must be #RRGGBB") end end
     if layout.abbreviations ~= nil and type(layout.abbreviations) ~= "table" then e("abbreviations", "must be an object") end
-    if type(layout.pages) ~= "table" or #layout.pages == 0 then e("pages", "needs at least one page") return errs end
+    if type(layout.pages) ~= "table" then e("pages", "must be an array") return errs end
     local seen = {}
     for pi, p in ipairs(layout.pages) do
       local pp = "pages[" .. (pi - 1) .. "]"
@@ -75,6 +75,8 @@ return (function()
           if m.min_assigned ~= nil and not is_int(m.min_assigned, 0, 16) then e(pp .. ".match.min_assigned", "must be 0..16") end
         end
       elseif m ~= nil and type(m) ~= "table" then e(pp .. ".match", "must be an object") end
+      if p.names ~= nil and type(p.names) ~= "table" then e(pp .. ".names", "must be an array") end
+      if p.slots ~= nil and type(p.slots) ~= "table" then e(pp .. ".slots", "must be an array") goto continue end
       local claimed, used = {}, {}
       for si, s in ipairs(p.slots or {}) do
         local sp = pp .. ".slots[" .. (si - 1) .. "]"
@@ -123,7 +125,8 @@ return (function()
     for pi, p in ipairs(layout.pages) do
       if not bad[pi] and type(p) == "table" then
         local cp = { id = p.id, title = p.title, mode = p.mode or "screen", priority = p.priority or 0, order = pi,
-                     anchors = {}, exclude = {}, slots = {}, names = {} }
+                     anchors = {}, exclude = {}, slots = {}, names = {}, seen = {} }
+        for i, n in ipairs(p.names or {}) do cp.seen[i - 1] = norm(n) end   -- the 16 names when the layout was made
         local m = p.match or {}
         cp.require = m.require or "all"
         cp.min_assigned = m.min_assigned or 0
@@ -171,10 +174,10 @@ return (function()
       if ok then found = found + 1 end
     end
     if p.require == "all" and found < #p.anchors then return nil end
-    if found == 0 then return nil end
+    if #p.anchors == 0 and p.mode ~= "screen" then found = 1 elseif found == 0 then return nil end   -- without anchors: for the whole mode
     local cov, tot = 0, #p.names
     for _, k in ipairs(p.names) do if rd.by[k] then cov = cov + 1 end end
-    return { ratio = found / #p.anchors, specific = #p.anchors, priority = p.priority,
+    return { ratio = found / math.max(1, #p.anchors), specific = #p.anchors, priority = p.priority,
              coverage = tot > 0 and cov / tot or 0, order = p.order }
   end
 
@@ -248,7 +251,10 @@ return (function()
         src = list and list[s.from.nth] or nil
         if src == nil then out.missing[#out.missing + 1] = s.from.key end
       end
-      explicit[s.e16] = { src = (not s.hidden) and src or nil, label = s.label, color = s.color, hidden = s.hidden }
+      -- label and colour belong to the parameter: another one at the same place keeps its automatic look
+      local was = src and page.seen[src] or ""
+      local same = was == "" or was == rd.keys[src]
+      explicit[s.e16] = { src = (not s.hidden) and src or nil, label = same and s.label or nil, color = same and s.color or nil, hidden = s.hidden }
       if src ~= nil then out.claimed[src] = true end
     end
     for ch = 0, 15 do

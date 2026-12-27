@@ -40,7 +40,7 @@ for f in web/*.*; do check "same $f" cmp -s <(tr -d '\r' < "$f") <(curl -s "$U/$
 check "no other files" is "$(code --path-as-is $U/../../etc/passwd)" 404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
-check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":3}'
+check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":4}'
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
@@ -99,6 +99,16 @@ printf 'PUT /api/mapping HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"for
 check "half a one changes nothing" is "$(cat "$M/mapping.json")" "$two"
 check "no leftovers" is "$(ls "$M" | tr '\n' ' ')" "mapping.json mapping.json.bak "
 chmod 555 "$M"; [ "$(id -u)" = 0 ] || check "a full or locked drive is reported" is "$(put "$one")" 507; chmod 755 "$M"
+echo "-- qlinks.json"
+MV=$V; V=http://127.0.0.1:$P2/api/qlinks; lay='{"format":"oxie16-qlayout","version":1,"pages":[]}'
+check "none yet" is "$(code $V)" 404
+check "a mapping does not belong there" is "$(put "$one" -H 'If-None-Match: *')" 400
+check "layouts do" is "$(put "$lay" -H 'If-None-Match: *')" 200
+check "in their own file" is "$(cat "$M/qlinks.json")" "$lay"
+check "and come back" is "$(curl -s $V)" "$lay"
+check "the mapping is untouched" is "$(cat "$M/mapping.json")" "$two"
+check "layouts are no mapping" is "$(code -X PUT --data-binary "$lay" $MV)" 400
+V=$MV
 echo "-- hands"
 cat > "$T/t.lua" <<'EOF'
 local f = assert(package.loadlib(arg[1] .. "/bridge.so", "oxie16_take"))

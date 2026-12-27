@@ -48,6 +48,13 @@ main{display:grid;grid-template-columns:210px minmax(380px,1fr) 350px;gap:20px;p
 .knob span{position:absolute;inset:27%;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;line-height:1.2;pointer-events:none}
 .knob b{font-size:14px;color:#fff}
 .play .knob{cursor:ns-resize}
+.order .knob{cursor:grab}
+.order .pick{visibility:hidden}
+.knob.away{opacity:.4}
+.knob.drop{border-color:var(--sel);background:#3a3320}
+.knob.hid svg{opacity:.35}
+.knob.key span::after{content:'';position:absolute;top:-2px;width:6px;height:6px;border-radius:50%;background:var(--sel)}
+#ghost{position:fixed;z-index:9;transform:translate(-50%,-50%);pointer-events:none;background:var(--sel);color:#17191b;font-weight:600;padding:6px 10px;border-radius:8px;white-space:nowrap}
 .knob.down svg .cap{fill:#3a3f44}
 #hint{max-width:560px;margin:8px auto;min-height:20px;font-size:13px;color:var(--mut)}
 #project{max-width:560px;margin:0 auto 10px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
@@ -75,6 +82,10 @@ input[type=range]{padding:0}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:8px;max-width:90vw}
 .ql{width:100%;border-collapse:collapse;font-size:13px}
 .ql th,.ql td{text-align:left;padding:3px 8px 3px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.ql input{margin:0}
+.list button{display:block;width:100%;text-align:left;margin:4px 0}
+.list small{display:block;opacity:.75}
+.note{border-left:4px solid var(--warn);padding:2px 0 2px 10px;margin:8px 0}
 .ql th{width:28px;color:var(--mut);font-weight:400}
 .ql td:last-child{text-align:right;padding-right:0;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}

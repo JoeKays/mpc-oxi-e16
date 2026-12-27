@@ -1,7 +1,18 @@
 # Name-based Q-Link matching and the modular layout files
 
-Status: specification + reference implementation (`script/qmatch.lua`, `script/qjson.lua`, 76 host tests).
-Not yet wired into `OXIE16.lua`; the hook points are listed in section 9.
+Status: in use. `qmatch.lua` and `qjson.lua` are embedded into `OXIE16.lua` by `tools/embed-libs.py`; the "Q-Links" view
+of the web editor (`web/qlinks.js`, the same rules) writes the file. `tests/test_qlinks.js` compares the two.
+
+What differs from the first draft below:
+
+* The file is `MPC Documents/Devices/OXIE16/qlinks.json`, read by the bridge (`oxie16_read`), so spaces survive. It is
+  checked every two seconds.
+* It works in all four modes. A page of `project1`, `project2` or `track` without anchors is for the whole mode.
+* `names`: the 16 names when the layout was made. A label or color applies only while its Q-Link has that name.
+* A layout is about places: "Q-Link 3" of a mapped page and the hybrid cell 3 show what the layout puts on place 3.
+* `stable_reads` is 1, `unmatch_reads` 2 and `unmatch_min` 1 in the script: a half-loaded screen does not have the
+  names of any layout, so nothing is gained by waiting. `settings` and `abbreviations` of the file are not used yet.
+* The names are read every 60 ms while a page shows Q-Links (`S.mp.follow`).
 
 ## 1. Goal
 

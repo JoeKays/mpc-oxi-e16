@@ -13,6 +13,7 @@
 //                     else changed it, If-None-Match: * only if there is none; otherwise 412
 //   POST /api/do      what the reader did in the live view, one per line: "t <encoder 0-15> <detents> <1 = fine>",
 //                     "p <encoder>" press, "h <encoder>" hold, "g <page 1-16>"; goes to OXIE16.lua as <dir>/do
+//   GET, PUT /api/qlinks  the same for qlinks.json, the Q-Link layouts
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
 // The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
@@ -60,7 +61,7 @@ struct client {
 	char origin[128];
 	char *body;             // of a PUT, malloc'd
 	long want, got;
-	int todo;               // the body is for /api/do, not mapping.json
+	const char *file;       // where the body of a PUT goes, NULL: it is for /api/do
 	char *out;              // what is still to be sent, malloc'd
 	size_t len, off;
 	int closing;            // close once out is empty
@@ -227,9 +228,12 @@ static void file(struct client *c, const char *name, int headonly) {
 }
 
 // ---- mapping.json
-static long readmap(char *b) {  // -> size, -1 = no such file; sets etag
+static const char *filefor(const char *path) {
+	return !strcmp(path, "/api/mapping") ? "mapping.json" : !strcmp(path, "/api/qlinks") ? "qlinks.json" : NULL;
+}
+static long readmap(const char *file, char *b) {  // -> size, -1 = no such file; sets etag
 	char name[300];
-	snprintf(name, sizeof name, "%s/mapping.json", data);
+	snprintf(name, sizeof name, "%s/%s", data, file);
 	int fd = open(name, O_RDONLY | O_CLOEXEC);
 	etag[0] = 0;
 	if (fd < 0) return -1;
@@ -260,10 +264,10 @@ static void store(struct client *c) {
 	header(c->req, "If-Match", match, sizeof match);
 	header(c->req, "If-None-Match", none, sizeof none);
 	c->body[c->got] = 0;
-	if (c->body[0] != '{' || (long)strlen(c->body) != c->got || !strstr(c->body, "oxie16-mapping")) { fail(c, "400 Bad Request"); return; }
-	long n = readmap(old);
+	if (c->body[0] != '{' || (long)strlen(c->body) != c->got || !strstr(c->body, *c->file == 'm' ? "oxie16-mapping" : "oxie16-qlayout")) { fail(c, "400 Bad Request"); return; }
+	long n = readmap(c->file, old);
 	if ((match[0] && strcmp(match, etag)) || (none[0] == '*' && n >= 0)) { fail(c, "412 Precondition Failed"); return; }
-	snprintf(name, sizeof name, "%s/mapping.json", data);
+	snprintf(name, sizeof name, "%s/%s", data, c->file);
 	snprintf(tmp, sizeof tmp, "%s.new", name);
 	snprintf(bak, sizeof bak, "%s.bak", name);
 	if ((n > 0 && (n != c->got || memcmp(old, c->body, (size_t)n)) && !writeall(bak, old, n)) || !writeall(tmp, c->body, c->got) || rename(tmp, name)) {
@@ -273,7 +277,7 @@ static void store(struct client *c) {
 		fail(c, "507 Insufficient Storage");
 		return;
 	}
-	readmap(old);
+	readmap(c->file, old);
 	reply(c, "200 OK", "text/plain", "saved", 5, 0);
 }
 
@@ -339,31 +343,32 @@ static void request(struct client *c) {
 	else if (!origin[0]) own = 1;                             // not a web page of somebody else
 	else if (!strncmp(origin, "http://", 7)) { header(c->req, "Host", host, sizeof host); own = !strcasecmp(origin + 7, host); }
 	if (!strcmp(method, "OPTIONS") && c->origin[0]) { reply(c, "200 OK", "text/plain", "", 0, 0); return; }
-	c->todo = !strcmp(method, "POST") && !strcmp(path, "/api/do");
-	if (c->todo || (!strcmp(method, "PUT") && !strcmp(path, "/api/mapping"))) {
+	int hands = !strcmp(method, "POST") && !strcmp(path, "/api/do");
+	if (hands || (!strcmp(method, "PUT") && filefor(path))) {
+		c->file = hands ? NULL : filefor(path);
 		char len[24];
 		header(c->req, "Content-Length", len, sizeof len);
 		long n = strtol(len, NULL, 10);
 		if (!own) { fail(c, "403 Forbidden"); return; }
 		if (n <= 0) { fail(c, "411 Length Required"); return; }
-		if (n > (c->todo ? 2000 : FILEMAX)) { fail(c, "413 Content Too Large"); return; }
+		if (n > (hands ? 2000 : FILEMAX)) { fail(c, "413 Content Too Large"); return; }
 		if (!(c->body = malloc((size_t)n + 1))) { fail(c, "500 Internal Server Error"); return; }
 		const char *b = strstr(c->req, "\r\n\r\n") + 4;
 		long k = c->have - (b - c->req);
 		c->want = n;
 		c->got = k > n ? n : k;
 		memcpy(c->body, b, (size_t)c->got);
-		if (c->got == c->want) { if (c->todo) act(c); else store(c); }
+		if (c->got == c->want) { if (c->file) store(c); else act(c); }
 		return;
 	}
 	if (strcmp(method, "GET") && !head) { fail(c, "405 Method Not Allowed"); return; }
 	path[strcspn(path, "?#")] = 0;
 	if (!strcmp(path, "/api/info")) {
-		static const char info[] = "{\"app\":\"oxie16\",\"api\":3}";
+		static const char info[] = "{\"app\":\"oxie16\",\"api\":4}";
 		reply(c, "200 OK", "application/json", info, sizeof info - 1, head);
-	} else if (!strcmp(path, "/api/mapping")) {
+	} else if (filefor(path)) {
 		static char b[FILEMAX + 1];
-		long n = readmap(b);
+		long n = readmap(filefor(path), b);
 		if (n >= 0) reply(c, "200 OK", "application/json", b, (size_t)n, head); else fail(c, "404 Not Found");
 	} else if (!strcmp(path, "/api/live")) {
 		readlive();
@@ -383,7 +388,7 @@ static void input(struct client *c) {
 		ssize_t n = recv(c->fd, c->body + c->got, (size_t)(c->want - c->got), MSG_DONTWAIT);
 		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { drop(c); return; }
 		if (n > 0) { c->got += n; c->since = now(); }
-		if (c->got == c->want) { if (c->todo) act(c); else store(c); }
+		if (c->got == c->want) { if (c->file) store(c); else act(c); }
 		return;
 	}
 	ssize_t n = c->stream || c->closing ? recv(c->fd, junk, sizeof junk, MSG_DONTWAIT) : recv(c->fd, c->req + c->have, (size_t)(REQMAX - 1 - c->have), MSG_DONTWAIT);

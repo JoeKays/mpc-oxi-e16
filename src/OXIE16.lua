@@ -77,7 +77,7 @@ local PAGES = {
 -- every Q page drives the 16 Q-Link slots of the mode the MPC is currently in
 -- (Screen on page 16, Project 1/2 and Track on the new pages, switched BY HAND
 -- on the MPC -- the Lua API can neither read nor switch the Q-Link mode).
-S.mp = { qof = {}, pages = {}, namePend = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
+S.mp = { qof = {}, place = {}, look = {}, pages = {}, namePend = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
 local function pgd(p) return S.mp.pages[p] and S.mp.desc or PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
 local function isQ(p) return pgd(p).q == true end  -- v1.4.9: every page whose 16 slots are the current mode's Q-Links
 local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
@@ -432,6 +432,266 @@ S.qjson = (function()
   return J
 end)()
 -- END modular_track_name_matching/qjson.lua
+-- BEGIN modular_track_name_matching/qmatch.lua (Q-Link layouts)
+S.qm = (function()
+  local QM = {}
+
+  local MODES = { screen = true, project1 = true, project2 = true, track = true }
+
+  ---------------------------------------------------------------------------- names
+  local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+  -- strip a track scope: "Audio 004 (Model)" -> "Model" (same rule as qnrm() in OXIE16.lua; idempotent)
+  local function unscope(s)
+    s = trim(s)
+    local pre, grp = s:match("^(.-)%s*(%b())$")
+    if pre and grp and pre:match("%a") and grp:match("%a") then
+      return trim(grp:sub(2, -2))
+    end
+    return s
+  end
+
+  -- comparison key: the file may have lost its spaces (mpc.filesystem.Read), so spaces, case,
+  -- punctuation and underscores never matter
+  function QM.norm(raw)
+    return (unscope(raw):upper():gsub("[^A-Z0-9]", ""))
+  end
+  local norm = QM.norm
+
+  ---------------------------------------------------------------------------- validation
+  local function is_int(v, lo, hi) return math.type(v) == "integer" and v >= lo and v <= hi end
+  local function is_hex(s) return type(s) == "string" and s:match("^#%x%x%x%x%x%x$") ~= nil end
+
+  function QM.validate(layout)
+    local errs = {}
+    local function e(path, msg) errs[#errs + 1] = { path = path, msg = msg } end
+    if type(layout) ~= "table" then e("", "layout must be an object") return errs end
+    if layout.format ~= "oxie16-qlayout" then e("format", 'must be "oxie16-qlayout"') end
+    if layout.version ~= 1 then e("version", "must be 1") end
+    local groups = layout.colors or {}
+    if type(groups) ~= "table" then e("colors", "must be an object") groups = {} end
+    for k, v in pairs(groups) do if not is_hex(v) then e("colors." .. tostring(k), "must be #RRGGBB") end end
+    if layout.abbreviations ~= nil and type(layout.abbreviations) ~= "table" then e("abbreviations", "must be an object") end
+    if type(layout.pages) ~= "table" then e("pages", "must be an array") return errs end
+    local seen = {}
+    for pi, p in ipairs(layout.pages) do
+      local pp = "pages[" .. (pi - 1) .. "]"
+      if type(p) ~= "table" then e(pp, "must be an object") goto continue end
+      if type(p.id) ~= "string" or p.id == "" then e(pp .. ".id", "required string")
+      elseif seen[p.id] then e(pp .. ".id", 'duplicate id "' .. p.id .. '"')
+      else seen[p.id] = true end
+      if not MODES[p.mode or "screen"] then e(pp .. ".mode", "must be screen, project1, project2 or track") end
+      local m = p.match
+      local mode = p.mode or "screen"
+      if mode == "screen" then
+        if type(m) ~= "table" or type(m.anchors) ~= "table" or #m.anchors < 1 or #m.anchors > 4 then
+          e(pp .. ".match.anchors", "screen pages need 1 to 4 anchors")
+        else
+          for ai, a in ipairs(m.anchors) do
+            local ap = pp .. ".match.anchors[" .. (ai - 1) .. "]"
+            if type(a) ~= "table" or type(a.name) ~= "string" or norm(a.name) == "" then e(ap .. ".name", "required, must contain letters or digits")
+            elseif a.at ~= nil and not is_int(a.at, 0, 15) then e(ap .. ".at", "must be an integer 0..15") end
+          end
+          if m.require ~= nil and m.require ~= "all" and m.require ~= "any" then e(pp .. ".match.require", 'must be "all" or "any"') end
+          if m.exclude ~= nil and type(m.exclude) ~= "table" then e(pp .. ".match.exclude", "must be an array of names") end
+          if m.min_assigned ~= nil and not is_int(m.min_assigned, 0, 16) then e(pp .. ".match.min_assigned", "must be 0..16") end
+        end
+      elseif m ~= nil and type(m) ~= "table" then e(pp .. ".match", "must be an object") end
+      if p.names ~= nil and type(p.names) ~= "table" then e(pp .. ".names", "must be an array") end
+      if p.slots ~= nil and type(p.slots) ~= "table" then e(pp .. ".slots", "must be an array") goto continue end
+      local claimed, used = {}, {}
+      for si, s in ipairs(p.slots or {}) do
+        local sp = pp .. ".slots[" .. (si - 1) .. "]"
+        if type(s) ~= "table" then e(sp, "must be an object") goto next_slot end
+        local ch = s.e16 ~= nil and s.e16 or (si - 1)
+        if not is_int(ch, 0, 15) then e(sp .. ".e16", "must be an integer 0..15")
+        elseif used[ch] then e(sp .. ".e16", "E16 slot " .. ch .. " is used twice")
+        else used[ch] = true end
+        local f = s.from
+        if f ~= nil then
+          if type(f) ~= "table" then e(sp .. ".from", "must be an object")
+          elseif f.index ~= nil then
+            if not is_int(f.index, 0, 15) then e(sp .. ".from.index", "must be an integer 0..15")
+            elseif claimed[f.index] then e(sp .. ".from.index", "Q-Link " .. f.index .. " is used by two slots")
+            else claimed[f.index] = true end
+          elseif f.name ~= nil then
+            if type(f.name) ~= "string" or norm(f.name) == "" then e(sp .. ".from.name", "must contain letters or digits") end
+            if f.nth ~= nil and not is_int(f.nth, 1, 16) then e(sp .. ".from.nth", "must be 1..16") end
+          elseif f.dark ~= true then e(sp .. ".from", "needs index, name or dark:true") end
+        end
+        if s.label ~= nil and (type(s.label) ~= "string" or #s.label > 4) then e(sp .. ".label", "at most 4 characters") end
+        if s.color ~= nil then
+          if not (is_hex(s.color) or (type(s.color) == "string" and groups[s.color])) then e(sp .. ".color", "#RRGGBB or the name of an entry in colors") end
+        end
+        ::next_slot::
+      end
+      ::continue::
+    end
+    return errs
+  end
+
+  ---------------------------------------------------------------------------- compile
+  local function hex(s) return tonumber(s:sub(2), 16) end
+
+  function QM.compile(layout)
+    local errs = QM.validate(layout)
+    local bad = {}
+    for _, er in ipairs(errs) do
+      local pi = er.path:match("^pages%[(%d+)%]")
+      if pi then bad[tonumber(pi) + 1] = true end
+    end
+    local C = { pages = {}, abbr = {}, groups = {}, settings = layout and layout.settings or {} }
+    if type(layout) ~= "table" or type(layout.pages) ~= "table" then return C, errs end
+    for g, v in pairs(layout.colors or {}) do if is_hex(v) then C.groups[g] = hex(v) end end
+    for k, v in pairs(layout.abbreviations or {}) do if type(v) == "string" then C.abbr[norm(k)] = v end end
+    for pi, p in ipairs(layout.pages) do
+      if not bad[pi] and type(p) == "table" then
+        local cp = { id = p.id, title = p.title, mode = p.mode or "screen", priority = p.priority or 0, order = pi,
+                     anchors = {}, exclude = {}, slots = {}, names = {}, seen = {} }
+        for i, n in ipairs(p.names or {}) do cp.seen[i - 1] = norm(n) end   -- the 16 names when the layout was made
+        local m = p.match or {}
+        cp.require = m.require or "all"
+        cp.min_assigned = m.min_assigned or 0
+        for _, a in ipairs(m.anchors or {}) do cp.anchors[#cp.anchors + 1] = { key = norm(a.name), at = a.at } end
+        for _, x in ipairs(m.exclude or {}) do cp.exclude[#cp.exclude + 1] = norm(x) end
+        for si, s in ipairs(p.slots or {}) do
+          local cs = { e16 = s.e16 ~= nil and s.e16 or (si - 1), label = s.label, hidden = s.hidden == true }
+          local f = s.from
+          if f == nil then cs.from = { index = cs.e16 }
+          elseif f.index ~= nil then cs.from = { index = f.index }
+          elseif f.name ~= nil then cs.from = { key = norm(f.name), nth = f.nth or 1 }; cp.names[#cp.names + 1] = cs.from.key
+          else cs.from = { dark = true } end
+          if s.color ~= nil then cs.color = is_hex(s.color) and hex(s.color) or C.groups[s.color] end
+          cp.slots[#cp.slots + 1] = cs
+        end
+        C.pages[#C.pages + 1] = cp
+      end
+    end
+    return C, errs
+  end
+
+  ---------------------------------------------------------------------------- reading + scoring
+  -- names[0..15]: raw TargetNames as returned by the API ("" = unassigned)
+  function QM.read(names)
+    local rd = { keys = {}, by = {}, assigned = 0 }
+    for i = 0, 15 do
+      local k = norm(names[i] or "")
+      rd.keys[i] = k
+      if k ~= "" then
+        rd.assigned = rd.assigned + 1
+        rd.by[k] = rd.by[k] or {}
+        rd.by[k][#rd.by[k] + 1] = i
+      end
+    end
+    return rd
+  end
+
+  local function score(p, rd)
+    if rd.assigned < p.min_assigned then return nil end
+    for _, x in ipairs(p.exclude) do if rd.by[x] then return nil end end
+    local found = 0
+    for _, a in ipairs(p.anchors) do
+      local ok
+      if a.at ~= nil then ok = rd.keys[a.at] == a.key else ok = rd.by[a.key] ~= nil end
+      if ok then found = found + 1 end
+    end
+    if p.require == "all" and found < #p.anchors then return nil end
+    if #p.anchors == 0 and p.mode ~= "screen" then found = 1 elseif found == 0 then return nil end   -- without anchors: for the whole mode
+    local cov, tot = 0, #p.names
+    for _, k in ipairs(p.names) do if rd.by[k] then cov = cov + 1 end end
+    return { ratio = found / math.max(1, #p.anchors), specific = #p.anchors, priority = p.priority,
+             coverage = tot > 0 and cov / tot or 0, order = p.order }
+  end
+
+  local function better(a, b)                         -- is score a better than score b?
+    if not b then return true end
+    if a.ratio ~= b.ratio then return a.ratio > b.ratio end
+    if a.specific ~= b.specific then return a.specific > b.specific end
+    if a.priority ~= b.priority then return a.priority > b.priority end
+    if a.coverage ~= b.coverage then return a.coverage > b.coverage end
+    return a.order < b.order
+  end
+
+  function QM.best(C, rd, mode)
+    local bp, bs
+    for _, p in ipairs(C.pages) do
+      if p.mode == (mode or "screen") then
+        local s = score(p, rd)
+        if s and better(s, bs) then bp, bs = p, s end
+      end
+    end
+    return bp, bs
+  end
+
+  ---------------------------------------------------------------------------- stabiliser
+  -- The MPC reports empty or half-loaded names while a bank loads (field log: 16 x "-> (empty)").
+  -- A page switch therefore needs the SAME new best page on `stable_reads` consecutive reads, an
+  -- all-empty reading never changes anything, and "no page matches" needs `unmatch_reads` reads
+  -- with at least `unmatch_min` assigned names.
+  function QM.new(C, opts)
+    opts = opts or {}
+    local st = C.settings or {}
+    local M = { C = C, current = nil, cand = nil, n = 0, unm = 0,
+                stable = opts.stable_reads or st.stable_reads or 2,
+                unmatch = opts.unmatch_reads or st.unmatch_reads or 4,
+                unmatch_min = opts.unmatch_min or st.unmatch_min or 4 }
+    function M:update(names, mode)
+      local rd = QM.read(names)
+      self.reading = rd
+      if rd.assigned == 0 then return self.current, false end
+      local best = QM.best(self.C, rd, mode)
+      if best == self.current then self.cand, self.n, self.unm = nil, 0, 0 return self.current, false end
+      if best then
+        self.unm = 0
+        if best == self.cand then self.n = self.n + 1 else self.cand, self.n = best, 1 end
+        if self.n >= self.stable then self.current, self.cand, self.n = best, nil, 0 return best, true end
+        return self.current, false
+      end
+      self.cand, self.n = nil, 0
+      if rd.assigned >= self.unmatch_min then self.unm = self.unm + 1 end
+      if self.unm >= self.unmatch and self.current ~= nil then self.current, self.unm = nil, 0 return nil, true end
+      return self.current, false
+    end
+    function M:reset() self.current, self.cand, self.n, self.unm = nil, nil, 0, 0 end
+    return M
+  end
+
+  ---------------------------------------------------------------------------- resolve
+  -- Result: slots[ch] for every E16 channel 0..15:
+  --   src    = MPC Q-Link index to bind the encoder to (nil = dark channel)
+  --   label  = fixed label from the layout or nil (use the automatic abbreviation)
+  --   color  = 0xRRGGBB or nil (use the automatic group colour)
+  -- A Q-Link claimed by an explicit slot is withdrawn from the identity defaults of the other channels.
+  function QM.resolve(C, page, rd)
+    local out = { slots = {}, claimed = {}, missing = {} }
+    local explicit = {}
+    for _, s in ipairs(page.slots) do
+      local src
+      if s.from.index ~= nil then src = s.from.index
+      elseif s.from.key ~= nil then
+        local list = rd.by[s.from.key]
+        src = list and list[s.from.nth] or nil
+        if src == nil then out.missing[#out.missing + 1] = s.from.key end
+      end
+      -- label and colour belong to the parameter: another one at the same place keeps its automatic look
+      local was = src and page.seen[src] or ""
+      local same = was == "" or was == rd.keys[src]
+      explicit[s.e16] = { src = (not s.hidden) and src or nil, label = same and s.label or nil, color = same and s.color or nil, hidden = s.hidden }
+      if src ~= nil then out.claimed[src] = true end
+    end
+    for ch = 0, 15 do
+      if explicit[ch] then out.slots[ch] = explicit[ch]
+      elseif out.claimed[ch] then out.slots[ch] = { src = nil }          -- its Q-Link now lives on another channel
+      else out.slots[ch] = { src = ch } end
+    end
+    return out
+  end
+
+  function QM.label(C, raw) return C.abbr[norm(raw)] end
+
+  return QM
+end)()
+-- END modular_track_name_matching/qmatch.lua
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
 
@@ -726,7 +986,7 @@ local Q = {}                                     -- ALL per-Q-Link state, one fi
 for _, f in ipairs({ "qp", "qtxt", "qname", "qkey", "qmax", "lastTog",
   "qenum", "qbcAt", "qhold", "qevAt", "qdbgl", "qbsend", "qvsrc",
   "qfullAt", "qvalAt", "qvalPend", "qvalFresh", "qtextPend", "qnamePend",
-  "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg", "qlastp" }) do Q[f] = {} end
+  "qen2", "qen2p", "qen2t", "qen2o", "qen2x", "qcolv", "qasg", "qlastp", "src" }) do Q[f] = {} end
 local hyb = {}               -- v1.5.1: per channel 0..15, true = this VOL A cell mirrors its srcPage (PROJECT 2 since V157) Q-Link slot (VOL A only, cleared on page leave)
 -- Field docs, all per Q-Link (Q.<name>[k], k = 0..15); the native binding
 -- applies every turn, so what remains is READBACK and PUSH state only:
@@ -748,7 +1008,8 @@ local lastTurn = nil        -- the last turned Q-Link: the E16 title shows its v
 local qdbg2At = -100        -- log throttle: the full-value diagnostic of the title slot
 
 local function ql(i)
-  i = S.mp.qof[i] or i                       -- a mapped page may put any Q-Link on encoder i
+  i = S.mp.qof[i] or i                       -- a mapped page or a Q-Link layout may put any Q-Link on encoder i
+  if i < 0 then return nil end               -- a place the layout leaves empty
   local ok, q = pcall(function() return mpc.controlSurface.qlinks[i] end)  -- one space: channel = API index
   if ok then return q end
   return nil
@@ -1039,7 +1300,7 @@ local function qthemeKeys()                        -- recompute the 16 group key
       kmap[k] = nextslot
       nextslot = nextslot % #QPAL + 1
     end
-    Q.qcolv[i] = QPAL[kmap[Q.qkey[i]] or 1]
+    Q.qcolv[i] = S.mp.look[i] and S.mp.look[i].color or QPAL[kmap[Q.qkey[i]] or 1]
   end
 end
 local function qthemeColor(i)                      -- the slot's colour: qthemeKeys resolves the page
@@ -1446,7 +1707,7 @@ local function readQ(full)                              -- full: positions, name
     local q = ql(i)                                  -- keep the local: a bare q hits the GLOBAL q (a
     -- function on the MPC, truthy!) and qval would crash indexing it on
     -- every FULL read
-    local l = qlabel(pfx and cutPrefix(qraw[i], pfx) or qraw[i])
+    local l = S.mp.look[i] and S.mp.look[i].label or qlabel(pfx and cutPrefix(qraw[i], pfx) or qraw[i])
     if l ~= Q.qname[i] then
       Q.qname[i] = l
       if isQ(cur) or hyb[i] then namesChanged = true end   -- was: namesChanged = true
@@ -1468,7 +1729,7 @@ local function readQ(full)                              -- full: positions, name
         -- (tb-1)/127 share flashed ~100% right at the sweep (Bar: 126)
         Q.qp[i] = math.floor(tb / 12600 * FULL + 0.5)
       else
-        Q.qp[i] = boolpos(Q.qtxt[i], qposition(i))
+        Q.qp[i] = q and boolpos(Q.qtxt[i], qposition(i)) or 0
       end
     end
   end
@@ -1482,6 +1743,7 @@ local function qslotLive(i)                     -- 16 slots on a Q page; on VOL 
   return isQ(cur) or hyb[i] == true
 end
 local function pollQ()
+  if tick % 3 == 0 or tick % 25 == 0 then S.mp.follow() end        -- another screen on the MPC: its Q-Link layout
   for i = 0, 15 do
     if qslotLive(i) then
       local q = ql(i)
@@ -1816,7 +2078,10 @@ local function bindNative(on)
   local okAll = true
   for ch = 0, 15 do
     local ok
-    if on then ok = callm(q, "AddInfiniteCCToQLink", ch, CCLO, ch)  -- one space: channel ch = Q-Link ch
+    if on then
+      local src = S.mp.qof[ch] or ch            -- one space: channel ch = Q-Link ch, unless a layout says otherwise
+      Q.src[ch] = src
+      ok = src < 0 or callm(q, "AddInfiniteCCToQLink", ch, CCLO, src)
     else ok = callm(q, "RemoveInfiniteCCToQLink", ch, CCLO) end
     if not ok then okAll = false end
   end
@@ -1882,7 +2147,7 @@ end
 local function bindHybCh(i, on)              -- the hybrid cell's native turn path, one channel only
   local q = qlinkMappings()
   if not q then return false end
-  if on then return callm(q, "AddInfiniteCCToQLink", i, CCLO, S.mp.qof[i] or i) end
+  if on then Q.src[i] = S.mp.qof[i] or i; return callm(q, "AddInfiniteCCToQLink", i, CCLO, Q.src[i]) end
   return callm(q, "RemoveInfiniteCCToQLink", i, CCLO)
 end
 local function hybOff(i)
@@ -1890,6 +2155,7 @@ local function hybOff(i)
   hyb[i] = nil
   cc(i, CCHYB, 0)
   bindHybCh(i, false)
+  names[i] = nil                              -- readNames then sends the track's name again: the E16 has just dropped it
   if lastTurn == i then lastTurn = nil end
 end
 local function updateHyb()                     -- VOL A and mapped pages with a fallback, twice a second
@@ -1948,8 +2214,10 @@ local function updateHyb()                     -- VOL A and mapped pages with a 
   end
 end
 local function refresh()                             -- read everything the current page shows and send it
+  S.mp.recognize(true)
   S.mp.route()
   bindNative(isQ(cur))                            -- the native binding follows the page
+  S.mp.rebind()                                   -- from one Q page to the next only the order may change
   if pgd(cur).map then S.mp.enter() return end
   if isQ(cur) then
     readQ(true)
@@ -2119,7 +2387,7 @@ do
   local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
     cycleSend = true, gotoPage = true, recStems = true, recMaster = true }
-  local PATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", 987654321
+  local PATH, QPATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json", 987654321
   local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
 
   local function yes(v) return v == true or v == 1 end
@@ -2132,17 +2400,82 @@ do
     for _, s in ipairs(p and p.slots or {}) do
       if s.source.type == "qlink" then new[s.e16] = s.source.index - 1 end
     end
+    for i = 0, 15 do new[i] = mp.place[new[i] or i] or new[i] end   -- "Q-Link 3" of a page is place 3 of the layout
     for i = 0, 15 do
       if (new[i] or i) ~= (mp.qof[i] or i) then Q.qname[i] = nil end   -- readQ then drops everything it knew about this encoder
     end
-    mp.qof = new
+    mp.qof, mp.look = new, {}
+    for i = 0, 15 do                                       -- the look goes with the place
+      local w = i
+      for _, s in ipairs(p and p.slots or {}) do if s.e16 == i and s.source.type == "qlink" then w = s.source.index - 1 end end
+      mp.look[i] = mp.at and mp.at[w] or nil
+    end
   end
   -- After the mode demand the Q-Links stay hidden until the MPC has switched: their names change, or, if it
   -- was in that mode already, a moment has passed.
   local function qsig()
     local t = {}
-    for i = 0, 15 do t[#t + 1] = tostring(getv((ql(i) or {}).TargetName) or "") end
+    for i = 0, 15 do t[#t + 1] = mp.rawName(i) end
     return table.concat(t, "|")
+  end
+  function mp.rawName(i)                                   -- the name of MPC Q-Link i, wherever it is shown
+    local ok, o = pcall(function() return mpc.controlSurface.qlinks[i] end)
+    return tostring(ok and o and getv(o.TargetName) or "")
+  end
+
+  -- ---------- Q-Link layouts (qlinks.json): the names tell which screen the MPC shows, the layout says what goes where
+  -- mp.ly = { c = compiled file, m = matcher, page = id in use }, mp.place[i] = Q-Link at place i (-1 = empty),
+  -- mp.look[encoder] = { label, color } where the layout has its own. All empty without a layout.
+  local QNAME = { [4] = "project1", [12] = "project2", [5] = "track", [15] = "screen" }
+  function mp.recognize(entry)                             -- true = another order or look than before
+    local ly, place, at = mp.ly, {}, {}
+    local mode = QNAME[isQ(cur) and QMODE[cur] or mp.hybMode() or 0]
+    if ly and mode then
+      local names = {}
+      for i = 0, 15 do names[i] = mp.rawName(i) end
+      local sig = mode .. "|" .. table.concat(names, "|", 0, 15)
+      if not entry and sig == ly.sig and ly.m.unm == 0 then return false end
+      if entry then ly.m:reset() end
+      ly.sig = sig
+      local page = ly.m:update(names, mode)
+      if not entry and ly.m.reading.assigned == 0 then return false end   -- still loading
+      ly.page = page and page.id
+      if page then
+        for i, s in pairs(S.qm.resolve(ly.c, page, ly.m.reading).slots) do
+          place[i] = s.src or -1
+          if s.src and (s.label or s.color) then at[i] = { color = s.color, label = s.label and s.label .. string.rep(" ", 4 - #s.label) } end
+        end
+      end
+    elseif ly then ly.page = nil end
+    local t = {}
+    for i = 0, 15 do t[#t + 1] = (place[i] or i) .. ":" .. (at[i] and (at[i].label or "") .. (at[i].color or "") or "") end
+    local key = table.concat(t, "|")
+    if key == mp.placeKey then return false end
+    mp.placeKey, mp.place, mp.at = key, place, at
+    return true
+  end
+  function mp.rebind()                                     -- the MPC's own turn path follows the order
+    local m = qlinkMappings()
+    if not m then return end
+    for ch = 0, 15 do
+      local want = mp.qof[ch] or ch
+      if (nativeBound and isQ(cur) or hyb[ch]) and Q.src[ch] ~= want then
+        if (Q.src[ch] or 0) >= 0 then callm(m, "RemoveInfiniteCCToQLink", ch, CCLO) end
+        if want >= 0 then callm(m, "AddInfiniteCCToQLink", ch, CCLO, want) end
+        Q.src[ch] = want
+      end
+    end
+  end
+  function mp.follow(entry)
+    if not mp.recognize(entry) then return end
+    log("Q-Link layout: " .. tostring(mp.ly and mp.ly.page or "none"))
+    mp.route()
+    mp.rebind()
+    if not (isQ(cur) or mp.hybMode()) then return end
+    if mp.hybMode() then updateHyb() end
+    readQ(true)
+    sendQState()
+    qsSweep = 0                                            -- from the start: a running one has sent the old order already
   end
   function mp.qwait()
     if not mp.qdue then return false end
@@ -2481,7 +2814,7 @@ do
   end
 
   -- ---------- the file
-  local function read()                                    -- -> text, signature | nil, signature ("none" = no file) | nil
+  local function read(path, known)                         -- -> text, signature | nil, signature ("none" = no file) | nil
     if mp.fn == nil then
       local ok, f = pcall(function()
         return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_read")
@@ -2491,7 +2824,7 @@ do
     end
     if not mp.fn then return nil end
     local function call(off)
-      local ok, r = pcall(function() return { mp.fn(PATH, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+      local ok, r = pcall(function() return { mp.fn(path, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
       if ok and math.type(r[2]) == "integer" and math.type(r[3]) == "integer" and r[3] ~= MARK then return r end
       return nil
     end
@@ -2499,7 +2832,7 @@ do
     if not r then return nil end
     if r[2] < 0 then return nil, "none" end
     local size, sig, t = r[2], r[2] .. ":" .. r[3], {}
-    if sig == mp.sig then return nil, sig end
+    if sig == known then return nil, sig end
     for off = 0, size - 1, 128 do
       if off > 0 then r = call(off) end
       if not r then return nil end
@@ -2570,7 +2903,7 @@ do
     refresh()
   end
   function mp.poll()                                       -- at load and every 2 s: a new file takes effect by itself
-    local text, sig = read()
+    local text, sig = read(PATH, mp.sig)
     if not sig or sig == mp.sig then return end
     mp.sig, mp.bad = sig, nil
     if not text then
@@ -2584,8 +2917,30 @@ do
     log(string.format("mapping: loaded [%s], %d pages, %d bytes", tostring(type(map.meta) == "table" and map.meta.name or "?"), n, #text))
     mp.apply(map, pages)
   end
+  function mp.layouts(text)                                -- text of qlinks.json, nil = there is none
+    if not text then mp.ly, mp.lybad = nil, nil
+    else
+      local ok, c, errs = pcall(function() return S.qm.compile(S.qjson.decode(text)) end)
+      local why = not ok and tostring(c) or errs[1] and errs[1].path .. ": " .. errs[1].msg or nil
+      mp.lybad = why
+      if why then log("Q-Link layouts: " .. why) end
+      if not ok or #c.pages == 0 and why then return end   -- a broken file changes nothing
+      -- a new screen counts at once: a half-loaded one does not fit any layout, and an empty reading changes nothing
+      mp.ly = { c = c, m = S.qm.new(c, { stable_reads = 1, unmatch_reads = 2, unmatch_min = 1 }) }
+      log("Q-Link layouts: loaded, " .. #c.pages)
+    end
+    if connected then mp.follow(true) end
+  end
+  function mp.pollLayouts()
+    local text, sig = read(QPATH, mp.lysig)
+    if not sig or sig == mp.lysig then return end
+    local had = mp.lysig ~= nil and mp.lysig ~= "none"
+    mp.lysig = sig
+    if text or had then mp.layouts(text) end
+  end
   function mp.watch()
     local ok, err = pcall(mp.poll)
+    if ok then ok, err = pcall(mp.pollLayouts) end
     if not ok and err ~= mp.err then mp.err = err; log("mapping: " .. tostring(err)) end
   end
 end
@@ -2596,7 +2951,7 @@ end
 -- script knows anyway, plus the 16 Q-Link names and texts, two per tick. W.hands is the way back: what somebody turns
 -- or presses in the live view goes through the same doors as the E16's own messages, then the E16 is told.
 do
-  local W = { at = {}, qn = {}, qt = {}, k = 0 }           -- at[ch] = tick of the last turn
+  local W = { at = {}, qn = {}, qt = {}, ql = {}, qx = {}, mx = {}, k = 0 }           -- at[ch] = tick of the last turn
   S.web = W
   local DIR, PROG, SO = "/dev/shm/oxie16", "/data/mpc-addins/oxie16/oxie16web", "/data/mpc-addins/oxie16/oxie16bridge.so"
   local function lib(name)
@@ -2621,6 +2976,7 @@ do
     local moved = tick - (W.at[k] or -1000) < 50 and ',"m":1' or ""
     local d = pgd(cur)
     if isQ(cur) or hyb[k] then
+      if (S.mp.qof[k] or k) < 0 then return '{"k":"dark"}' end
       return string.format('{"k":"q","q":%d,"l":%s,"t":%s,"x":%d,"c":%d%s}', (S.mp.qof[k] or k) + 1, str(Q.qname[k]), str(Q.qtxt[k] and Q.qtxt[k] ~= "" and valtext(Q.qtxt[k])),
         Q.qp[k] or 0, qthemeColor(k) or 0, moved)
     end
@@ -2637,9 +2993,23 @@ do
   end
   function W.json()
     local cells, qs = {}, {}
+    local all = table.concat(W.qn, "|", 0, 15)
+    if all ~= W.all then                                   -- the labels the 16 would get by themselves, as in readQ
+      W.all = all
+      local pre, n = nil, 0
+      for k = 0, 15 do
+        local s = qnrm(W.qn[k])
+        if s ~= "" then
+          n = n + 1
+          local w = (s:gsub("(%l)(%u)", "%1 %2"):match("^%s*(%S+)") or ""):lower()
+          if pre == nil then pre = w elseif pre ~= w then pre = false end
+        end
+      end
+      for k = 0, 15 do local s = qnrm(W.qn[k]); W.ql[k] = qlabel(n > 1 and pre and cutPrefix(s, pre) or s) end
+    end
     for k = 0, 15 do
       cells[k + 1] = cell(k)
-      qs[k + 1] = "[" .. str(W.qn[k]) .. "," .. str(W.qt[k]) .. "]"
+      qs[k + 1] = "[" .. str(W.qn[k]) .. "," .. str(W.qt[k]) .. "," .. str(W.ql[k]) .. "," .. (W.qx[k] or 0) .. "]"
     end
     local d, t, tk, al = pgd(cur), nil, nil, 0
     if d.map then t, tk, al = S.mp.shown()
@@ -2648,8 +3018,8 @@ do
       local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
       t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
     end
-    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
-      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
+      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page), (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
       table.concat(cells, ","), table.concat(qs, ","))
   end
   -- A Q-Link turned from here: the MPC's own binding only hears real MIDI, so this is a Twist, on its scale of 0..127.
@@ -2721,10 +3091,15 @@ do
       W.k = (k + 1) % 16
       local ok, o = pcall(function() return mpc.controlSurface.qlinks[k] end)
       o = ok and o or {}
-      W.qn[k] = tostring(getv(o.TargetName) or "")
+      local n = tostring(getv(o.TargetName) or "")
+      if n ~= W.qn[k] then W.qn[k], W.mx[k] = n, 1 end
       local v = getv(o.ValueString)
       if v == nil or v == "" then v = select(2, callm(o, "GetValueString")) end
-      W.qt[k] = W.qn[k] ~= "" and tostring(v or "") or ""
+      W.qt[k] = n ~= "" and tostring(v or "") or ""
+      local _, p = callm(o, "GetPosition")
+      p = type(p) == "number" and p or 0
+      if p > 1.5 then W.mx[k] = 127 end                    -- the scale is not documented, see qposition
+      W.qx[k] = boolpos(W.qt[k], math.max(0, math.min(FULL, math.floor(p / W.mx[k] * FULL + 0.5))))
     end
     if tick % (tick - (W.hot or -1000) < 25 and 2 or 5) ~= 0 then return end   -- quicker while somebody turns here; else ten pictures a second; "n" makes one a second a sign of life
     local s = W.json()
@@ -3529,7 +3904,8 @@ function S.HandleTimer()
     if cur == HYBRID.page and tick % 25 == 0 then updateHyb() end   -- v1.5.1: the mirror lives on VOL A only
     local changed = readValues()
     if tick % 25 == 0 then                              -- twice a second: names and colours, and a resync of the values
-      if readNames() then sendState() else sendValues() end
+      if readNames() then sendState(0, 7); S.mp.resend, S.mp.half = tick + 5, true   -- the other half a moment later, as above
+      else sendValues() end
     elseif changed then
       sendValues()
     end

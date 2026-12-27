@@ -81,10 +81,10 @@
   window.Live = Object.assign(L, { connect, close, turn, act, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
     qlinks: () => (L.status === 'on' ? L.data.q : []),
-    
+    recognized: () => (L.status === 'on' && L.data.lay) || '', number: () => (L.data && L.data.mode) || 15,
     where: () => (L.onMpc ? '' : L.address ? url(L.address) || null : null),   // null = no MPC known
-    async load() {                                           // -> { text, etag }, text null = the MPC has no mapping yet
-      const r = await fetch(L.where() + '/api/mapping', { cache: 'no-store' });
+    async load(kind) {                                       // kind: mapping, qlinks -> { text, etag }, text null = the MPC has none yet
+      const r = await fetch(L.where() + '/api/' + kind, { cache: 'no-store' });
       if (r.status === 404) {
         const i = await fetch(L.where() + '/api/info').then((x) => x.json());
         if (!(i.api >= 2)) throw new Error('the version on the MPC is too old, run its installer again');
@@ -93,8 +93,8 @@
       if (!r.ok) throw new Error(await r.text());
       return { text: await r.text(), etag: r.headers.get('ETag') };
     },
-    async store(text, etag) {                                // -> the new etag, null = the file on the MPC is not the one with this etag
-      const r = await fetch(L.where() + '/api/mapping', { method: 'PUT', body: text, headers: Object.assign({ 'Content-Type': 'application/json' }, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) });
+    async store(kind, text, etag) {                                // -> the new etag, null = the file on the MPC is not the one with this etag
+      const r = await fetch(L.where() + '/api/' + kind, { method: 'PUT', body: text, headers: Object.assign({ 'Content-Type': 'application/json' }, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) });
       if (r.status === 412) return null;
       if (r.status === 405) throw new Error('the version on the MPC is too old, run its installer again');
       if (!r.ok) throw new Error(r.status === 413 ? 'the mapping is too big' : await r.text());

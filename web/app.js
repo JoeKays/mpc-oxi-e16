@@ -1,13 +1,13 @@
 // app.js -- the editor page. Rules and simulation live in core.js; this file only draws and edits.
 (function () {
   'use strict';
-  const C = window.Core, Live = window.Live, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping';
+  const C = window.Core, Live = window.Live, QL = window.QLay, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping', QKEY = 'oxie16-qlinks';
   const MIX = '\u0001';                                      // "the selected encoders differ"
 
   // ---------------------------------------------------------------- state
-  let map = load();
+  let map = load(), qmap = loadQ();                          // the mapping and the Q-Link layouts: two files, one history
   const sim = C.createSim();
-  const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, live: false, picker: false, tab: 'enc', dir: 'up',
+  const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, live: false, order: false, qedit: null, qsel: 0, picker: false, tab: 'enc', dir: 'up',
     fill: { type: 'track', start: 1, param: 'volume' }, offset: 4 };
   const undo = [], redo = [];
   let editKey = null;
@@ -16,13 +16,18 @@
     try { const s = localStorage.getItem(KEY); if (s) return C.normalize(JSON.parse(s)); } catch (e) { console.warn('saved mapping not loaded:', e.message); }
     return C.starter();
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(map)); } catch (e) { /* private mode: export still works */ } }
+  function loadQ() {
+    try { const s = localStorage.getItem(QKEY); if (s) return QL.normalize(JSON.parse(s)); } catch (e) { console.warn('saved Q-Link layouts not loaded:', e.message); }
+    return QL.empty();
+  }
+  const state = () => JSON.stringify([map, qmap]);
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(map)); localStorage.setItem(QKEY, JSON.stringify(qmap)); } catch (e) { /* private mode: export still works */ } }
   const pageAt = (n) => map.pages.find((p) => p.e16page === n) || null;
   const cur = () => pageAt(ui.pos);
 
   // every change goes through edit(): one undo step, typing in one field counts as one
   function edit(fn, key) {
-    if (!key || key !== editKey) { undo.push(JSON.stringify(map)); if (undo.length > 200) undo.shift(); }
+    if (!key || key !== editKey) { undo.push(state()); if (undo.length > 200) undo.shift(); }
     editKey = key || null;
     redo.length = 0;
     fn();
@@ -31,7 +36,7 @@
   }
   function travel(from, to) {
     if (!from.length) return;
-    to.push(JSON.stringify(map)); map = JSON.parse(from.pop()); editKey = null; save(); render();
+    to.push(state()); [map, qmap] = JSON.parse(from.pop()); editKey = null; save(); render();
   }
 
   // ---------------------------------------------------------------- DOM helpers (text never goes through innerHTML)
@@ -79,50 +84,69 @@
     const f = file.files[0]; file.value = '';
     if (!f) return;
     try {
-      const m = C.normalize(JSON.parse(await f.text()));
+      const j = JSON.parse(await f.text());
+      if (j && j.format === 'oxie16-qlayout') { const q = QL.normalize(j); edit(() => { qmap = q; ui.qedit = null; }); toast('Q-Link layouts loaded. Undo brings the previous ones back.'); return; }
+      const m = C.normalize(j);
       edit(() => { map = m; ui.pos = m.pages[0] ? m.pages[0].e16page : 13; ui.sel = new Set([0]); });
       toast('Mapping loaded. Undo brings the previous one back.');
     } catch (e) { toast(e instanceof SyntaxError ? 'The file is not valid JSON.' : 'Not loaded: ' + e.message); }
   } });
   function download(name) {
-    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(map, null, 2) + '\n'], { type: 'application/json' })), download: name || (map.meta.name.replace(/[^\wäöüÄÖÜß-]+/g, '-') || 'mapping') + '.json' });
+    const q = ui.order; if (q) name = 'qlinks.json';
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(q ? qmap : map, null, 2) + '\n'], { type: 'application/json' })), download: name || (map.meta.name.replace(/[^\wäöüÄÖÜß-]+/g, '-') || 'mapping') + '.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  // the mapping on the MPC: synced = what editor and MPC had in common last
-  const SYNC = 'oxie16-synced', plain = () => JSON.stringify(map);
-  let synced = { etag: '', json: '' };
-  try { synced = JSON.parse(localStorage.getItem(SYNC)) || synced; } catch (e) { /* never synced */ }
-  const isSynced = () => synced.json === plain();
-  function setSynced(etag, json) { synced = { etag, json }; try { localStorage.setItem(SYNC, JSON.stringify(synced)); } catch (e) { /* private mode */ } renderTop(); }
+  // the two files on the MPC: synced = what editor and MPC had in common last
+  const FILES = {
+    mapping: { key: 'oxie16-synced', get: () => map, set: (m) => { map = m; }, read: (j) => C.normalize(j), text: () => JSON.stringify(map, null, 1) + '\n', saved: () => localStorage.getItem(KEY) },
+    qlinks: { key: 'oxie16-synced-q', get: () => qmap, set: (q) => { qmap = q; ui.qedit = null; }, read: (j) => QL.normalize(j), text: () => JSON.stringify(qmap) + '\n', saved: () => qmap.pages.length },
+  };
+  const kinds = Object.keys(FILES), plain = (k) => JSON.stringify(FILES[k].get()), NONE = JSON.stringify(QL.empty());
+  const synced = {};
+  for (const k of kinds) { synced[k] = { etag: '', json: k === 'qlinks' ? NONE : '' }; try { synced[k] = JSON.parse(localStorage.getItem(FILES[k].key)) || synced[k]; } catch (e) { /* never synced */ } }
+  const isSynced = (k) => (k ? synced[k].json === plain(k) : kinds.every(isSynced));
+  function setSynced(k, etag, json) { synced[k] = { etag, json }; try { localStorage.setItem(FILES[k].key, JSON.stringify(synced[k])); } catch (e) { /* private mode */ } }
   const noMpc = (e) => toast(e instanceof TypeError ? 'The MPC does not answer. Is it on and in the same network?' : 'MPC: ' + e.message);
   async function fromMpc(asked) {
     try {
-      const r = await Live.load();
-      if (r.text === null) { if (asked) toast('There is no mapping on the MPC yet.'); return; }
-      const m = C.normalize(JSON.parse(r.text)), json = JSON.stringify(m);
-      if (json === plain()) { setSynced(r.etag, json); if (asked) toast('This is the mapping of the MPC already.'); return; }
-      if (!asked && !isSynced() && localStorage.getItem(KEY)) { toast('This browser has changes that are not on the MPC. "Load from MPC" shows the mapping in use.'); return; }
-      const pos = ui.pos, live = ui.live;
-      edit(() => { map = m; ui.pos = live || pageAt(pos) ? pos : m.pages[0] ? m.pages[0].e16page : 13; ui.sel = new Set([0]); });
-      setSynced(r.etag, json);
-      if (asked) toast('Loaded from the MPC. Undo brings the previous one back.');
+      const got = {}; let kept = false, none = 0;
+      for (const k of kinds) {
+        const r = await Live.load(k), F = FILES[k];
+        if (r.text === null) { none++; if (k === 'qlinks' && asked && qmap.pages.length && isSynced(k)) got[k] = { etag: '', v: QL.empty() }; continue; }
+        const v = F.read(JSON.parse(r.text));
+        if (JSON.stringify(v) === plain(k)) setSynced(k, r.etag, plain(k));
+        else if (!asked && !isSynced(k) && F.saved()) kept = true;
+        else got[k] = { etag: r.etag, v };
+      }
+      if (Object.keys(got).length) {
+        const pos = ui.pos, live = ui.live || ui.order;
+        edit(() => { for (const k in got) FILES[k].set(got[k].v); if (got.mapping) { ui.pos = live || pageAt(pos) ? pos : map.pages[0] ? map.pages[0].e16page : 13; ui.sel = new Set([0]); } });
+        for (const k in got) setSynced(k, got[k].etag, plain(k));
+      }
+      renderTop();
+      if (kept) toast('This browser has changes that are not on the MPC. "Load from MPC" shows what is in use there.');
+      else if (asked) toast(Object.keys(got).length ? 'Loaded from the MPC. Undo brings the previous state back.' : none === kinds.length ? 'There is no mapping on the MPC yet.' : 'This is what the MPC uses already.');
     } catch (e) { if (asked) noMpc(e); }
   }
   async function toMpc() {
-    const json = plain(), text = JSON.stringify(map, null, 1) + '\n';
     try {
-      let etag = await Live.store(text, synced.etag);
-      if (etag === null) {                                   // somebody else saved there, or this browser never did
-        const r = await Live.load();
-        const same = r.text !== null && JSON.stringify(C.normalize(JSON.parse(r.text))) === json;
-        if (!same && r.text !== null && !confirm('There is a different mapping on the MPC, not saved from here. Replace it?\n\nThe old one is kept as mapping.json.bak.')) return;
-        etag = await Live.store(text, r.etag);
-        if (etag === null) throw new Error('the mapping there is being changed right now, try again');
+      for (const k of kinds) {
+        if (isSynced(k)) continue;
+        const F = FILES[k], json = plain(k), text = F.text();
+        let etag = await Live.store(k, text, synced[k].etag);
+        if (etag === null) {                                 // somebody else saved there, or this browser never did
+          const r = await Live.load(k);
+          const same = r.text !== null && JSON.stringify(F.read(JSON.parse(r.text))) === json;
+          if (!same && r.text !== null && !confirm(`There ${k === 'mapping' ? 'is a different mapping' : 'are different Q-Link layouts'} on the MPC, not saved from here. Replace?\n\nThe old file is kept as ${k}.json.bak.`)) { renderTop(); return; }
+          etag = await Live.store(k, text, r.etag);
+          if (etag === null) throw new Error('the file there is being changed right now, try again');
+        }
+        setSynced(k, etag, json);
       }
-      setSynced(etag, json);
+      renderTop();
       toast('Saved. The MPC uses it within two seconds.');
-    } catch (e) { noMpc(e); }
+    } catch (e) { renderTop(); noMpc(e); }
   }
   function renderTop() {
     const errors = C.validate(map).some((e) => e.level === 'error');
@@ -139,12 +163,12 @@
       btn('Save', () => download(), { title: 'Save the mapping as a JSON file on this computer' }),
       ...(Live.where() === null ? [] : [btn('Load from MPC', () => fromMpc(true), { title: 'Replaces what is in the editor, Undo brings it back' }),
         btn(isSynced() ? 'Saved on the MPC' : 'Save to MPC', toMpc, { id: 'export', className: isSynced() ? '' : 'on', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Takes effect on the MPC within two seconds' })]),
-      ...(Live.where() !== null ? [] : [btn('Save for MPC', () => download('mapping.json'), { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Saves mapping.json. Copy it to MPC Documents/Devices/OXIE16 on the MPC, it takes effect within two seconds' })]));
+      ...(Live.where() !== null ? [] : [btn('Save for MPC', () => download('mapping.json'), { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Saves mapping.json, in the Q-Links view qlinks.json. Copy it to MPC Documents/Devices/OXIE16 on the MPC, it takes effect within two seconds' })]));
   }
 
   // ---------------------------------------------------------------- page picker: same places as on the E16
   function openPage(n) {
-    if (ui.live) { ui.picker = false; if (Live.status === 'on') Live.act('g', n); renderKnobs(); return; }   // the E16 opens it and the picture follows
+    if (ui.live || ui.order) { ui.picker = false; if (Live.status === 'on') Live.act('g', n); renderKnobs(); return; }   // the E16 opens it and the picture follows
     ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
   function renderPages() {
     $('pages').replaceChildren(h('h2', {}, 'Pages'), h('div', { className: 'picker' }, C.BUILTIN.map((name, i) => {
@@ -179,35 +203,62 @@
     knobs[e16] = k;
     let d = null;                                             // the running press: { y, moved, held, timer }
     const stop = () => { if (d) clearTimeout(d.timer); d = null; el.classList.remove('down'); };
+    let g = null, dragged = false;                            // Q-Links view: { x, y, view, to, box } while a parameter is moved
+    const drop = () => { if (g && g.box) g.box.remove(); knobs.forEach((x) => x.el.classList.remove('drop', 'away')); g = null; };
     el.addEventListener('pointerdown', (ev) => {
+      dragged = false;
+      if (ui.order && !ui.picker && !ev.button) { el.setPointerCapture(ev.pointerId); g = { x: ev.clientX, y: ev.clientY, view: view(), to: null, box: null }; return; }
       if (!(ui.play || ui.live) || ui.picker || ev.button) return;
       el.setPointerCapture(ev.pointerId); el.classList.add('down');
       d = { y: ev.clientY, moved: false, held: false, timer: setTimeout(() => { if (d && !d.moved) { d.held = true; action(e16, 'hold'); } }, 500) };
     });
     el.addEventListener('pointermove', (ev) => {
+      if (g) {
+        if (!g.box) {
+          if (Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 8) return;
+          g.box = h('div', { id: 'ghost' }, placeName(g.view, e16)); document.body.append(g.box); el.classList.add('away');
+        }
+        g.box.style.left = ev.clientX + 'px'; g.box.style.top = ev.clientY - 14 + 'px';
+        const over = document.elementFromPoint(ev.clientX, ev.clientY), to = knobs.findIndex((x) => over && x.el.contains(over));
+        if (to !== g.to) { g.to = to; knobs.forEach((x, i) => x.el.classList.toggle('drop', i === to && to !== e16)); }
+        return;
+      }
       if (!d) return;
       const n = Math.trunc((d.y - ev.clientY) / 6);
       if (n) { d.moved = true; d.y -= n * 6; turn(e16, n, ev.shiftKey); }
     });
-    el.addEventListener('pointerup', () => { const x = d; stop(); if (x && !x.moved && !x.held) action(e16, 'press'); });
-    el.addEventListener('pointercancel', stop);
+    el.addEventListener('pointerup', () => { if (g) { const x = g; drop(); if (x.box) { dragged = true; if (x.to >= 0 && x.to !== e16) swapPlaces(x.view, e16, x.to); } return; } const x = d; stop(); if (x && !x.moved && !x.held) action(e16, 'press'); });
+    el.addEventListener('pointercancel', () => { drop(); stop(); });
     el.addEventListener('click', (ev) => {
       if (ui.picker) { openPage((3 - (e16 >> 2)) * 4 + (e16 & 3) + 1); return; }
+      if (ui.order) { if (!dragged) { ui.qsel = e16; editKey = null; render(); } dragged = false; return; }
       if (!ui.play && !ui.live) pick([e16], ev.ctrlKey || ev.metaKey || ev.shiftKey || ui.multi);
       else if (ev.detail === 0) action(e16, ev.shiftKey ? 'hold' : 'press');            // keyboard: Enter / Shift+Enter
     });
     el.addEventListener('wheel', (ev) => {
-      if (!(ui.play || ui.live) || ui.picker) return;
+      if (!(ui.play || ui.live || ui.order) || ui.picker) return;
       ev.preventDefault();
       const dy = ev.deltaY || ev.deltaX; if (dy) turn(e16, -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 100)), ev.shiftKey);
     }, { passive: false });
     el.addEventListener('keydown', (ev) => {
       const v = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[ev.key];
-      if ((ui.play || ui.live) && v) { ev.preventDefault(); turn(e16, v, ev.shiftKey); }
+      if (ui.order && v && ev.altKey) {                       // the keyboard's way to move a parameter
+        ev.preventDefault();
+        const to = e16 + { ArrowUp: 4, ArrowDown: -4, ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+        if (to >= 0 && to < 16 && (Math.abs(to - e16) === 4 || to >> 2 === e16 >> 2)) { swapPlaces(view(), e16, to); knobs[to].el.focus(); }
+        return;
+      }
+      if ((ui.play || ui.live || ui.order) && v) { ev.preventDefault(); turn(e16, v, ev.shiftKey); }
     });
     return el;
   }
-  function turn(e16, n, fine) { if (ui.live) { Live.turn(e16, n, fine); return; } const p = cur(); if (p) C.turn(map, p, sim, e16, n, fine); }
+  function turn(e16, n, fine) {
+    if (ui.order) {                                          // the E16 turns it where it shows it right now
+      const v = view(), at = v.live && Live.data.cells ? Live.data.cells.findIndex((c) => c.k === 'q' && c.q === v.pl[e16].src + 1) : -1;
+      if (at >= 0) Live.turn(at, n, fine); else if (v.live) toast('To turn it from here, open a page on the E16 that shows this Q-Link.');
+      return;
+    }
+    if (ui.live) { Live.turn(e16, n, fine); return; } const p = cur(); if (p) C.turn(map, p, sim, e16, n, fine); }
   function action(e16, which) {
     if (ui.live) { Live.act(which === 'press' ? 'p' : 'h', e16); return; }
     const p = cur(); if (!p) return;
@@ -215,7 +266,7 @@
     if (r.goto) { const t = map.pages.find((x) => x.id === r.goto); if (t) openPage(t.e16page); }
   }
   function pick(list, add) {
-    if (ui.live) return;
+    if (ui.live || ui.order) return;
     if (ui.play) { ui.play = false; }
     if (add) list.forEach((e) => (ui.sel.has(e) && ui.sel.size > 1 ? ui.sel.delete(e) : ui.sel.add(e)));
     else ui.sel = new Set(list);
@@ -225,9 +276,18 @@
   }
   const PSHORT = { volume: 'VOL', pan: 'PAN', send1: 'SND 1', send2: 'SND 2', send3: 'SND 3', send4: 'SND 4', activeSend: 'SND ⟳', none: '–' };
   function renderKnobs() {
-    const p = cur();
+    const p = cur(), v = ui.order && view();
     $('device').classList.toggle('play', ui.play || ui.live);
+    $('device').classList.toggle('order', ui.order);
     knobs.forEach((k, e16) => {
+      k.el.classList.toggle('hid', !!v && v.pl[e16].hidden);
+      k.el.classList.toggle('key', !!v && !!v.L && QL.isAnchor(v.L, v.pl[e16].src));
+      if (v) {
+        k.el.classList.toggle('sel', ui.qsel === e16); k.el.setAttribute('aria-pressed', String(ui.qsel === e16));
+        k.el.setAttribute('aria-label', `Encoder ${e16 + 1}: ${placeName(v, e16)}${v.pl[e16].hidden ? ', hidden' : ''}`);
+        k.info.replaceChildren(h('b', {}, placeCell(v, e16).text.trim() || '–'), 'Q' + (v.pl[e16].src + 1));
+        return;
+      }
       const slot = p && C.slotAt(p, e16), r = slot && C.resolve(map, p, slot), on = !ui.play && !ui.live && ui.sel.has(e16) && !!p;
       k.el.classList.toggle('sel', on);
       k.el.setAttribute('aria-pressed', String(on));
@@ -235,13 +295,14 @@
       if (ui.live) k.info.replaceChildren(h('b', {}, k.live = Live.cell(e16).info)); else k.info.replaceChildren(...(!r ? [] : r.source.type === 'qlink' ? [h('b', {}, 'Q' + r.source.index), 'Q-LINK'] : [h('b', {}, C.abbrOf(map)[r.source.type] + C.channelNo(r.source)), PSHORT[r.param]]));
     });
     $('bar').replaceChildren(
-      h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => mode('edit'), { className: ui.play || ui.live ? '' : 'on', ariaPressed: String(!ui.play && !ui.live) }),
+      h('div', { className: 'seg', role: 'group', ariaLabel: 'Mode' }, btn('Edit', () => mode('edit'), { className: ui.play || ui.live || ui.order ? '' : 'on', ariaPressed: String(!ui.play && !ui.live && !ui.order) }),
         btn('Try out', () => mode('play'), { className: ui.play ? 'on' : '', ariaPressed: String(ui.play) }),
-        btn('Live', () => mode('live'), { className: ui.live ? 'on' : '', ariaPressed: String(ui.live), title: 'What the E16 on the MPC shows right now' })),
-      ...(ui.play || ui.live ? [] : [btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) })]));
+        btn('Live', () => mode('live'), { className: ui.live ? 'on' : '', ariaPressed: String(ui.live), title: 'What the E16 on the MPC shows right now' }),
+        btn('Q-Links', () => mode('order'), { className: ui.order ? 'on' : '', ariaPressed: String(ui.order), title: 'Arrange the Q-Links of each MPC screen' })),
+      ...(ui.play || ui.live || ui.order ? [] : [btn('Select several', () => { ui.multi = !ui.multi; renderKnobs(); }, { className: ui.multi ? 'on' : '', ariaPressed: String(ui.multi) })]));
     $('shift').classList.toggle('on', ui.picker);
     $('shift').setAttribute('aria-pressed', String(ui.picker));
-    $('hint').textContent = ui.live && !ui.picker ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
+    $('hint').textContent = ui.order && !ui.picker ? orderHint() : ui.live && !ui.picker ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
       : !p ? 'This page is not in the mapping and keeps its built-in function. You can reassign it in the settings.'
         : ui.play ? 'Scroll or drag up/down to turn, click to press, keep pressed for half a second to hold. The Shift key turns finely.'
           : 'Click selects an encoder, Ctrl+click several, the arrows whole rows and columns.';
@@ -280,7 +341,21 @@
     });
     $('oled').setAttribute('aria-label', 'E16 display: ' + title + '. ' + cells.map((s) => s.trim()).filter(Boolean).join(', '));
   }
+  function paintOrder() {
+    const v = view(), texts = Array(16).fill('');
+    knobs.forEach((k, e16) => {
+      const c = placeCell(v, e16), key = c.leds.join(';');
+      texts[(3 - (e16 >> 2)) * 4 + (e16 & 3)] = c.text;
+      if (key === k.last && k.painted) return;
+      k.last = key; k.painted = true;
+      k.leds.forEach((l, i) => { const x = c.leds[i]; l.setAttribute('fill', x[0] || x[1] || x[2] ? `rgb(${x.join()})` : '#25292c'); });
+    });
+    const s = v.pl[ui.qsel].src;
+    drawOled(ui.picker ? 'PAGE' : v.any ? (QL.unscope(v.names[s]) + ' ' + (v.live ? v.vals[s] : '')).trim().slice(0, 24) || 'Q-LINK ' + (s + 1) : v.on ? 'NO Q-LINKS' : Live.title(),
+      ui.picker ? C.BUILTIN.map((n, i) => { const q = pageAt(i + 1); return q ? q.short || q.title : n; }) : texts, ui.picker ? ui.pos - 1 : -1, 'left');
+  }
   function paint() {
+    if (ui.order) { paintOrder(); return; }
     const p = cur(), texts = Array(16).fill('');
     knobs.forEach((k, e16) => {
       const c = ui.live ? Live.cell(e16) : p ? C.cell(map, p, sim, e16) : { text: '', leds: null };
@@ -309,7 +384,7 @@
   }
 
   function renderProject() {
-    $('project').hidden = ui.live;
+    $('project').hidden = ui.live || ui.order;
     const out = h('output', {}, String(sim.counts.track));
     $('project').replaceChildren(h('label', {}, 'Tracks in the test project', h('input', { type: 'range', min: 0, max: 32, value: sim.counts.track, oninput: (ev) => { sim.counts.track = +ev.target.value; out.textContent = ev.target.value; } }), out),
       h('label', {}, h('input', { type: 'checkbox', checked: sim.signal, onchange: (ev) => { sim.signal = ev.target.checked; } }), 'Meter signal'),
@@ -318,7 +393,7 @@
   function renderProblems() {
     $('problems').replaceChildren(...C.validate(map).slice(0, 12).map((e) => btn(e.msg, () => {
       const p = map.pages.find((x) => x.id === e.page); if (!p) { ui.tab = 'map'; renderInspector(); return; }
-      if (ui.live) mode('edit');
+      if (ui.live || ui.order) mode('edit');
       ui.play = false; openPage(p.e16page);
       if (e.e16 != null) pick([e.e16]); else { ui.tab = 'page'; render(); }
     }, { className: e.level })));
@@ -462,6 +537,7 @@
   function renderInspector() {
     const p = cur();
     if (ui.live) { $('inspector').replaceChildren(...liveTab()); liveList(); return; }
+    if (ui.order) { $('inspector').replaceChildren(...orderTab().filter(Boolean)); orderKey = viewKey(); orderList(); return; }
     if (!p && ui.tab === 'enc') ui.tab = 'page';
     $('inspector').replaceChildren(h('div', { className: 'tabs seg', role: 'group', ariaLabel: 'Section' }, [['enc', 'Encoder'], ['page', 'Page'], ['map', 'Mapping']].map(([k, t]) => btn(t, () => { ui.tab = k; renderInspector(); }, { className: ui.tab === k ? 'on' : '', ariaPressed: String(ui.tab === k), disabled: k === 'enc' && !p }))),
       ...(ui.tab === 'enc' ? encoderTab(p) : ui.tab === 'page' ? pageTab(p) : mapTab()).filter(Boolean));
@@ -490,7 +566,7 @@
   }
 
   $('oled').addEventListener('click', () => {                 // the display leads to its title settings
-    if (ui.live) return;
+    if (ui.live || ui.order) return;
     ui.tab = 'page'; renderInspector();
     const t = [...$('inspector').querySelectorAll('input')].find((e) => e.getAttribute('aria-label') === 'Title');
     if (t) { t.focus(); t.select(); }
@@ -498,10 +574,10 @@
 
   // ---------------------------------------------------------------- live: the picture comes from the MPC
   function mode(m) {
-    ui.play = m === 'play'; ui.live = m === 'live'; ui.picker = false; editKey = null;
-    if (ui.live) { if (Live.status === 'off') { if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address); } if (Live.data) ui.pos = Live.data.page; }
+    ui.play = m === 'play'; ui.live = m === 'live'; ui.order = m === 'order'; ui.picker = false; editKey = null;
+    if (ui.live || ui.order) { if (Live.status === 'off') { if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address); } if (Live.data) ui.pos = Live.data.page; }
     else Live.close();
-    if (!ui.live && !cur() && ui.tab === 'enc') ui.tab = 'page';
+    if (!ui.live && !ui.order && !cur() && ui.tab === 'enc') ui.tab = 'page';
     render();
   }
   function liveHint() {
@@ -511,14 +587,16 @@
     return Live.data.on ? (Live.data.mb ? 'The MPC does not use the mapping file: ' + Live.data.mb : 'This is the real mixer: scroll or drag up/down to turn, click to press, keep pressed to hold. Shift and the pages on the side change the page on the E16. "Edit" changes the mapping.') : 'The MPC answers, but it does not hear the E16.';
   }
   let rows = [];
-  function liveTab() {
+  function connection() {
     const STATUS = { off: 'Not connected', connecting: 'Connecting...', on: 'Connected', lost: 'Connection lost' };
     const addr = h('input', { type: 'text', ariaLabel: 'Address of the MPC', value: Live.address, placeholder: '192.168.1.20', onkeydown: (ev) => { if (ev.key === 'Enter') go(); } });
     const go = () => { if (Live.connect(addr.value)) { render(); fromMpc(false); } else toast('This is not an address. It looks like 192.168.1.20 and is in the network settings of the MPC.'); };
+    return group('Connection', h('p', { id: 'live-status', role: 'status' }, STATUS[Live.status]),
+        Live.onMpc ? null : [field('MPC address', addr, btn('Connect', go)), h('p', { className: 'mut' }, 'Computer and MPC must be in the same network.')]);
+  }
+  function liveTab() {
     rows = Array.from({ length: 16 }, () => [h('td', {}), h('td', {})]);
-    return [h('h2', {}, 'Live from the MPC'),
-      group('Connection', h('p', { id: 'live-status', role: 'status' }, STATUS[Live.status]),
-        Live.onMpc ? null : [field('MPC address', addr, btn('Connect', go)), h('p', { className: 'mut' }, 'Computer and MPC must be in the same network.')]),
+    return [h('h2', {}, 'Live from the MPC'), connection(),
       group('Q-Links on the MPC now', h('p', { className: 'mut', id: 'live-mode' }), h('table', { className: 'ql' }, h('tbody', {}, rows.map((r, i) => h('tr', {}, h('th', { scope: 'row' }, String(i + 1)), r)))))];
   }
   function liveList() {
@@ -526,7 +604,94 @@
     put($('live-mode'), m ? 'Last mode opened from the E16: ' + m : 'Full names, as the MPC gives them.');
     rows.forEach(([a, b], i) => { put(a, q[i] ? q[i][0] || '-' : ''); put(b, q[i] ? q[i][1] : ''); });
   }
+
+  // ---------------------------------------------------------------- Q-Links: arrange the parameters of each MPC screen
+  let still = { key: '', at: 0 };                             // since when the 16 names are the same
+  function view() {                                           // what the Q-Links view is about: the screen on the MPC, or a layout from the list
+    const q = Live.qlinks(), on = Live.status === 'on', now = Array.from({ length: 16 }, (_, i) => (q[i] && q[i][0]) || ''), mode = QL.NUMBER[Live.number()] || 'screen';
+    const hit = on ? QL.best(qmap, now, mode) : null, L = ui.qedit ? qmap.pages.find((p) => p.id === ui.qedit) || null : hit;
+    const live = on && (!ui.qedit || L === hit), names = live ? now : (L && L.names) || Array(16).fill('');
+    return { on, live, L, hit, names, mode: L && !live ? QL.modeOf(L) : mode, any: names.some((n) => QL.norm(n)), pl: QL.places(L, names),
+      vals: Array.from({ length: 16 }, (_, i) => (live && q[i] && q[i][1]) || ''), auto: live ? q.map((x) => x[2]) : [], pos: live ? q.map((x) => x[3] || 0) : [] };
+  }
+  const viewKey = () => { const v = view(); return JSON.stringify([Live.status, v.live, v.L && v.L.id, v.hit && v.hit.id, v.names, v.mode, Live.data && Live.data.qb, Live.recognized()]); };
+  const placeName = (v, e16) => QL.unscope(v.names[v.pl[e16].src]) || 'Q-Link ' + (v.pl[e16].src + 1);
+  function placeCell(v, e16) {
+    const p = v.pl[e16], s = p.src, dark = { text: '', leds: Array(16).fill([0, 0, 0]) };
+    if (p.hidden || !QL.norm(v.names[s])) return dark;
+    const own = QL.looks(v.L, s, v.names), shown = v.live && Live.data.cells.find((c) => c.k === 'q' && c.q === s + 1), hex = own && QL.colorOf(qmap, p.color);
+    const c = hex ? parseInt(hex.slice(1), 16) : shown ? shown.c : 0x00A0FF;
+    return { text: (own && p.label) || v.auto[s] || QL.unscope(v.names[s]).replace(/\s/g, '').slice(0, 4), leds: C.ledRing({ value: v.live ? v.pos[s] || 0 : 8192, scale: 'pct', rgb: [c >> 16 & 255, c >> 8 & 255, c & 255] }) };
+  }
+  function target(v) {                                        // the layout an edit goes to; the first edit of a screen makes one
+    return (v.L && qmap.pages.includes(v.L) && v.L) || (v.L && qmap.pages.find((p) => p.id === v.L.id)) || QL.best(qmap, v.names, v.mode) || QL.create(qmap, v.names, v.mode);
+  }
+  function arrange(v, fn, key) {
+    if (!v.any) { toast(v.on ? 'This screen has no Q-Links. Open another one on the MPC.' : 'Connect to the MPC first.'); return; }
+    if (v.live && !ui.qedit) {                                // the MPC may have moved on, or be in the middle of it
+      const n = view();
+      if (JSON.stringify(n.names) !== JSON.stringify(v.names) || performance.now() - still.at < 400) { toast('The screen on the MPC just changed. Nothing was moved, please try again.'); render(); return; }
+    }
+    edit(() => { fn(target(v)); }, key);
+  }
+  function swapPlaces(v, a, b) { ui.qsel = b; arrange(v, (L) => QL.swap(L, a, b, v.names)); }
+  function orderHint() {
+    if (!Live.data || Live.status !== 'on') return ui.qedit ? 'A saved layout, without the MPC. Drag a parameter onto another encoder, the two swap places.' : liveHint();
+    const v = view();
+    if (!v.any) return 'The Q-Links have no parameters on this screen of the MPC.';
+    return 'Drag a parameter onto another encoder, the two swap places. Click selects one for its name and color. The dots mark the Q-Links that identify the screen. Changes apply on the E16 after "Save to MPC".';
+  }
+  let orderRows = [], orderKey = '';
+  function orderTab() {
+    const v = view(), L = v.L, e = ui.qsel, p = v.pl[e], n = QL.unscope(v.names[p.src]), key = (L ? L.id : 'new') + e;
+    orderRows = Array.from({ length: 16 }, () => h('td', {}));
+    const other = L && QL.clash(qmap, L), diff = L && v.live ? QL.differ(L, v.names) : 0, hint = other ? QL.suggest(L, other) : -1;
+    const table = !v.any ? null : group('Recognize this screen by', h('p', { className: 'mut' }, L && !QL.anchors(L).length ? `Nothing ticked: used for everything in ${QL.MODES[v.mode]}.` : 'The layout is used when the ticked Q-Links have these names. Two are usually enough.'),
+      h('table', { className: 'ql' }, h('tbody', {}, v.names.map((name, i) => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', ariaLabel: `Recognize by Q-Link ${i + 1}`, checked: L ? QL.isAnchor(L, i) : i < 2, disabled: !QL.norm(name) || !L,
+        onchange: (ev) => tick(v, i, ev.target.checked) })),
+      h('th', { scope: 'row' }, String(i + 1)), h('td', {}, name || '-'), orderRows[i])))));
+    return [h('h2', {}, 'Q-Link layouts'), Live.status === 'on' && (Live.onMpc || !ui.qedit) ? null : connection(),
+      ui.qedit ? h('div', { className: 'row' }, btn('Back to the screen on the MPC', () => { ui.qedit = null; render(); })) : null,
+      Live.data && Live.data.qb ? h('p', { className: 'note' }, 'The MPC has a problem with qlinks.json: ' + Live.data.qb) : null,
+      !v.any && !L ? null : L ? group(v.live ? 'Recognized screen' : 'Saved layout',
+        field('Name', text('Layout name', L.title || '', (s) => arrange(v, (x) => { x.title = s; }, 'qt' + L.id), { maxLength: 40 })),
+        field('Q-Links from', select('Q-Links from', Object.entries(QL.MODES), QL.modeOf(L), (m) => arrange(v, (x) => { if (m !== 'screen' || QL.anchors(x).length) { x.mode = m; if (m !== v.mode) ui.qedit = x.id; } }))),
+        diff > 2 ? h('div', { className: 'note' }, h('p', {}, `${diff} Q-Links are different from when this layout was made. Is this another screen?`), btn('New layout for this screen', () => newLayout(v))) : null,
+        other ? h('div', { className: 'note' }, h('p', {}, `"${other.title || other.id}" fits this screen as well and wins.`), hint >= 0 ? btn(`Also recognize by Q${hint + 1} ${QL.unscope(L.names[hint])}`, () => arrange(v, (x) => { if (!QL.setAnchor(x, hint, true, x.names[hint])) toast('Four are the most.'); })) : h('p', {}, 'Both have the same names. Delete one of them.')) : null,
+        h('div', { className: 'row' }, btn('Original order', () => arrange(v, (x) => { x.slots = []; })), btn('Delete layout', () => { edit(() => { qmap.pages = qmap.pages.filter((x) => x.id !== L.id); ui.qedit = null; }); toast('Layout deleted. Undo brings it back.'); })))
+        : group('New screen', h('p', {}, `No layout for this ${QL.MODES[v.mode]} page yet. Drag a parameter to make one. It is recognized by Q-Link 1 and 2.`)),
+      v.any ? group(`Encoder ${e + 1}`,
+        field('Shows', select('Shows', v.names.map((x, i) => [String(i), `Q${i + 1} ${QL.unscope(x) || '-'}`]), String(p.src), (s) => arrange(v, (x) => QL.swap(x, e, QL.places(x, v.names).findIndex((y) => y.src === +s), v.names)))),
+        field('Label', text('Label', p.label, (s) => arrange(v, (x) => QL.change(x, e, { label: s.replace(/[^\x20-\x7e]/g, '').trim() }, v.names), 'ql' + key), { maxLength: 4, placeholder: v.auto[p.src] ? v.auto[p.src].trim() : 'automatic', disabled: !n })),
+        field('Color', select('Color', [['auto', 'automatic'], ['own', 'custom']], p.color ? 'own' : 'auto', (s) => arrange(v, (x) => QL.change(x, e, { color: s === 'own' ? '#00F7FF' : '' }, v.names))),
+          p.color ? h('input', { type: 'color', ariaLabel: 'Custom color', value: QL.colorOf(qmap, p.color) || '#00F7FF', oninput: (ev) => arrange(v, (x) => QL.change(x, e, { color: ev.target.value }, v.names), 'qc' + key), onchange: () => { editKey = null; } }) : null),
+        h('label', {}, h('input', { type: 'checkbox', checked: p.hidden, onchange: (ev) => { const on = ev.target.checked; arrange(v, (x) => QL.change(x, e, { hidden: on }, v.names)); } }), ' Leave this encoder dark'),
+        (p.label || p.color) && !QL.looks(L, p.src, v.names) ? h('p', { className: 'mut' }, 'Another parameter is here now, so its automatic label and color are shown.') : null) : null,
+      table,
+      qmap.pages.length ? group('All layouts', h('div', { className: 'list' }, qmap.pages.map((x) => btn(x.title || x.id, () => { ui.qedit = v.hit === x ? null : x.id; editKey = null; render(); }, { className: L === x ? 'on' : '', ariaPressed: String(L === x) }))),
+        h('p', { className: 'mut' }, 'Pages with their own Q-Link encoders follow the layout too: "Q-Link 3" there is encoder 3 of the layout.')) : null];
+  }
+  function tick(v, i, on) {
+    const t = JSON.parse(JSON.stringify(qmap)), x = t.pages.find((p) => p.id === v.L.id), had = QL.clash(t, x), ok = QL.setAnchor(x, i, on, v.names[i]), w = ok && !had && QL.clash(t, x);
+    if (ok && !w) { arrange(v, (L) => { QL.setAnchor(L, i, on, v.names[i]); }); return; }
+    toast(w ? `Needed to tell this screen from "${w.title || w.id}". Tick another different Q-Link first.` : on ? 'Four are the most.' : 'At least one is needed.');
+    render();
+  }
+  function newLayout(v) { edit(() => { QL.create(qmap, v.names, v.mode); ui.qedit = null; }); }
+  function orderList() { const v = view(); orderRows.forEach((r, i) => { if (r.textContent !== v.vals[i]) r.textContent = v.vals[i]; }); }
+  function orderData() {
+    const names = JSON.stringify(Live.qlinks().map((x) => x[0]));
+    if (names !== still.key) still = { key: names, at: performance.now() };
+    if (!ui.order) return;
+    if (Live.data && ui.pos !== Live.data.page) { ui.pos = Live.data.page; renderPages(); }
+    if (viewKey() === orderKey) { orderList(); return; }
+    const a = document.activeElement;
+    if (Live.status !== 'on' && a && a.getAttribute('aria-label') === 'Address of the MPC') { renderKnobs(); return; }
+    if (!knobs.some((k) => k.el.classList.contains('away'))) render();   // not under somebody's finger
+  }
+
   Live.listen((what) => {
+    orderData();
     if (!ui.live) return;
     if (what === 'data') { liveList(); return; }
     if (Live.data) ui.pos = Live.data.page;

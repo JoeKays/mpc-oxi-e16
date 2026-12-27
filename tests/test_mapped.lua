@@ -368,6 +368,52 @@ H.test("turning and pressing in the live view reaches the MPC and the E16", func
   w.turn(0, 2); w.ticks(30); H.eq(e16(0) ~= nil, true); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("Q-Link layouts: the names tell the screen, order, labels and turns follow", function()
+  local ql, pic = {}, nil
+  local SCREENS = { a = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" }, b = { "Zoom", "Scroll", "Swing", "Snap" }, c = { "Cutoff", "Width" }, none = {} }
+  for i = 0, 15 do ql[i] = MM.qlink({ name = "", text = "", pos = 10 + i, follow = true, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " ms" end }) end
+  local function screen(s) for i = 0, 15 do local n = SCREENS[s][i + 1] or ""; ql[i].TargetName.value = n; ql[i].ValueString.value = n ~= "" and (10 + i) .. " ms" or "" end end
+  local function lib(_, sym) if sym == "oxie16_live" then return function(d, s) if s ~= "" then pic = J.decode(s) end return d, s, 1 end end end
+  local w = pair({ ntracks = 14, qlinks = ql, lib = lib })
+  local function at(i, name) return { name = name, at = i } end
+  local L = { format = "oxie16-qlayout", version = 1, pages = {
+    { id = "A", match = { anchors = { at(0, "Cutoff"), at(1, "Reso") } }, names = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" },
+      slots = { { e16 = 0, from = { index = 3 }, label = "DRV", color = "#FF0000" }, { e16 = 3, from = { index = 0 } }, { e16 = 4, from = { index = 4 }, hidden = true } } },
+    { id = "B", match = { anchors = { at(0, "Zoom"), at(1, "Scroll") } }, slots = { { e16 = 12, from = { index = 0 } }, { e16 = 0, from = { index = 12 } } } },
+    { id = "P", mode = "project2", match = { anchors = {} }, slots = { { e16 = 14, from = { index = 0 } }, { e16 = 0, from = { index = 14 } }, { e16 = 15, from = { index = 5 } }, { e16 = 5, from = { index = 15 } } } },
+  } }
+  screen("a"); w.page(16); w.ticks(330)
+  H.eq(w.cell(0), "Cut ", "without a file: as before")
+  w.S.mp.layouts(require_json(L)); w.ticks(60)
+  H.eq(w.cell(0), "DRV ", "moved, own label"); H.eq(w.cell(3), "Cut ", "swapped"); H.eq(w.cell(1), "Reso", "stays"); H.eq(w.cell(4):match("%S"), nil, "left dark"); H.eq(w.cell(5), "Dec ", "the rest stays")
+  H.eq(w.m.boundat(0), 3, "turns go there too"); H.eq(w.m.boundat(3), 0); H.eq(w.m.boundat(4), nil, "dark: no turns"); H.eq(w.m.boundat(1), 1)
+  w.turn(0, 2); w.ticks(30); H.eq(ql[3].ValueString.value ~= "13 ms", true, "the turned one"); H.eq(w.title(), "DRV " .. ql[3].ValueString.value, "title"); H.eq(ql[0].ValueString.value, "10 ms", "not the other")
+  H.eq(pic.lay, "A", "the editor hears it"); H.eq(pic.cells[1].q, 4, "live picture"); H.eq(pic.cells[1].c, 0xFF0000, "own colour"); H.eq(pic.cells[5].k, "dark"); H.eq(pic.q[4][3], "Driv", "automatic label for the editor"); H.eq(pic.q[4][1], "Drive")
+  screen("none"); w.ticks(4); screen("b"); w.ticks(24); w.mark(); w.ticks(90)
+  H.eq(w.cell(12), "Zoom", "another screen, another layout"); H.eq(w.cell(0):match("%S"), nil); H.eq(w.cell(1), "Scro"); H.eq(w.m.boundat(12), 0); H.eq(w.m.boundat(0), 12); H.eq(w.m.boundat(4), 4, "turns are back"); H.eq(pic.lay, "B")
+  for _, x in ipairs(w.texts) do H.eq(x.s:match("DRV"), nil, "no label of the screen before") end
+  screen("c"); w.ticks(120); H.eq(w.cell(0), "Cut ", "a screen nobody arranged: the MPC's order"); H.eq(w.cell(1), "Widt"); H.eq(w.m.boundat(0), 0); H.eq(pic.lay, "")
+  SCREENS.a[4] = "Other"; screen("a"); w.ticks(120); H.eq(w.cell(0), "Othe", "a label belongs to its parameter"); H.eq(w.cell(3), "Cut ")
+  SCREENS.a[4] = "Drive"; screen("a"); w.ticks(120); H.eq(w.cell(0), "DRV ")
+  -- one Q page after the other: another mode, another layout, the bindings follow
+  w.page(12); w.ticks(120); H.eq(w.cell(14), "Cut ", "Project 2 has its own"); H.eq(w.m.boundat(14), 0); H.eq(w.m.boundat(0), 14); H.eq(w.m.boundat(3), 3)
+  w.page(15); w.ticks(120); H.eq(w.cell(0), "Cut ", "Track has none"); H.eq(w.m.boundat(14), 14)
+  H.eq(w.dropped, 0, "nothing lost on the wire")
+  -- hybrid cells: tracks 1-14, encoders 15 and 16 show places 15 and 16 of the Project 2 layout
+  w.page(13); w.ticks(120); H.eq(w.cell(13), "T14 "); H.eq(w.cell(14), "Cut ", "mirror cell"); H.eq(w.cell(15), "Dec "); H.eq(w.m.boundat(15), 5); H.eq(w.m.boundat(0), nil)
+  w.m.tracks[14] = MM.track("New", 0.5, 0xFF0000); w.ticks(120); H.eq(w.cell(14), "New ", "a track comes first"); H.eq(w.m.boundat(14), nil); w.m.tracks[14] = nil
+  -- a mapped page: "Q-Link 1" is place 1
+  local mp = map(); mp.pages[#mp.pages + 1] = { id = "q", e16page = 2, title = "Q", qlinkMode = "screen", slots = { { e16 = 8, source = { type = "qlink", index = 1 } }, { e16 = 9, source = { type = "qlink", index = 5 } }, slot(5, "track", 2, "volume") } }
+  w.load(mp); w.page(2); w.ticks(120); H.eq(w.cell(8), "DRV ", "place 1 of the layout"); H.eq(w.m.boundat(8), 3); H.eq(w.cell(9):match("%S"), nil, "place 5 is dark"); H.eq(w.m.boundat(9), nil); H.eq(w.cell(5), "TR2 ")
+  screen("b"); w.ticks(120); H.eq(w.cell(8):match("%S"), nil, "place 1 is empty there")
+  screen("a"); w.ticks(120); H.eq(w.cell(8), "DRV "); w.turn(8, 1); w.ticks(20); H.eq(w.title():match("^Drive %d+ ms$") ~= nil, true, "title")
+  -- files
+  w.page(16); w.ticks(120); w.S.mp.layouts("{ nonsense"); w.ticks(120); H.eq(w.cell(0), "DRV ", "a broken file changes nothing"); H.eq(pic.qb ~= "", true, "but the editor hears it")
+  L.pages[1].slots = { { e16 = 1, from = { index = 0 } }, { e16 = 0, from = { index = 1 } } }; w.S.mp.layouts(require_json(L)); w.ticks(120); H.eq(w.cell(1), "Cut ", "a new file counts at once"); H.eq(w.cell(4), "Atk "); H.eq(w.m.boundat(4), 4); H.eq(pic.qb, "")
+  w.S.mp.layouts('{"format":"oxie16-qlayout","version":1,"pages":[]}'); w.ticks(120); H.eq(w.cell(0), "Cut ", "no layouts"); H.eq(w.m.boundat(0), 0)
+  w.S.mp.layouts(nil); w.ticks(20); H.eq(w.cell(0), "Cut ", "no file"); H.eq(w.errors(), nil, "no errors")
+end)
+
 H.test("the page picker shows the names of the mapping", function()
   local m = map(); m.pages[1].short = "VOL"; m.pages[4].short = "MIX 1"
   local w = pair(); w.ticks(60); w.load(m); w.ticks(60)
