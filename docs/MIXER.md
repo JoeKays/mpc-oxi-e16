@@ -11,11 +11,13 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **Faders and sends:** drag up or down, with several fingers at once. A touch alone changes nothing, the fader starts
   from where it is. With a mouse the wheel works too, and dragging with Shift is finer.
 - **Pan:** drag sideways, a double tap centers.
-- **More channels:** swipe sideways, or use the buttons on top.
+- **Record, Overdub, Stop, Play, Play Start** are in the bar on top. Play is green while the MPC plays, Record and
+  Overdub are red while they are on and blink until the MPC plays.
+- **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
 - **MIDI monitor** (`Mon`, not on audio tracks): every tap goes one further: Off, In, Auto, Merge. The line below shows
-  the MIDI input and output as port:channel. The MPC tells scripts only the numbers of the ports, not their names.
+  the MIDI input and output as port:channel, `USB` stands for any connected device.
 
 ## Good to know
 

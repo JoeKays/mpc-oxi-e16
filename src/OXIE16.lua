@@ -3305,9 +3305,9 @@ do
         local t = {}
         for i, n in ipairs(okI and audio == false and ROUTE or {}) do
           local okR, v = callm(mpc.tracks, "GetTrack" .. n, raw)
-          t[i] = okR and math.type(v) == "integer" and v or -1
+          t[i] = okR and math.type(v) == "integer" and v or "null"
         end
-        if (t[1] or -1) >= 0 then c.midi = t end
+        if math.type(t[1]) == "integer" then c.midi = t end
       end
       if #name > 40 then name = name:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
       c.name, c.head = trim(get(o, "Name")), id .. "," .. str(name) .. "," .. c.colour .. "," .. str(c.type:sub(1, 12))
@@ -3335,22 +3335,18 @@ do
     local ok, i = pcall(function() return mpc.tracks.currentTrack.Index.value end)
     return ok and type(i) == "number" and math.floor(i) or -1
   end
-  function X.probe()                                       -- DIAG, to be removed: what the routing getters mean. Reads only.
-    X.pr = (X.pr or -1) + 1
-    local c = X.ch[X.pr < 14 and X.pr or X.pr == 14 and 128 or -1]
-    if not c then return end
-    local t = {}
-    for _, n in ipairs({ "InputPort", "InputChannel", "OutputPort", "OutputChannel", "MonitorState" }) do
-      local ok, v = callm(mpc.tracks, "GetTrack" .. n, c.raw)
-      t[#t + 1] = n .. "=" .. (ok and tostring(v) or "ERR " .. tostring(v):sub(1, 60))
+  local GO = { [0] = "Stop", "Play", "PlayStart" }
+  function X.playing()
+    local ok, p = callm(mpc.sequencer, "IsPlaying")
+    X.play = ok and p == true
+    for _, n in ipairs({ "Record", "Overdub" }) do
+      local v = get(mpc.sequencer, n .. "State")
+      if v == nil then v = select(2, callm(mpc.sequencer, "Get" .. n .. "State")) end
+      X[n] = v == true or type(v) == "number" and v ~= 0
     end
-    for i = 0, 4 do
-      local ok, v = callm(mpc.tracks, "GetInsertEnabled", c.raw, i)
-      t[#t + 1] = "ins" .. i .. "=" .. (ok and tostring(v) or "ERR")
-    end
-    log("MIXDIAG " .. c.head .. " auto=" .. c.auto .. " " .. table.concat(t, " "))
   end
   function X.step()
+    if tick % 5 == 0 then X.playing() end
     if tick % 25 == 1 or X.pop == nil then
       X.pop = popupOpen()
       X.sel = X.current()
@@ -3368,7 +3364,6 @@ do
     end
     local o = sorted()
     if #o == 0 then return end
-    if (X.pr or 0) < 15 and tick % 10 == 0 then X.probe() end
     for _ = 1, 2 do
       X.near = (X.near + 1) % math.max(1, X.count)
       local id = o[X.first + X.near]
@@ -3381,6 +3376,15 @@ do
     if op == 1 then
       if not X.on() then X.find, X.pop = 0, nil end
       X.at, X.first, X.count = tick, id + 1, math.max(1, math.min(40, x))
+      return
+    end
+    if op == 14 then
+      if GO[x] then callm(mpc.sequencer, GO[x])
+      elseif x == 3 then                                   -- the button itself: it arms, and takes that back
+        local ok, b = pcall(function() return mpc.controlSurface.record end)
+        if ok and callm(b, "Press") then callm(b, "Release") else callm(mpc.sequencer, X.Record and "RecordOff" or "Record") end
+      elseif x == 4 then callm(mpc.sequencer, "Overdub") end
+      X.playing()
       return
     end
     if not X.ch[id] or popupOpen() then return end
@@ -3422,7 +3426,8 @@ do
       end
       ch[i], u[i] = c.json, hex(l) .. hex(r)
     end
-    return string.format(',"mix":{"pop":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s"}', tostring(X.pop == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u))
+    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s"}', tostring(X.pop == true),
+      tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u))
   end
   function W.json()
     local cells, qs = {}, {}

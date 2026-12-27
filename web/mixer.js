@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -22,8 +22,8 @@
   const number = (id) => (id < 128 ? String(id + 1) : id < 136 ? 'Sub ' + (id - 127) : id < 140 ? 'Ret ' + (id - 135) : 'Out');
   const midi = (s) => /midi/i.test(s.type);
   function valueText(s, what, x) {
-    if (what === 'volume') { if (midi(s)) return String(Math.round(x / FULL * 127)); const t = C.valueText('db', x); return x > 0 ? t.replace(/^[+-]0\.0$/, '0.0') + ' dB' : t; }
-    return C.valueText(what === 'pan' ? 'pan' : 'pct', x);
+    if (what === 'volume') { if (midi(s)) return String(Math.round(x / FULL * 127)); const t = C.valueText('db', x); return x > 0 ? t.replace(/^[+-]0\.0$/, '0.0') : t; }
+    return what === 'pan' ? C.valueText('pan', x) : String(Math.round(x / FULL * 100));
   }
 
   // ---------------------------------------------------------------- one control: relative, so a touch never makes it jump
@@ -119,15 +119,18 @@
     s.on[what] = on; s.until[what] = performance.now() + 600;
     marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
   }
-  const port = (p) => (p < 0 ? '?' : 'P' + p), channel = (c, none) => (c < 0 ? '?' : c > 15 ? none : String(c + 1));
+  // the MPC's fixed numbers for its own ports; every other number is made from the name of a connected device
+  const PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All', 0x7ffffffc: 'None', 0x7ffffff6: 'DIN', 0x7ffffff5: 'None', 0x7ffffffb: 'DAW', 0x7ffffff4: 'DAW' };
+  const port = (p) => (p == null ? '?' : PORTS[p] || 'USB');
+  const input = (c) => (c == null ? '?' : c ? String(c) : 'All'), output = (c) => (c == null ? '?' : c > 15 ? 'off' : String(c + 1));   // counted differently
   function marks(s) {
     s.midiBox.classList.toggle('none', !s.midi);
     if (s.midi) {
       const [m, ip, ic, op, oc] = s.midi;
-      s.mon.textContent = 'Mon ' + (MON[m] || '?'); s.mon.className = m === 0 ? '' : 'on';
+      s.mon.textContent = MON[m] || '?'; s.mon.className = m === 0 ? '' : 'on';
       s.mon.title = 'MIDI monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'MIDI monitor ' + (MON[m] || '') + ' ' + s.title);
-      s.route.textContent = `${port(ip)}:${channel(ic, 'All')} \u2192 ${port(op)}:${channel(oc, '-')}`;
-      s.route.title = `MIDI in: port ${ip}, channel ${channel(ic, 'all')}. MIDI out: port ${op}, channel ${channel(oc, 'none')}`;
+      s.route.replaceChildren(h('span', {}, `${port(ip)} ${input(ic)}`), h('span', {}, `\u2192 ${port(op)} ${output(oc)}`));
+      s.route.title = `MIDI in: port ${port(ip)}, channel ${input(ic)}. MIDI out: port ${port(op)}, channel ${output(oc)}`;
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
@@ -138,6 +141,10 @@
   // ---------------------------------------------------------------- a picture arrived
   let chosen = 0;                                             // until then our own choice counts, the MPC needs a moment
   function take(mix) {
+    for (const [x, on] of [[1, mix.play], [3, mix.rec], [4, mix.dub]]) {
+      const b = $('mx-go').querySelector(`[data-go="${x}"]`);
+      b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); b.setAttribute('aria-pressed', String(!!on));
+    }
     const now = performance.now(), ids = mix.ch.map((c) => c[0]).join();
     if (ids !== order) {
       order = ids; builtAt = now;
@@ -206,18 +213,26 @@
     let first = all.findIndex((e) => e.offsetLeft + e.offsetWidth > l), n = 0;
     if (first < 0) first = 0;
     while (all[first + n] && all[first + n].offsetLeft < r) n++;
-    if (Live.status === 'on' && !document.hidden) Live.mix(OP.window, clamp(first, 0, 155), clamp(n || 12, 1, 40));
+    if (Live.status === 'on' && !document.hidden) Live.mix(OP.window, clamp(first, 0, 155), clamp(n || 16, 1, 40));
     groups();
   }
   function groups() {
     const box = $('mx-strips'), l = box.scrollLeft + 20, ids = [...strips.keys()];
     let now = 0;
+    if (went && Math.abs(box.scrollLeft - went.at) > 4) went = null;
     GROUPS.forEach(([, g], i) => { const id = Math.min(...ids.filter((x) => x >= g)), s = strips.get(id); if (s && s.el.offsetLeft <= l) now = i; });
+    if (went) now = went.i;                                   // the last ones may not reach the left edge
     [...$('mx-groups').children].forEach((b, i) => { b.classList.toggle('on', i === now); b.setAttribute('aria-pressed', String(i === now)); });
   }
+  let went = null;                                            // the group asked for, until somebody scrolls
   function jump(g) {
     const id = Math.min(...[...strips.keys()].filter((x) => x >= g)), s = strips.get(id);
-    if (s) $('mx-strips').scrollTo({ left: s.el.offsetLeft, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    if (!s) return;
+    const box = $('mx-strips'), i = GROUPS.findIndex(([, x]) => x === g), end = i + 1 < GROUPS.length ? GROUPS[i + 1][1] : 256;
+    box.scrollLeft = s.el.offsetLeft;
+    went = { i, at: box.scrollLeft };
+    for (const [n, x] of strips) { x.el.classList.remove('here'); if (n >= g && n < end) { void x.el.offsetWidth; x.el.classList.add('here'); } }
+    ask();
   }
   function note() {
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && !mix && performance.now() - since > 4000;
@@ -235,6 +250,7 @@
   function start() {
     if (!$('mx-groups').children.length) {
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
+      for (const b of $('mx-go').children) b.addEventListener('click', () => Live.mix(OP.go, 0, +b.dataset.go));
       let due = null;
       $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }

@@ -391,9 +391,15 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       for i = 0, 20 do local t = m.tracks[i]; if t and t.Name.value == n then E.tracks.currentTrack.Index.value = i return end end
       error("no such track")
     end
-    local auto, mon = {}, {}
+    local auto, mon, went, held = {}, {}, nil, 0
+    E.sequencer = E.sequencer or {}
+    E.sequencer.IsPlaying = function() return went ~= nil and went ~= "Stop" end
+    E.sequencer.RecordState, E.sequencer.OverdubState = { value = 0 }, { value = 0 }
+    E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
+    E.controlSurface.record = { Press = function() held = held + 1; E.sequencer.RecordState.value = 1 - E.sequencer.RecordState.value end, Release = function() held = held - 1 end }
+    for _, n in ipairs({ "Play", "PlayStart", "Stop" }) do E.sequencer[n] = function(...) assert(select("#", ...) == 0); went = n end end
     E.tracks.IsTrackAudio = function(n) assert(type(n) == "string"); return n == "Track 6" end
-    for n, v in pairs({ InputPort = 2, InputChannel = 16, OutputPort = 0, OutputChannel = 4 }) do E.tracks["GetTrack" .. n] = function(t) assert(type(t) == "string"); return v end end
+    for n, v in pairs({ InputPort = 0x7FFFFFFD, InputChannel = 0, OutputPort = -5, OutputChannel = 4 }) do E.tracks["GetTrack" .. n] = function(t) assert(type(t) == "string"); return v end end
     E.tracks.GetTrackMonitorState = function(n) assert(type(n) == "string"); return mon[n] or 2 end
     E.tracks.SetTrackMonitorState = function(n, v) assert(type(n) == "string" and math.type(v) == "integer"); mon[n] = v end
     E.tracks.GetAutomationFilterType = function(n) assert(type(n) == "string"); if n:match("^Out") then error("does not exist") end return auto[n] or "Read" end
@@ -420,7 +426,8 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     go(8, { 8, 4, 0 }, { 9, 4, 0 }, { 10, 4, 0 }); H.eq(ch(4)[11], 56, "and off")
     go(8, { 11, 7, 0 }, { 2, 155, 0 }, { 2, 130, 16383 }); H.eq(pic.mix.sel, 7, "select a track"); go(60); H.eq(pic.mix.sel, 7, "the MPC says so too"); H.eq(m.masters[27].Volume.value, 0, "the last output"); H.eq(m.masters[2].Volume.value, 1, "a submix")
     go(8, { 4, 136, 5000 }, { 2, 60, 5000 }, { 10, 140, 1 }); H.eq(m.masters[8].Send1, nil, "nothing is invented")
-    H.eq(ch(4)[12], 1, "automation: read"); H.eq(ch(140)[12], -1, "an output has none"); H.eq(table.concat(ch(4)[13], " "), "2 2 16 0 4", "MIDI monitor and routing"); H.eq(ch(5)[13], nil, "not on an audio track"); H.eq(ch(128)[13], nil); go(8, { 13, 4, 3 }, { 13, 5, 1 }, { 13, 6, 4 }); H.eq(ch(4)[13][1], 3, "merge"); H.eq(mon["Track 6"] or mon["Track 7"], nil, "nonsense does nothing"); go(8, { 12, 4, 2 }); H.eq(auto["Track 5"], "Write"); H.eq(ch(4)[12], 2, "write"); go(8, { 12, 4, 0 }, { 12, 140, 2 }, { 12, 5, 3 }); H.eq(ch(4)[12], 0, "off"); H.eq(auto["Track 6"], nil, "nonsense does nothing")
+    H.eq(pic.mix.play, false); go(8, { 14, 0, 1 }); H.eq(went, "Play"); H.eq(pic.mix.play, true, "it plays"); go(8, { 14, 0, 2 }); H.eq(went, "PlayStart"); go(8, { 14, 0, 0 }, { 14, 1, 9 }); H.eq(went, "Stop"); go(8, { 14, 0, 3 }); H.eq(pic.mix.rec, true, "armed"); H.eq(held, 0, "the button is let go"); H.eq(pic.mix.dub, false); go(8, { 14, 0, 3 }); go(8, { 14, 0, 4 }); H.eq(pic.mix.rec, false); H.eq(pic.mix.dub, true, "overdub"); go(8, { 14, 0, 4 }); H.eq(pic.mix.play, false)
+    H.eq(ch(4)[12], 1, "automation: read"); H.eq(ch(140)[12], -1, "an output has none"); H.eq(table.concat(ch(4)[13], " "), "2 2147483645 0 -5 4", "MIDI monitor and routing"); H.eq(ch(5)[13], nil, "not on an audio track"); H.eq(ch(128)[13], nil); go(8, { 13, 4, 3 }, { 13, 5, 1 }, { 13, 6, 4 }); H.eq(ch(4)[13][1], 3, "merge"); H.eq(mon["Track 6"] or mon["Track 7"], nil, "nonsense does nothing"); go(8, { 12, 4, 2 }); H.eq(auto["Track 5"], "Write"); H.eq(ch(4)[12], 2, "write"); go(8, { 12, 4, 0 }, { 12, 140, 2 }, { 12, 5, 3 }); H.eq(ch(4)[12], 0, "off"); H.eq(auto["Track 6"], nil, "nonsense does nothing")
     -- the meters: left and right from the insert, before fader and pan; an older plugin gives one
     sides = 1 << 48 | 1000000 << 24 | 100000
     m.tracks[4].Volume.value, m.tracks[4].Pan.value = 10 ^ (-6 / 40), 0.5
