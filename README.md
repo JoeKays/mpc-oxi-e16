@@ -285,8 +285,8 @@ oxie16/
 - [`docs/PANEL_RESEARCH.md`](docs/PANEL_RESEARCH.md) — the MPC panel
   research: the emulated XL panel-note map, the external-MIDI gating result on
   a stock Live III, stock MIDI-Learn routes, and injection perspectives.
-- [`docs/HOST_INTERNALS.md`](docs/HOST_INTERNALS.md) — how the mixer reads and sets the
-  audio inputs and outputs, how that was found, and what to check after a
+- [`docs/HOST_INTERNALS.md`](docs/HOST_INTERNALS.md) — how the mixer reads and sets
+  audio inputs, outputs and monitors and Send To, how that was found, and what to check after a
   firmware update (with `tools/re/mpcre.py`).
 - [`docs/TESTS.md`](docs/TESTS.md) — the offline test suite: block balance,
   static contract checks (the bare-`q` crash class), and behaviour tests
