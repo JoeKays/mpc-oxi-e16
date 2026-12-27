@@ -86,6 +86,8 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
   p.titleBar = { mixer: 'stay', format: '{short_name} {short_param} {value}' }; s.rec.master = s.rec.stems = false; C.turn(m, p, s, 1, 100); eq(T(), 'TR2 Vol +6.0 dB', 'short name and parameter');
   p.titleBar.format = '{name} {short_param} {value}'; m.params = { volume: 'Lvl' }; eq(T(), 'Track 2 Lvl +6.0 dB', 'mixed, with an own abbreviation'); eq(errors(m), [], 'and valid');
   eq(C.normalize(C.clone(m)).params, { volume: 'Lvl' }, 'params survive the file'); eq(C.paramShort(m, 'send3'), 'Snd3', 'send keeps its number');
+  { const tb = C.titleBar({}), line = C.titleValue(tb, 24, { name: 'A very long track name', param: 'Volume', value: '\u0001 dB', max: 4 });
+    eq(['-inf', '-9.9', '-12', '+6.0'].map((v) => C.titleFill(line, v)), ['A very lon Volume -inf dB'.slice(0, 24), 'A very lo Volume -9.9 dB', 'A very lo Volume -12 dB', 'A very lo Volume +6.0 dB'].map((x, i) => (i ? x : 'A very lo Volume -inf dB')), 'the name keeps its length while the value changes'); }
   p.titleBar.format = '{foo}'; eq(errors(m).length, 1, 'unknown title placeholder');
 }
 {
@@ -142,17 +144,20 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
       shorts.push({ names, room, name, short: C.fitName(name, room, C.abbrOf({ names })) });
   const pshorts = [];
   for (const params of [{}, { volume: 'Lvl', send: '', mute: 'M' }]) for (const key of ['volume', 'pan', 'send1', 'send4', 'mute', 'solo', 'none']) pshorts.push({ params, key, short: C.paramShort({ params }, key) });
+  const colors = [], cmap = { colors: { volume: '#102030', mine: '#0000FF' } };
+  for (const color of ['track', 'param', 'mine', '#ABCDEF']) for (const param of ['volume', 'send2', 'none'])
+    colors.push({ map: cmap, color, param, rgb: parseInt(C.colorOf(cmap, { color }, param, '#000001').slice(1), 16) });
   const recs = [];
   for (const names of [{}, { record: 'REC' }, { record: '' }]) for (const source of [{ type: 'output', index: 1 }, { type: 'output', index: 6 }, { type: 'track', index: 3 }])
     recs.push({ names, source, label: C.recLabel(source, C.abbrOf({ names })) });
   const titles = [];
   for (const bar of [{}, { recPlace: 'after', recMaster: 'REC', recStems: 'STEM', recBoth: 'ALL', align: 'center' }, { format: '{value}|{param}|{name}', recMaster: '', mixer: 'stay', seconds: 5 }, { format: '{title}: {value}', qlink: 'off' }, { format: '{short_name} {short_param} {value}' }, { format: '{name} ({short_param}) {value}' }])
-    for (const v of [{ name: 'TR1', param: 'Volume', value: '-3.2 dB' }, { name: 'A very long track name', param: 'Send 2', value: '100%' }, { name: 'Größe Out', param: '', value: 'C' }, { name: 'Submix 1', param: 'Volume', value: '-10 dB in total' }, { name: 'Out 11/12', param: 'Volume', value: '-10 dB in total' }, { name: 'Out 11/12', param: 'Mute', value: 'on' }])
+    for (const v of [{ name: 'TR1', param: 'Volume', value: '-3.2 dB' }, { name: 'A very long track name', param: 'Send 2', value: '100%' }, { name: 'Größe Out', param: '', value: 'C' }, { name: 'Submix 1', param: 'Volume', value: '-10 dB in total' }, { name: 'Out 11/12', param: 'Volume', value: '-10 dB in total' }, { name: 'Out 11/12', param: 'Mute', value: 'on' }, { name: 'A very long track name', param: 'Volume', value: '\u0001 dB', max: 4 }, { name: 'TR1', param: 'Pan', value: '\u0001', max: 3 }])
       for (const [stems, master] of [[false, false], [true, false], [false, true], [true, true]]) {
         const tb = C.titleBar(map, { titleBar: bar }), tag = C.recTag(tb, stems, master); v.title = 'A LONG TITLE OF 24 CHARS'; v.short_name = C.shortName(v.name); v.short_param = v.param.slice(0, 3);
         titles.push({ bar, v: Object.assign({}, v), stems, master, value: C.titleLine(tb, C.titleValue(tb, 24 - (tag ? tag.length + 1 : 0), v), tag), plain: C.titleLine(tb, v.title, tag), rest: tb.align + tb.mixer + tb.qlink + tb.seconds });
       }
-  const text = JSON.stringify({ map, cases, titles, shorts, recs, pshorts }) + '\n', file = 'tests/mapping_vectors.json';
+  const text = JSON.stringify({ map, cases, titles, shorts, recs, pshorts, colors }) + '\n', file = 'tests/mapping_vectors.json';
   if (process.argv.includes('--write')) fs.writeFileSync(file, text);
   eq(fs.existsSync(file) && fs.readFileSync(file, 'utf8').replace(/\r/g, '') === text, true, 'mapping_vectors.json is current (else run with --write)');
 }
@@ -164,8 +169,8 @@ if (at > 0) {
   let diff = 0;
   for (const line of lines) {
     const [head, leds, text] = line.split('|'), [page, value, vu, ...rgb] = head.split(' ').map(Number);
-    const vol = page === 13, scale = vol ? 'db' : page === 9 ? 'pan' : 'pct';
-    const mine = C.ledRing({ value, scale, rgb, valueLed: vol, meter: vol, vu }).flat().map((c) => Math.floor(c / 10)).join(' ');
+    const vol = page === 13, st = page - 100, map = st >= 0, scale = map ? ['pct', 'db', 'pan'][st & 3] : vol ? 'db' : page === 9 ? 'pan' : 'pct';
+    const mine = C.ledRing({ value, scale, rgb, valueLed: map ? !!(st & 4) : vol, meter: map ? !!(st & 8) : vol, vu }).flat().map((c) => Math.floor(c / 10)).join(' ');
     const back = value - 455 < 0 && value + 455 > C.FULL ? null : C.valueText(scale, value);
     if (mine !== leds || (text !== '?' && text !== back)) { if (diff++ < 5) console.log(`FAIL scene ${head}: ${leds} "${text}" / core ${mine} "${back}"`); }
   }

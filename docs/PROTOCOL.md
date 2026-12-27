@@ -66,6 +66,34 @@ whole page of state in one burst loses its end. Everything that can be deferred
 is deferred into the drip; state re-asserts after page entries and after the
 echo window (`qresend`/`resendQState` on the MPC).
 
+## Mapped pages
+
+A mapping file (`/nvme/MPC Documents/Devices/OXIE16/mapping.json`, written by the web editor) gives every
+encoder of a page its own channel, parameter, label and actions. The MPC looks at the file every 2 s through
+`oxie16_read` in `oxie16bridge.so` and applies a change by itself; a broken file leaves the last good mapping
+in place. **Without a file none of the messages below is ever sent.** Pages the file does not name keep their
+built-in function.
+
+The rule for every text: the MPC writes it, the E16 only inserts the live number, in the scale the cell was
+given. A label or title appears once it is complete, until then the field is blank or keeps its old text.
+
+All on channel 0 unless noted:
+
+| CC | Meaning |
+| --- | --- |
+| 20-22 | bitmap of the mapped pages, 7 bits each; on connect, on every page change and with the 50-tick keepalive |
+| 23 | **page marker**: from here on the data is for page `value + 1`. After a page change the E16 drops everything until this arrives, because what is still on the wire belongs to the page before. No marker for 20 ticks: it sends its CC 99 again |
+| 24, 25, 26 | a text stream: kind (0 page title, 1 new line, 2 update of the line), bytes, checksum `(sum + count) & 127`. The first two bytes are, for a title, 0 and the alignment (0 left, 1 center, 2 right), for a line its encoder and the seconds it stays (0 = stays). In the text byte 1 is the place of the live number and byte 2 a `-`. An empty line = back to the page title |
+| 30 | open page `value + 1` (`gotoPage`) |
+| 16 on channel `k` | **commit of a cell**: applied only if CC 10, 11, 0-3 and 12-14 all arrived before it. Bits 0-1 scale (0 %, 1 dB, 2 pan, 3 no value), 4 white LED, 8 meter, 16 turning does nothing; 64 = dark |
+| 17 on channel `k` | the encoder drives something else now: forget the local value and turn. The MPC ignores its turns for 5 ticks |
+
+The E16 ignores turns of a cell that has not arrived yet, so a turn never starts from a made-up value. The MPC
+sends at most about 60 messages per tick (the launcher queues 128) and repeats one cell every 8 ticks, so a
+lost message heals. `tests/test_mapped.lua` runs both real scripts against each other over a slow and lossy
+wire and checks every text that was ever drawn. Free encoders with a Q-Link fallback use the hybrid messages
+(CC 4 and the Q-Link CCs); their title line comes finished from the MPC.
+
 ## Q-Link identity and order
 
 MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). Since v1.4.6

@@ -1,6 +1,6 @@
 -- mapping.lua: the device side of the modular E16 mapping (docs: modular_track_name_matching/mapping.schema.md).
 -- Pure Lua 5.3+, no dependencies, no globals, one closure: pasting it into OXIE16.lua costs no top-level local.
--- NOT wired into OXIE16.lua yet. web/core.js holds the same rules; tests/test_mapping.lua checks both against
+-- tools/embed-libs.py copies it into OXIE16.lua (S.map). web/core.js holds the same rules; tests/test_mapping.lua checks both against
 -- tests/mapping_vectors.json.
 --   M.resolve(map, page, slot)       -> flat slot: param, display, press, hold, valueLed, meter, label, color, sendGroup, fallback
 --   M.slots(map, page)               -> { [0..15] = resolved slot }
@@ -9,11 +9,13 @@
 --   M.sendOf(page, r, sends)         -> 1..4 or nil;  M.param(page, r, sends) -> "volume" | "pan" | "send1".."send4" | "none"
 --   M.titleBar(map, page)            -> align, recMaster, recStems, recBoth, recPlace, mixer, qlink, seconds, format
 --   M.recTag(tb, stems, master)      -> the recording mark;  M.titleLine(tb, text, tag) -> the finished title (24 characters)
---   M.titleValue(tb, room, v)        -> the text for the control moved last, v = { name, short_name, param, short_param, value, title }
+--   M.titleValue(tb, room, v)        -> the line for the control moved last, v = { name, short_name, param, short_param, value, title };
+--                                       value may hold "\1" (the E16 puts the live number there), v.max = its longest text
 --   M.abbr(map)                      -> the abbreviations of default channel names (map.names over TR, Sub, Ret, O)
 --   M.short(name, room, abbr)        -> a name in room characters
 --   M.paramShort(map, key)           -> "Vol", "Snd2" (map.params over the defaults), for v.short_param; v.short_name = M.short(name, 4, abbr)
 --   M.recLabel(source, abbr)         -> the cell while the master records: "RO1", "RO11"
+--   M.key(page, r)                   -> the send group of a slot;  M.color(map, r, param) -> 0xRRGGBB, nil = the track's colour
 --   M.cycle(page, r, sends)          -> next send of the slot's group (sends = runtime table, owned by the caller)
 return (function()
   local M = {}
@@ -104,6 +106,8 @@ return (function()
   local function key(page, r) return page.id .. "/" .. (r.sendGroup == "encoder" and "e" .. math.tointeger(r.e16) or r.sendGroup) end
   local function active(page, k, sends) return math.tointeger(sends[k] or list(page)[1]) end
 
+  M.key = key
+
   function M.sendOf(page, r, sends)
     if r.param == "activeSend" then return active(page, key(page, r), sends) end
     return tonumber(r.param:match("^send([1-4])$"))
@@ -120,6 +124,13 @@ return (function()
     for i, n in ipairs(l) do if n == cur then at = i end end
     sends[k] = math.tointeger(l[at % #l + 1])
     return sends[k]
+  end
+
+  local PCOL = { volume = "#00FF33", pan = "#FFD500", send1 = "#00F7FF", send2 = "#4D7CFF", send3 = "#C05CFF", send4 = "#FF4DA6" }
+  function M.color(map, r, param)
+    local t, c = map.colors or {}, r.color
+    if c == "param" then c = t[param] or PCOL[param] or "" else c = t[c] or c end
+    return tonumber(c:match("^#(%x%x%x%x%x%x)$") or "", 16)
   end
 
   local BAR = { align = "left", recMaster = "M", recStems = "T", recBoth = "TM", recPlace = "before",
@@ -153,14 +164,16 @@ return (function()
   end
 
   function M.titleValue(tb, room, v)                        -- a long name gives way to the value
+    local function size(s) return #s + select(2, s:gsub("\1", "")) * ((v.max or 1) - 1) end
     local function make(n)
       local s = tb.format:gsub("{([%w_]+)}", function(k) return k == "name" and n or tostring(v[k] or "") end)
-      return trim((ascii(s):gsub(" +", " ")))
+      return trim((s:gsub("[^\1\32-\126]", "?"):gsub(" +", " ")))
     end
     local name = ascii(v.name)
     local s = make(name)
-    if #s > room then s = make(cutName(name, #name - (#s - room))) end
-    return s:sub(1, room)
+    if size(s) > room then s = make(cutName(name, #name - (size(s) - room))) end
+    while size(s) > room do s = s:sub(1, -2) end
+    return s
   end
 
   function M.recTag(tb, stems, master)

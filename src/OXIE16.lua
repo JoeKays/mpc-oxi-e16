@@ -77,7 +77,8 @@ local PAGES = {
 -- every Q page drives the 16 Q-Link slots of the mode the MPC is currently in
 -- (Screen on page 16, Project 1/2 and Track on the new pages, switched BY HAND
 -- on the MPC -- the Lua API can neither read nor switch the Q-Link mode).
-local function pgd(p) return PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
+S.mp = { pages = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
+local function pgd(p) return S.mp.pages[p] and S.mp.desc or PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
 local function isQ(p) return pgd(p).q == true end  -- v1.4.9: every page whose 16 slots are the current mode's Q-Links
 local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
 local FULL = 16383
@@ -123,6 +124,7 @@ local HYBRID = {
   srcPage = 12,   -- PROJECT 2 (v1.5.2/V157: was 11 = PROJECT 1; P2 slots on VOL A preferred)
 }
 local tick, seen, cur, connected, loaded = 0, 0, 13, false, false  -- boots showing VOLUME A (page 13, the picker's bottom-left cell)
+function S.bp() return S.mp.pages[cur] and 0 or cur end   -- the BUILT-IN page showing, 0 on a mapped one
 local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q-page deltas per encoder
 local pv = {}                                            -- MASTER METER: smoothed peak per device pair 0..14 (attack instant, release ~120 ms)
 local pc = {}                                            -- MASTER METER: last-sent 7-bit VU per VOL B cell 0..15 (hysteresis)
@@ -156,6 +158,280 @@ local dupSig = nil                                   -- the L17 corruption warni
                                                     -- signature already logged (nil = none yet); the labels are 4
                                                     -- chars, so two tracks sharing a prefix look the same -- the
                                                     -- log says "suspected", never "is"
+
+-- the libraries, copied in by tools/embed-libs.py: edit the source files, not this
+-- BEGIN src/mapping.lua (rules shared with the web editor)
+S.map = (function()
+  local M = {}
+  local function isSend(p) return p == "activeSend" or p:match("^send[1-4]$") ~= nil end
+
+  local function pick(slot, page, map, k, dflt)
+    local v = slot[k]
+    if v == nil and page.defaults then v = page.defaults[k] end
+    if v == nil and map.defaults then v = map.defaults[k] end
+    if v == nil then return dflt end
+    return v
+  end
+
+  function M.resolve(map, page, slot)
+    local function get(k, d) return pick(slot, page, map, k, d) end
+    local param = get("turn", { param = "none" }).param
+    local display = get("display", "auto")
+    if display == "auto" then
+      display = param == "volume" and "db" or param == "pan" and "pan" or isSend(param) and "pct" or "none"
+    end
+    return {
+      e16 = slot.e16, source = slot.source, param = param, display = display,
+      press = get("press", { action = "none" }), hold = get("hold", { action = "none" }),
+      valueLed = get("valueLed", param == "volume"), meter = get("meter", param == "volume"),
+      label = get("label", "{name}"), color = get("color", "track"),
+      sendGroup = get("sendGroup", "page"), fallback = get("fallback", true) ~= false,
+    }
+  end
+
+  function M.slots(map, page)
+    local t = {}
+    for _, s in ipairs(page.slots) do t[s.e16] = M.resolve(map, page, s) end
+    return t
+  end
+
+  local ABBR = { track = "TR", submix = "Sub", ["return"] = "Ret", output = "O", record = "RO" }
+  function M.abbr(map)
+    local t = {}
+    for k, d in pairs(ABBR) do t[k] = map.names and map.names[k] or d end
+    return t
+  end
+
+  function M.short(name, room, abbr)                        -- "Track 12" -> TR12, "Out 11/12" -> O11, "Plugin 001" -> P1; the number survives every cut
+    name, abbr = tostring(name or ""), abbr or ABBR
+    local low = name:lower()
+    local kind, n = low:match("^(%a+)%s+(%d+)$")
+    if not (kind == "track" or kind == "submix" or kind == "return") then kind = nil end
+    if not kind then
+      n = low:match("^out%s+(%d+)/?%d*$") or low:match("^output%s+(%d+)/?%d*$")
+      if n then kind = "output" end
+    end
+    local w = kind and abbr[kind]:gsub("[^\32-\126]", "?")
+    if not kind then w, n = name:match("^(%a)%a*%s+(%d+)$") end
+    if w then n = tostring(math.tointeger(tonumber(n)))
+    else
+      local s = name:gsub("%s", ""):gsub("[^\32-\126]", "?"):sub(1, 4)
+      w, n = s:match("^(%a+)(%d+)$")
+      if not w then return s:sub(1, room) end
+    end
+    local k = room - #n
+    if #w <= k or k < 0 then return (w .. n):sub(1, room) end
+    if kind == "submix" and k == 1 and w:sub(1, 1) == "S" then return "M" .. n end   -- S1 would read as send 1
+    return w:sub(1, k) .. n
+  end
+
+  function M.label(r, name, send, abbr)
+    local p = r.param
+    local rest = r.label:gsub("{(%w+)}", function(k)
+      if k == "name" then return "\0"
+      elseif k == "send" then return send and tostring(send) or ""
+      elseif k == "param" then return p == "volume" and "V" or p == "pan" and "P" or isSend(p) and "S" or ""
+      elseif k == "index" then return tostring(math.tointeger(r.source.type == "output" and 2 * r.source.index - 1 or r.source.index)) end
+      return ""
+    end)
+    local _, names = rest:gsub("%z", "")
+    local room = math.max(0, 4 - (#rest - names))
+    local first = true
+    rest = rest:gsub("%z", function()
+      if not first then return "" end
+      first = false
+      return M.short(name, room, abbr)
+    end)
+    return (rest:gsub("[^\32-\126]", "?")):sub(1, 4)
+  end
+
+  local ALL = { 1, 2, 3, 4 }
+  local function list(page) return page.sends and #page.sends > 0 and page.sends or ALL end
+  local function key(page, r) return page.id .. "/" .. (r.sendGroup == "encoder" and "e" .. math.tointeger(r.e16) or r.sendGroup) end
+  local function active(page, k, sends) return math.tointeger(sends[k] or list(page)[1]) end
+
+  M.key = key
+
+  function M.sendOf(page, r, sends)
+    if r.param == "activeSend" then return active(page, key(page, r), sends) end
+    return tonumber(r.param:match("^send([1-4])$"))
+  end
+
+  function M.param(page, r, sends)
+    if r.param == "activeSend" then return "send" .. M.sendOf(page, r, sends) end
+    return r.param
+  end
+
+  function M.cycle(page, r, sends)
+    local k, l = key(page, r), list(page)
+    local cur, at = active(page, k, sends), 0
+    for i, n in ipairs(l) do if n == cur then at = i end end
+    sends[k] = math.tointeger(l[at % #l + 1])
+    return sends[k]
+  end
+
+  local PCOL = { volume = "#00FF33", pan = "#FFD500", send1 = "#00F7FF", send2 = "#4D7CFF", send3 = "#C05CFF", send4 = "#FF4DA6" }
+  function M.color(map, r, param)
+    local t, c = map.colors or {}, r.color
+    if c == "param" then c = t[param] or PCOL[param] or "" else c = t[c] or c end
+    return tonumber(c:match("^#(%x%x%x%x%x%x)$") or "", 16)
+  end
+
+  local BAR = { align = "left", recMaster = "M", recStems = "T", recBoth = "TM", recPlace = "before",
+    mixer = "off", qlink = "stay", seconds = 2, format = "{name} {param} {value}" }
+  local TITLE_MAX = 24
+  local function ascii(s) return (tostring(s or ""):gsub("[^\32-\126]", "?")) end
+  local function trim(s) return (s:gsub("^ +", ""):gsub(" +$", "")) end
+
+  function M.titleBar(map, page)
+    local t = {}
+    for k, d in pairs(BAR) do
+      local v = page.titleBar and page.titleBar[k]
+      if v == nil and map.titleBar then v = map.titleBar[k] end
+      if v == nil then v = d end
+      t[k] = v
+    end
+    return t
+  end
+
+  local function cutName(name, len)                         -- "Submix 1" in 5 characters is "Subm1"
+    local w, n = name:match("^(.-)%s*(%d+/?%d*)$")
+    if #name > len and w and #n < len then return trim(w:sub(1, len - #n)) .. n end
+    return trim(name:sub(1, math.max(0, len)))
+  end
+
+  local PSHORT = { volume = "Vol", pan = "Pan", send = "Snd", mute = "Mute", solo = "Solo" }
+  function M.paramShort(map, key)
+    local n = key:match("^send(%d)$")
+    local k = n and "send" or key
+    return (map.params and map.params[k] or PSHORT[k] or "") .. (n or "")
+  end
+
+  function M.titleValue(tb, room, v)                        -- a long name gives way to the value
+    local function size(s) return #s + select(2, s:gsub("\1", "")) * ((v.max or 1) - 1) end
+    local function make(n)
+      local s = tb.format:gsub("{([%w_]+)}", function(k) return k == "name" and n or tostring(v[k] or "") end)
+      return trim((s:gsub("[^\1\32-\126]", "?"):gsub(" +", " ")))
+    end
+    local name = ascii(v.name)
+    local s = make(name)
+    if size(s) > room then s = make(cutName(name, #name - (size(s) - room))) end
+    while size(s) > room do s = s:sub(1, -2) end
+    return s
+  end
+
+  function M.recTag(tb, stems, master)
+    return ascii(stems and master and tb.recBoth or stems and tb.recStems or master and tb.recMaster or "")
+  end
+
+  function M.titleLine(tb, text, tag)
+    if tag == "" then return text:sub(1, TITLE_MAX) end
+    if tb.recPlace == "after" then return text:sub(1, TITLE_MAX - #tag - 1) .. " " .. tag end
+    return (tag .. " " .. text):sub(1, TITLE_MAX)
+  end
+
+  function M.recLabel(source, abbr)
+    local w = ascii((abbr or ABBR).record)
+    local n = source.type == "output" and tostring(math.tointeger(2 * source.index - 1)) or ""
+    return w:sub(1, 4 - #n) .. n
+  end
+
+  function M.title(page, sends)
+    return (page.title:gsub("{send}", tostring(active(page, page.id .. "/page", sends))):gsub("[^\32-\126]", "?"))
+  end
+
+  return M
+end)()
+-- END src/mapping.lua
+-- BEGIN modular_track_name_matching/qjson.lua (JSON decoder)
+S.qjson = (function()
+  local J = {}
+  local ESC = { ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = '\b', f = '\f', n = '\n', r = '\r', t = '\t' }
+
+  local function fail(s, i, msg) error(string.format("json: %s at position %d", msg, i), 0) end
+  local function skip(s, i) return s:find("[^ \t\r\n]", i) or (#s + 1) end
+
+  local parse
+
+  local function parse_string(s, i)
+    local out, j = {}, i + 1
+    while true do
+      local c = s:sub(j, j)
+      if c == "" then fail(s, i, "unterminated string") end
+      if c == '"' then return table.concat(out), j + 1 end
+      if c == "\\" then
+        local e = s:sub(j + 1, j + 1)
+        if ESC[e] then out[#out + 1] = ESC[e]; j = j + 2
+        elseif e == "u" then
+          local hex = s:sub(j + 2, j + 5)
+          if not hex:match("^%x%x%x%x$") then fail(s, j, "bad \\u escape") end
+          local cp = tonumber(hex, 16)
+          j = j + 6
+          if cp >= 0xD800 and cp <= 0xDBFF and s:sub(j, j + 1) == "\\u" then
+            local lo = tonumber(s:sub(j + 2, j + 5), 16)
+            if lo and lo >= 0xDC00 and lo <= 0xDFFF then
+              cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); j = j + 6
+            end
+          end
+          out[#out + 1] = utf8.char(cp)
+        else fail(s, j, "bad escape") end
+      else out[#out + 1] = c; j = j + 1 end
+    end
+  end
+
+  parse = function(s, i)
+    i = skip(s, i)
+    local c = s:sub(i, i)
+    if c == "{" then
+      local t = {}
+      i = skip(s, i + 1)
+      if s:sub(i, i) == "}" then return t, i + 1 end
+      while true do
+        i = skip(s, i)
+        if s:sub(i, i) ~= '"' then fail(s, i, "object key expected") end
+        local k; k, i = parse_string(s, i)
+        i = skip(s, i)
+        if s:sub(i, i) ~= ":" then fail(s, i, "':' expected") end
+        t[k], i = parse(s, i + 1)
+        i = skip(s, i)
+        local d = s:sub(i, i)
+        if d == "}" then return t, i + 1 end
+        if d ~= "," then fail(s, i, "',' or '}' expected") end
+        i = i + 1
+      end
+    elseif c == "[" then
+      local t, n = {}, 0
+      i = skip(s, i + 1)
+      if s:sub(i, i) == "]" then return t, i + 1 end
+      while true do
+        n = n + 1
+        t[n], i = parse(s, i)
+        i = skip(s, i)
+        local d = s:sub(i, i)
+        if d == "]" then return t, i + 1 end
+        if d ~= "," then fail(s, i, "',' or ']' expected") end
+        i = i + 1
+      end
+    elseif c == '"' then return parse_string(s, i)
+    elseif s:sub(i, i + 3) == "true" then return true, i + 4
+    elseif s:sub(i, i + 4) == "false" then return false, i + 5
+    elseif s:sub(i, i + 3) == "null" then return nil, i + 4
+    else
+      local num = s:match("^-?%d+%.?%d*[eE]?[+-]?%d*", i)
+      if not num or num == "" then fail(s, i, "unexpected character") end
+      return tonumber(num), i + #num
+    end
+  end
+
+  function J.decode(s)
+    local v, i = parse(tostring(s), 1)
+    i = skip(s, i)
+    if i <= #s then fail(s, i, "trailing characters") end
+    return v
+  end
+  return J
+end)()
+-- END modular_track_name_matching/qjson.lua
 
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
 
@@ -325,6 +601,7 @@ end
 -- the track object behind E16 channel k (0-based) on the CURRENT page
 local function slot(k)
   local d = pgd(cur)
+  if d.map then return S.mp.obj(k) end
   local j = k                             -- one space: channel k = API index k (bottom-up)
   if d.bank ~= 2 then
     local ok, t = pcall(function() return mpc.tracks.normalTracks[j] end)
@@ -421,6 +698,7 @@ local function sendRecState()
   if S.rec and S.rec.active then bits = bits | 1 end
   if S.stem and S.stem.active then bits = bits | 2 end
   cc(15, CCREC, bits)
+  if S.mp.pages[cur] and S.mp.page then S.mp.rec() end   -- there the title carries the mark
 end
 
 local function sendVal(ch, x)                        -- 14-bit value as a CC pair, lo last
@@ -837,6 +1115,7 @@ local function qposition(i)                             -- 0..16383
 end
 
 local function sendFullName(k)                        -- the full target name of Q-Link k, while it is turned
+  if pgd(cur).map then Q.qnamePend[k] = nil; S.mp.qline(k) return true end   -- a mapped page gets the finished line
   if wireCC > 0 or tick - (Q.qfullAt[k] or -1000) < 100 then -- ONLY on an empty wire, at most once every 2 s
     Q.qnamePend[k] = true                         -- self-pend: the qsweepTick flush retries until it really goes out
     return false
@@ -880,6 +1159,7 @@ local function sendFullValue(k, fresh)                  -- the full value text (
   -- lag behind the encoder text). A fresh send bypasses the rate
   -- limit -- the wire rules stay: the stream rides a LONE drip-free
   -- tick, the pend flush picks it up within a tick or two
+  if pgd(cur).map then Q.qvalPend[k], Q.qvalFresh[k] = nil, nil; S.mp.qline(k) return true end
   if wireCC > 0 or (not fresh and tick - (Q.qvalAt[k] or -1000) < 10) then -- ONLY on an empty wire, at most once every 200 ms (a fresh text goes out as soon as the wire is free)
     -- a suppressed send LOSES the text: the E16 drops its cached full value
     -- whenever the 4-char one changes, and the 4-char text rides every
@@ -1484,7 +1764,7 @@ S.rec = S.rec or { active = false, cell = nil, pair = nil, fn = nil, miss = fals
 
 function S.recLabel(i)                               -- the cell's label while it records (VOL B only)
   local r = S.rec
-  if r.active and i >= 12 and cur == 14 then
+  if r.active and i >= 12 and S.bp() == 14 then
     local n = names[i] or "    "
     return "REC" .. n:sub(4, 4)
   end
@@ -1493,6 +1773,7 @@ end
 
 local function sendState()                           -- the current page, as CC value/name/colour/text
   if isQ(cur) then sendQState() return end
+  if pgd(cur).map then S.mp.enter() return end
   if emptyPage(cur) then return end   -- a placeholder or free page: nothing to show
   local isVol = pgd(cur).prop == "Volume"  -- v1.4.5: a muted channel prints "MUTE", not its name
   for i = 0, 15 do
@@ -1609,14 +1890,16 @@ local function hybOff(i)
   bindHybCh(i, false)
   if lastTurn == i then lastTurn = nil end
 end
-local function updateHyb()                     -- VOL A only, twice a second
-  if cur ~= HYBRID.page then return end
+local function updateHyb()                     -- VOL A and mapped pages with a fallback, twice a second
+  local mode, own = S.mp.hybMode(), pgd(cur).map
+  if not mode then return end
   if not projReady then return end             -- V159: never demand or mirror into a booting UI
   local free = {}
   local anyFree = false
   for i = 0, 15 do
     local r = getv(prop(i, "Name"))
-    if r == nil or r == "" then free[i] = true; anyFree = true end
+    if own then free[i] = S.mp.free(i) or nil else free[i] = (r == nil or r == "") or nil end
+    if free[i] then anyFree = true end
   end
   if not anyFree then
     for i = 0, 15 do hybOff(i) end
@@ -1629,7 +1912,7 @@ local function updateHyb()                     -- VOL A only, twice a second
   -- VOL A visit after the project is ready; the demand is idempotent.
   if not CFG.hybFollowActive and not hybDemanded then
     hybDemanded = true
-    if CFG.hybSkipRedundantMode and hybPrevPage == HYBRID.srcPage then
+    if CFG.hybSkipRedundantMode and not own and hybPrevPage == HYBRID.srcPage then
       -- V160: page 12's entry handler ALWAYS sends its mode (HARD RULE), so
       -- entering VOL A straight from it means mode 12 is guaranteed active --
       -- no redundant re-switch onto the page we are already on. This tracks
@@ -1637,9 +1920,9 @@ local function updateHyb()                     -- VOL A only, twice a second
       log("VOL A mirror: already in qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. " (entered from page " .. tostring(HYBRID.srcPage) .. "), demand skipped")
       hybModeSet = true
     else
-      sendMode(QMODE[HYBRID.srcPage])
-      hybModeSet = true
-      log("VOL A mirror: mode demand sent (page-entry context, qlink mode " .. tostring(QMODE[HYBRID.srcPage]) .. ")")
+      sendMode(mode)
+      hybModeSet = mode == QMODE[HYBRID.srcPage]
+      log("VOL A mirror: mode demand sent (page-entry context, qlink mode " .. tostring(mode) .. ")")
     end
   end
   local changed = false
@@ -1662,6 +1945,7 @@ local function updateHyb()                     -- VOL A only, twice a second
 end
 local function refresh()                             -- read everything the current page shows and send it
   bindNative(isQ(cur))                            -- the native binding follows the page
+  if pgd(cur).map then S.mp.enter() return end
   if isQ(cur) then
     readQ(true)
     if CFG.debug then
@@ -1812,6 +2096,424 @@ local function applySendToggle(k)                -- an SND-page press: toggle th
   end
 end
 
+-- ---------------------------------------------------------------- MAPPED PAGES (a mapping file, docs/PROTOCOL.md)
+-- S.mp drives the E16 pages a mapping file describes: every encoder has its own channel, parameter, label and
+-- actions. Pages the file does not name never get here. The rules live in S.map (src/mapping.lua, shared with
+-- the web editor), this is the wiring to the MPC objects and the wire:
+--   * the MPC writes every label and title, the E16 only fills in the live number, so nothing on the display is
+--     ever a guess in another format;
+--   * the E16 queues 128 messages and drops the rest, so everything goes through flush() in small portions.
+do
+  local mp, M = S.mp, S.map
+  local PROP = { volume = "Volume", pan = "Pan", send1 = "Send1", send2 = "Send2", send3 = "Send3", send4 = "Send4" }
+  local PNAME = { volume = "Volume", pan = "Pan", send1 = "Send 1", send2 = "Send 2", send3 = "Send 3", send4 = "Send 4",
+    mute = "Mute", solo = "Solo" }
+  local SCALE = { pct = 0, db = 1, pan = 2, none = 3 }
+  local QNUM = { project1 = 4, project2 = 12, track = 5, screen = 15 }
+  local ALIGN = { left = 0, center = 1, right = 2 }
+  local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16 }
+  local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
+    cycleSend = true, gotoPage = true, recStems = true, recMaster = true }
+  local PATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", 987654321
+  local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
+
+  local function yes(v) return v == true or v == 1 end
+  local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+  local function uses(r, a) return r.press.action == a or r.hold.action == a end
+
+  -- ---------- the channels
+  function mp.obj(k)                                       -- the MPC object encoder k names, whether or not it is in use
+    local r = mp.cells[k]
+    if not r then return nil end
+    local s = r.source
+    if s.type == "track" then
+      local ok, t = pcall(function() return mpc.tracks.normalTracks[s.index - 1] end)
+      return ok and t or nil
+    end
+    resolveB()
+    return (s.type == "submix" and SUBS or s.type == "return" and RETS or MASTS)[s.index]
+  end
+  function mp.free(k)                                      -- no channel behind it, and it may show the Q-Link
+    local r = mp.cells[k]
+    return r ~= nil and r.fallback and trim(getv(prop(k, "Name"))) == ""
+  end
+  function mp.hybMode()                                    -- the Q-Link mode of the current page's hybrid cells, nil = none
+    local p = mp.pages[cur]
+    if p then return p.fallback and QNUM[p.fallback.mode] end
+    return cur == HYBRID.page and QMODE[HYBRID.srcPage] or nil
+  end
+
+  local function value(k)
+    local n = PROP[mp.st[k].param]
+    return n and q(getv(prop(k, n))) or 0
+  end
+  function mp.scan(k)                                      -- read encoder k's channel; true = its cell looks different now
+    local r, c = mp.cells[k], mp.st[k]
+    local name = r and trim(getv(prop(k, "Name"))) or ""
+    local kind = name ~= "" and "ch" or hyb[k] and "q" or "dark"
+    local sig = kind
+    if kind == "ch" then
+      c.name, c.param = name, M.param(mp.page, r, mp.sends)
+      c.mute, c.solo = yes(getv(prop(k, "Mute"))), yes(getv(prop(k, "Solo")))
+      c.label = M.label(r, name, M.sendOf(mp.page, r, mp.sends), mp.abbr)
+      if S.rec.active and uses(r, "recMaster") then c.label = M.recLabel(r.source, mp.abbr)
+      elseif c.mute and (r.param == "volume" or uses(r, "toggleMute")) then c.label = "MUTE"
+      elseif c.solo and uses(r, "toggleSolo") then c.label = "SOLO" end
+      c.colour = M.color(mp.map, r, c.param) or trackColour(k)
+      c.style = SCALE[r.display] | (r.valueLed and 4 or 0) | (r.meter and 8 or 0) | (PROP[c.param] and 0 or 16)
+      sig = c.label .. "|" .. c.colour .. "|" .. c.style .. "|" .. c.param
+    end
+    c.kind = kind
+    if sig == c.sig then return false end
+    c.sig, c.val = sig, value(k)
+    return true
+  end
+
+  -- ---------- to the E16
+  function mp.sendPages()                                  -- which pages are mapped, and: from here on the data is for page cur
+    local b = 0
+    for p in pairs(mp.pages) do b = b | 1 << (p - 1) end
+    for i = 0, 2 do cc(0, CCPAGES + i, b >> (7 * i) & 127) end
+    cc(0, CCPAGES + 3, cur - 1)
+  end
+  local function stream(kind, a, b, s)                     -- a title: whole or not at all, see stream() in e16mixer.lua
+    local bytes = { a, b }
+    for i = 1, math.min(#s, 24) do
+      local x = s:byte(i)
+      bytes[#bytes + 1] = x == 45 and 2 or x               -- '-' once got lost on this wire (see sendFullValue)
+    end
+    local sum = kind + #bytes
+    cc(0, CCSTREAM, kind)
+    for _, x in ipairs(bytes) do sum = sum + x; cc(0, CCSTREAM + 1, x) end
+    cc(0, CCSTREAM + 2, sum & 127)
+  end
+  local function tag() return M.recTag(mp.tb, S.stem and S.stem.active, S.rec.active) end
+  local function record(k)                                 -- one cell: 10 messages, the last one makes it count
+    local c = mp.st[k]
+    if mp.force[k] then
+      cc(k, CCRESET, 1)
+      mp.force[k] = nil
+      mp.ign[k] = tick + 5                                 -- turns already on their way still mean the old value
+    end
+    if c.kind == "q" then cc(k, CCHYB, 1) return end       -- its content comes with the Q-Link sweep
+    if c.kind == "dark" then cc(k, CCSTYLE, 64) return end
+    sendVal(k, c.val)
+    c.sentv = c.val
+    sendName(k, c.label .. string.rep(" ", 4 - #c.label))
+    cc(k, CCR0, ((c.colour >> 16) & 255) >> 1)
+    cc(k, CCR0 + 1, ((c.colour >> 8) & 255) >> 1)
+    cc(k, CCR0 + 2, (c.colour & 255) >> 1)
+    cc(k, CCSTYLE, c.style)
+  end
+  local function lineText()
+    local t = tag()
+    local v = mp.lineV
+    if mp.line:sub(1, 1) == "q" then
+      local k, qo = mp.lineK, ql(mp.lineK)
+      local vs = trim(Q.qtxt[k])
+      v = { name = trim(qnrm(getv(qo and qo.TargetName))), short_name = trim(Q.qname[k]), value = vs:match("^Bar:%s*(%d+)$") or vs,
+        title = M.title(mp.page, mp.sends) }
+    end
+    return M.titleLine(mp.tb, M.titleValue(mp.tb, 24 - (#t > 0 and #t + 1 or 0), v), t)
+  end
+  function mp.flush()
+    if mp.titlePend and wireCC <= 24 then
+      mp.titlePend = nil
+      stream(0, 0, ALIGN[mp.tb.align] or 0, M.titleLine(mp.tb, M.title(mp.page, mp.sends), tag()))
+    end
+    if mp.linePend and wireCC <= 24 and tick - mp.lineAt >= (mp.linePend == 2 and 3 or 0) then
+      local kind = mp.linePend
+      mp.linePend = nil
+      if not mp.line then stream(1, 0, 0, "")
+      else
+        local s = lineText()
+        if kind == 1 or s ~= mp.lineText or mp.again then
+          stream(kind, mp.lineK, mp.tb[mp.line:sub(1, 1) == "q" and "qlink" or "mixer"] == "turning" and mp.tb.seconds or 0, s)
+        end
+        if kind == 1 then mp.repeatAt = tick + 15 end      -- once more, in case it got lost
+        mp.lineText, mp.lineAt, mp.again = s, tick, nil
+      end
+    end
+    for k = 0, 15 do
+      if wireCC > 40 then return end
+      if mp.dirty[k] or mp.force[k] then mp.dirty[k] = nil; record(k) end
+    end
+    for k = 0, 15 do
+      local c = mp.st[k]
+      if wireCC > 60 then return end
+      if c.kind == "ch" and c.val ~= c.sentv then sendVal(k, c.val); c.sentv = c.val end
+    end
+  end
+
+  -- ---------- the title follows the control moved last
+  local function unline()
+    if mp.line then mp.line, mp.linePend = nil, 1 end
+  end
+  function mp.touch(k, key, lit, fresh)                    -- lit: a finished value ("on"), else the live number
+    if mp.tb.mixer == "off" then unline() return end
+    local id = "m" .. k .. key
+    if id == mp.line and not fresh and tick - mp.lineAt < 50 then return end
+    local r, c = mp.cells[k], mp.st[k]
+    local v = { name = c.name, short_name = M.short(c.name, 4, mp.abbr), param = PNAME[key], short_param = M.paramShort(mp.map, key),
+      title = M.title(mp.page, mp.sends), value = lit or "" }
+    if not lit and r.display ~= "none" then
+      v.value, v.max = r.display == "db" and "\1 dB" or "\1", r.display == "pan" and 3 or 4
+    end
+    mp.line, mp.lineK, mp.lineV, mp.linePend = id, k, v, 1
+  end
+  function mp.touchQ(k, fresh)
+    if mp.tb.qlink == "off" then unline() return end
+    if "q" .. k == mp.line and not fresh and tick - mp.lineAt < 50 then return end
+    mp.line, mp.lineK, mp.linePend = "q" .. k, k, 1
+  end
+  function mp.qline(k)                                     -- a Q-Link's text changed (sendFullValue / sendFullName)
+    if mp.line == "q" .. k and not mp.linePend then mp.linePend = 2 end
+  end
+
+  -- ---------- from the E16
+  function mp.enter()                                      -- the E16 landed on a mapped page (or came back): it shows nothing yet
+    mp.page = mp.pages[cur]
+    mp.cells = M.slots(mp.map, mp.page)
+    mp.tb, mp.abbr = M.titleBar(mp.map, mp.page), M.abbr(mp.map)
+    mp.st, mp.dirty, mp.force, mp.ign, mp.drop, mp.vu = {}, {}, {}, {}, {}, {}
+    mp.line, mp.linePend, mp.repeatAt, mp.titlePend, mp.fb, mp.lineAt = nil, nil, nil, true, 0, -1000
+    for k = 0, 15 do
+      mp.st[k] = {}
+      mp.scan(k)
+      mp.dirty[k] = true
+    end
+    mp.flush()
+  end
+  local function rescan()
+    for k = 0, 15 do if mp.scan(k) then mp.dirty[k] = true end end
+  end
+  function mp.rec()                                        -- a recording started or ended
+    mp.titlePend = true
+    if mp.line then mp.linePend, mp.again = 2, true end
+    rescan()
+  end
+  function mp.turn(k, x)
+    local c = mp.st[k]
+    local n = c and c.kind == "ch" and PROP[c.param]
+    if not n then return end
+    if popupOpen() or mp.force[k] or tick < (mp.ign[k] or 0) then mp.drop[k] = true return end
+    local pr = write(k, n, x / FULL)
+    if not pr then return end
+    c.val = q(getv(pr))
+    c.sentv = c.val                                        -- the read-back is what the MPC holds: no echo
+    mp.touch(k, c.param)
+  end
+  local function set(k, x)
+    local c = mp.st[k]
+    local n = PROP[c.param]
+    local pr = n and write(k, n, x)
+    if not pr then return end
+    c.val, mp.force[k] = q(getv(pr)), true
+    mp.touch(k, c.param, nil, true)
+  end
+  local function toggle(k, name)                           -- "Mute" / "Solo", both ways like applyMute
+    local t, p = slot(k), prop(k, name)
+    local v = getv(p)
+    if v == nil then v = select(2, callm(t, "Get" .. name)) end
+    local on = not yes(v)
+    callm(t, "Set" .. name, on)
+    setv(p, on)
+    mp.touch(k, name:lower(), on and "on" or "off", true)
+    rescan()
+  end
+  function mp.act(k, which)                                -- which = "press" | "hold"
+    local r, c = mp.cells[k], mp.st[k]
+    if not r or not c or popupOpen() then return end
+    if c.kind == "q" then
+      if which == "press" then mp.touchQ(k, true); applyToggle(k) end
+      return
+    end
+    if c.kind ~= "ch" then return end
+    local a = r[which]
+    if a.action == "toggleMute" then toggle(k, "Mute")
+    elseif a.action == "toggleSolo" then toggle(k, "Solo")
+    elseif a.action == "toggleMinMax" then set(k, value(k) > 0 and 0 or 1)
+    elseif a.action == "setValue" then set(k, a.value)
+    elseif a.action == "cycleSend" then
+      local key = M.key(mp.page, r)
+      M.cycle(mp.page, r, mp.sends)
+      for i = 0, 15 do
+        local o = mp.cells[i]
+        if o and o.param == "activeSend" and M.key(mp.page, o) == key then mp.force[i] = true end
+      end
+      rescan()
+      unline()
+      mp.titlePend = true
+    elseif a.action == "gotoPage" then
+      for n, p in pairs(mp.pages) do if p.id == a.page then cc(0, CCGOTO, n - 1) end end
+    elseif a.action == "recStems" then S.stemToggle()
+    elseif a.action == "recMaster" then S.recToggle(k) end
+    mp.flush()
+  end
+
+  -- ---------- 20 ms
+  function mp.tick()
+    if tick % 25 == 0 then
+      if mp.page.fallback then updateHyb() end
+      rescan()
+    end
+    for k = 0, 15 do
+      local c = mp.st[k]
+      if c.kind == "ch" then c.val = value(k) end
+      if mp.drop[k] and not mp.force[k] and tick >= (mp.ign[k] or 0) then
+        mp.drop[k], mp.force[k] = nil, true                -- the E16 believes in a turn that never happened
+      end
+    end
+    if tick % 8 == 0 then                                  -- the constant repeat, one cell at a time: a lost message heals
+      mp.heal = ((mp.heal or 0) + 1) % 16
+      mp.dirty[mp.heal] = true
+    end
+    if tick % 125 == 0 then mp.titlePend = true end
+    if mp.repeatAt and tick >= mp.repeatAt then
+      mp.repeatAt = nil
+      if mp.line and not mp.linePend then mp.linePend, mp.again = 2, true end
+    end
+    mp.flush()
+    if mp.page.fallback then pollQ() end
+  end
+  function mp.meters()                                     -- VU and clip flash for every cell with a meter, whatever its page
+    if not (CFG.meterVU and connected and mp.pages[cur]) or tick % 25 == 0 then return end
+    local cand, fb = {}, 0
+    for k = 0, 15 do
+      local r, c = mp.cells[k], mp.st[k]
+      if r and r.meter and c.kind == "ch" then
+        local s, lv, clip = r.source, nil, nil
+        if s.type == "output" then
+          lv, clip = pv[s.index - 1], clipAt[s.index - 1]
+        else
+          local f = getv(prop(k, "Volume"))
+          local i = s.type == "return" and s.index + 7 or s.index - 1
+          if s.type == "track" then lv, clip, TVU.tvol[i] = TVU.tpv[i], TVU.tclip[i], f
+          else lv, clip = TVU.spv[i], TVU.tclip[i + 128] end
+          if lv then lv = c.mute and 0 or lv * faderGain(type(f) == "number" and f or 1) end
+        end
+        if lv then
+          local x = math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))
+          if x ~= mp.vu[k] then cand[#cand + 1] = { k, x, math.abs(x - (mp.vu[k] or 0)) } end
+          if tick - (clip or -1000) < 25 then fb = fb | 1 << k end
+        end
+      end
+    end
+    table.sort(cand, function(a, b) return a[3] > b[3] end)
+    for _, e in ipairs(cand) do cc(e[1], 9, e[2]); mp.vu[e[1]] = e[2] end
+    if fb ~= mp.fb or (fb > 0 and tick - (mp.fbAt or 0) >= 10) then
+      mp.fb, mp.fbAt = fb, tick
+      for i = 0, 2 do cc(15, CCFLASH0 + i, fb >> (7 * i) & 127) end
+    end
+  end
+
+  -- ---------- the file
+  local function read()                                    -- -> text, signature | nil, signature ("none" = no file) | nil
+    if mp.fn == nil then
+      local ok, f = pcall(function()
+        return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_read")
+      end)
+      mp.fn = ok and type(f) == "function" and f or false
+      if not mp.fn then log("mapping: oxie16bridge.so has no oxie16_read, mapped pages are off") end
+    end
+    if not mp.fn then return nil end
+    local function call(off)
+      local ok, r = pcall(function() return { mp.fn(PATH, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+      if ok and math.type(r[2]) == "integer" and math.type(r[3]) == "integer" and r[3] ~= MARK then return r end
+      return nil
+    end
+    local r = call(0)
+    if not r then return nil end
+    if r[2] < 0 then return nil, "none" end
+    local size, sig, t = r[2], r[2] .. ":" .. r[3], {}
+    if sig == mp.sig then return nil, sig end
+    for off = 0, size - 1, 128 do
+      if off > 0 then r = call(off) end
+      if not r then return nil end
+      t[#t + 1] = string.pack("<" .. ("i8"):rep(16), table.unpack(r, 4, 19))
+    end
+    return table.concat(t):sub(1, size), sig
+  end
+  local function int(x, a, b)
+    x = type(x) == "number" and math.tointeger(x)
+    return x and x >= a and x <= b and x or nil
+  end
+  local function goodLook(o)                               -- the fields a page, its defaults and its slots share
+    if o == nil then return true end
+    if type(o) ~= "table" then return false end
+    local t = o.turn
+    if t ~= nil and not (type(t) == "table" and (PROP[t.param] or t.param == "none" or t.param == "activeSend")) then return false end
+    for _, w in ipairs({ "press", "hold" }) do
+      local a = o[w]
+      if a ~= nil and not (type(a) == "table" and ACTIONS[a.action] and (a.action ~= "setValue" or type(a.value) == "number" and a.value >= 0 and a.value <= 1)) then return false end
+    end
+    for _, w in ipairs({ "label", "color", "sendGroup" }) do if o[w] ~= nil and type(o[w]) ~= "string" then return false end end
+    return o.display == nil or o.display == "auto" or SCALE[o.display] ~= nil
+  end
+  local function goodPage(p)
+    if type(p) ~= "table" or not int(p.e16page, 1, 16) or type(p.id) ~= "string" or type(p.title) ~= "string"
+      or type(p.slots) ~= "table" or not goodLook(p.defaults) then return false end
+    if p.fallback and not (type(p.fallback) == "table" and QNUM[p.fallback.mode]) then return false end
+    for _, n in ipairs(type(p.sends) == "table" and p.sends or {}) do if not int(n, 1, 4) then return false end end
+    for _, s in ipairs(p.slots) do
+      if not goodLook(s) or not int(s.e16, 0, 15) or type(s.source) ~= "table" or not MAXN[s.source.type]
+        or not int(s.source.index, 1, MAXN[s.source.type]) then return false end
+      s.e16, s.source.index = math.tointeger(s.e16), math.tointeger(s.source.index)
+    end
+    return true
+  end
+  function mp.parse(text)                                  -- -> map, pages | nil, why
+    local ok, map = pcall(S.qjson.decode, text)
+    if not ok then return nil, tostring(map) end
+    if type(map) ~= "table" or map.format ~= "oxie16-mapping" or map.version ~= 1 or type(map.pages) ~= "table" then
+      return nil, "not a mapping file this version knows"
+    end
+    if not goodLook(map.defaults) then return nil, "defaults" end
+    local pages = {}
+    for i, p in ipairs(map.pages) do
+      local okp, good = pcall(goodPage, p)
+      if okp and good and not pages[math.tointeger(p.e16page)] then
+        pages[math.tointeger(p.e16page)] = p
+        local okt, why = pcall(function()                  -- one dry run: a broken page must not reach the timer
+          for _, r in pairs(M.slots(map, p)) do M.label(r, "Track 1", 1, M.abbr(map)); M.color(map, r, "volume") end
+          local tb = M.titleBar(map, p)
+          M.titleLine(tb, M.titleValue(tb, 24, { name = "Track 1", param = "Volume", value = "\1 dB", max = 4, short_param = M.paramShort(map, "volume") }), M.recTag(tb, true, true) .. M.title(p, {}))
+          return 1 + tb.seconds
+        end)
+        if not okt then pages[math.tointeger(p.e16page)] = nil; log("mapping: page " .. i .. " skipped: " .. tostring(why)) end
+      else log("mapping: page " .. i .. " skipped: something in it is not valid") end
+    end
+    return map, pages
+  end
+  function mp.apply(map, pages)
+    for i = 0, 15 do hybOff(i) end
+    mp.map, mp.pages = map, pages
+    mp.on = mp.on or next(pages) ~= nil                    -- once a mapping ran, the E16 also has to hear that it is gone
+    if not connected then return end
+    if mp.on then mp.sendPages(); stream(1, 0, 0, "") end
+    refresh()
+  end
+  function mp.poll()                                       -- at load and every 2 s: a new file takes effect by itself
+    local text, sig = read()
+    if not sig or sig == mp.sig then return end
+    mp.sig = sig
+    if not text then
+      if next(mp.pages) then log("mapping: the file is gone, back to the built-in pages"); mp.apply(nil, {}) end
+      return
+    end
+    local map, pages = mp.parse(text)
+    if not map then log("mapping: file not used: " .. tostring(pages)) return end
+    local n = 0
+    for _ in pairs(pages) do n = n + 1 end
+    log(string.format("mapping: loaded [%s], %d pages, %d bytes", tostring(type(map.meta) == "table" and map.meta.name or "?"), n, #text))
+    mp.apply(map, pages)
+  end
+  function mp.watch()
+    local ok, err = pcall(mp.poll)
+    if not ok and err ~= mp.err then mp.err = err; log("mapping: " .. tostring(err)) end
+  end
+end
+
 -- ---------------------------------------------------------------- receive
 
 -- RECORDER TEST (v1.7.1): control side, see S.recLabel above.
@@ -1864,7 +2566,7 @@ function S.recToggle(k)                              -- long press on VOL B outp
   if r[1] == 1 then
     R.active, R.cell, R.pair = true, k, nil
     log("recorder: STARTED all output pairs as FLAC")
-    for i = 12, 15 do if connected and cur == 14 then sendName(i, S.recLabel(i) or "REC ") end end
+    for i = 12, 15 do if connected and S.bp() == 14 then sendName(i, S.recLabel(i) or "REC ") end end
     sendRecState()
   else
     log(string.format("recorder: start FAILED, err=%s (%s)", tostring(r[5]), tostring(R.errs[r[5]] or "?")))
@@ -1880,7 +2582,7 @@ function S.recPoll()                                 -- twice a second: notice t
     sendRecState()
     log(string.format("recorder: FINISHED %d s, %d KiB, %d dropped frames, err=%d%s", r[2], r[3], r[4], r[5],
       r[5] ~= 0 and (" (" .. tostring(R.errs[r[5]] or "?") .. ")") or ""))
-    if connected and cur == 14 then
+    if connected and S.bp() == 14 then
       for i = 12, 15 do sendName(i, mutd[i] and "MUTE" or names[i] or "    ") end
     end
   elseif tick % 250 == 7 then
@@ -1909,13 +2611,16 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       if ccnum == CCPAGE then
         local page = value + 1
         if page <= #PAGES then
-          local newPage = page ~= cur
+          local newPage = page ~= cur or pgd(page).map   -- the E16 starts a mapped page empty, even on the same one
           local oldPage = cur
           cur = page
+          if S.mp.on then S.mp.sendPages() end   -- first: the E16 drops everything until it hears its page confirmed
+          if not newPage and S.mp.on then S.mp.resend = tick + 1 end   -- it asked again: what came before was dropped
           if newPage then
             hybPrevPage = oldPage               -- V160: where we came from (page 12 guarantees mode 12 for VOL A)
             log(string.format("V143 diag: page entry %d (was %d)%s", page, oldPage, QMODE[page] and (" mode demand " .. QMODE[page]) or " no mode demand"))
-            if page ~= HYBRID.page then
+            if S.mp.pages[oldPage] and not pgd(page).map then S.mp.resend = tick + 15 end   -- the E16 dropped its labels: no gap may stay
+            if page ~= HYBRID.page or pgd(page).map or S.mp.pages[oldPage] then
               -- v1.5.1: leaving VOL A -- SILENT: the scene clears its own
               -- hybrid flags on every page change (enterPage), so no CC 4
               -- traffic is needed, and the page-switch burst must stay at
@@ -1936,7 +2641,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
             -- can leak into a Q page. This handler is the ONLY place mode commands
             -- are ever sent.
             -- the Sidekick add-in (log-only on failure, the mode then stays manual)
-            if QMODE[page] then
+            if QMODE[page] and not pgd(page).map then
               -- V160b: entering the srcPage straight from VOL A does not need its mode
               -- either -- the mirror demand (or the immediate 12 -> 13 -> 12 round trip
               -- through a page whose entry handler set it unconditionally) already put the
@@ -1959,13 +2664,15 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           -- v1.5.1: a rebooted E16 lost its hybrid flags -- drop ours too, so
           -- updateHyb re-flags (and re-paints) the mirror cells; the native
           -- bindings survive (the page never left VOL A on this side)
-          if cur == HYBRID.page then for i = 0, 15 do hyb[i] = nil end end
+          if S.mp.hybMode() then for i = 0, 15 do hyb[i] = nil end end
+          if S.mp.on then S.mp.sendPages() end
           refresh()
           sendRecState()
           log("E16 connected, page " .. cur)
         end
         return
       elseif ccnum == CCPRESS then
+        if pgd(cur).map then S.mp.act(value, "press") return end
         if isQ(cur) or (cur == HYBRID.page and hyb[value]) then applyToggle(value) end
         local d = pgd(cur)
         if d.prop == "Pan" then applyCenter(value)
@@ -1974,6 +2681,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
         return
       elseif ccnum == CCLPRESS then
         local d = pgd(cur)
+        if d.map then S.mp.act(value, "hold") return end
         if d.prop == "Volume" then
           if d.master and value == 11 then S.stemToggle()
           elseif d.master and value >= 12 and METERPAIR[value + 1] then S.recToggle(value)
@@ -1983,7 +2691,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       end
     end
     if not connected then return end
-    if (isQ(cur) or (cur == HYBRID.page and hyb[ch])) and (ccnum == CCHI or ccnum == CCLO) then
+    if (isQ(cur) or hyb[ch]) and (ccnum == CCHI or ccnum == CCLO) then
       -- a bound Q-page turn: the MPC engine already applied it natively, the
       -- software path is gone (v1.1.1) -- only the meter and the ring-follow
       -- freshness marker consume it
@@ -1994,6 +2702,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           nsweepAt = tick
         end
         if d ~= 0 then Q.qevAt[ch] = tick end     -- pollQ: the ring follows without the agreement gate
+        if d ~= 0 and pgd(cur).map then S.mp.touchQ(ch) end
         if d ~= 0 then lastTurn = ch end          -- the title shows this Q-Link's name + value
         if d ~= 0 and CFG.debug then log(string.format("V143 diag: turn enc %d d=%+d page=%d tick=%d (native-bound, not applied in software)", ch + 1, d, cur, tick)) end
       end
@@ -2003,7 +2712,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
       vhi[ch] = value
     elseif ccnum == CCLO then
       local x = ((vhi[ch] or 0) << 7) | value
-      applySet(ch, x)
+      if pgd(cur).map then S.mp.turn(ch, x) else applySet(ch, x) end
     end
   end)
   if not ok then log("ERROR: HandleMIDICC failed: " .. tostring(err)) end
@@ -2075,6 +2784,7 @@ function S.HandleTimer()
   tick = tick + 1
   if not bDone and tick % 250 == 0 then pcall(resolveB) end   -- bank B retry driver: the VOL B names need bank B even without meter instances (cold-start race, see resolveB)
   if tick % 250 == 0 then pcall(projectTick) end
+  if tick % 100 == 50 then S.mp.watch() end
   if tick % 25 == 7 then pcall(S.recPoll); pcall(S.stemPoll) end
   wireCC = 0                                   -- a new timer callback: the wire is empty again
   local ok, err = pcall(function()
@@ -2137,7 +2847,7 @@ function S.HandleTimer()
           end
           -- VU sends skip the 25-tick resync bursts (32 value CCs + names):
           -- the E16's midi-in drops burst tails, VU can wait one tick
-          if CFG.meterVU and connected and cur == 14 and tick % 25 ~= 0 then
+          if CFG.meterVU and connected and S.bp() == 14 and tick % 25 ~= 0 then
             local cand, fb = {}, 0
             for k = 0, 15 do
               local pr = METERPAIR[k + 1]
@@ -2272,6 +2982,7 @@ function S.HandleTimer()
       end
       if T.zeroDue and tick >= T.zeroDue and connected and tick % 25 ~= 0 then
         T.zeroDue = nil
+        S.mp.vu = {}
         for k = 0, 15 do
           cc(k, 9, 0)
           TVU.tpc[k], pc[k], TVU.spc[k] = nil, nil, nil
@@ -2327,7 +3038,7 @@ function S.HandleTimer()
             T.ids[id] = true
             msMap[slot] = true
             local x = (db > 0) and pk or 0
-            if slot >= 0 and slot <= 15 then
+            if slot >= 0 and slot <= 127 then            -- mapped pages reach past track 16
               TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
               local fv = TVU.tvol[slot]
               if x * faderGain(fv or 1) >= CFG.clipAt then TVU.tclip[slot] = tick end
@@ -2490,7 +3201,7 @@ function S.HandleTimer()
         -- INSERTS (slots 128..139; the outputs on cells 12-15 stay with the
         -- master meter above, meter.so pairs). The effective level folds
         -- in faderGain (the MPC fader law) from the TVU.smvol cache.
-        if CFG.meterVU and connected and cur == 14 and tick % 25 ~= 0 then
+        if CFG.meterVU and connected and S.bp() == 14 and tick % 25 ~= 0 then
           if tick % 25 == 1 then
             for i = 0, 11 do
               local mv = getv(prop(i, "Mute"))
@@ -2525,7 +3236,7 @@ function S.HandleTimer()
         -- times faderGain (the MPC fader law) from the page-independent
         -- TVU.tvol cache; a track without a mapped meter instance keeps its
         -- plain value arc.
-        if CFG.meterVU and connected and cur == 13 and tick % 25 ~= 0 then
+        if CFG.meterVU and connected and S.bp() == 13 and tick % 25 ~= 0 then
           if tick % 25 == 1 then
             for i = 0, 15 do
               local mv = getv(prop(i, "Mute"))
@@ -2579,6 +3290,7 @@ function S.HandleTimer()
       end
     end
     if not connected then return end
+    if tick % 50 == 0 and S.mp.on then S.mp.sendPages() end
     if tick % 50 == 0 then cc(15, CCBEAT, 1) end    -- keepalive: resets the E16's "NO MPC" idle alarm; a dead
     -- output port now shows as a permanent NO MPC instead of a healthy-looking
     -- link. On the Q page the only other idle traffic is the 2.5 s heal sweep
@@ -2587,6 +3299,8 @@ function S.HandleTimer()
       pollQ()
       return
     end
+    if pgd(cur).map then S.mp.meters(); S.mp.tick() return end
+    if S.mp.resend and tick >= S.mp.resend then S.mp.resend = nil; sendState() end
     if emptyPage(cur) then return end
     if cur == HYBRID.page and tick % 25 == 0 then updateHyb() end   -- v1.5.1: the mirror lives on VOL A only
     local changed = readValues()
@@ -2627,6 +3341,7 @@ function S.OnLoad(...)
     callm(m, "AddCCToScript", 15, CCPRESS)
     callm(m, "AddCCToScript", 15, CCLPRESS)       -- the encoder push (boolean toggle)
   end
+  S.mp.watch()
   if S.timer then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and
   -- GetEndOrLoop report pulses at 960 PPQ (1 bar 4/4 = 3840), SequenceStart and

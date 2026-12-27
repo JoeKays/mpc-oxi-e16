@@ -51,6 +51,12 @@
 --     CC 4 = hybrid flag (v1.5.1): 1 = this VOL A free cell mirrors its
 --     PROJECT 1 Q-Link slot and behaves like a Q cell until the flag drops
 --     CC 5..8 = Q page value text chars 1..4 (trailing spaces trim empty)
+--   mapped pages (a mapping file on the MPC, docs/PROTOCOL.md "Mapped pages"):
+--     CC 16 = style and commit of a cell, CC 17 = drop the local turn state,
+--     on channel 0 also CC 20..22 = which pages are mapped, CC 24..26 = title
+--     streams, CC 30 = open a page. The MPC decides every text there: this
+--     script only puts the live number in, and shows a label or a title once it
+--     is complete, never a piece of it and never a guess.
 --   on channel 15 additionally:
 --     CC 96,97,98 = flash bit bytes m0 m1 m2 (bit j of mk = ring m*7+j+1)
 --     CC 99 = page (0..15), CC 100 = heartbeat
@@ -110,7 +116,8 @@ local N, FULL, NP = 16, 16383, 16
 -- and the MPC mode must be flipped together).
 local P_VOL, P_PAN, PVOLB, PPANB, QPAGE = 13, 9, 14, 10, 16 -- A: VOL 13, PAN 9, SND 5-8; B: VOL 14, PAN 10, SND B 1-4; Q 16
 local P1, P2, PTRK = 11, 12, 15          -- v1.4.9: PROJECT 1, PROJECT 2, TRACK
-local function isq(p) return p == QPAGE or p == P1 or p == P2 or p == PTRK end  -- v1.4.9: every Q page behaves like page 16
+local mapped = {}                         -- [page] = true: a mapping file on the MPC describes this page
+local function isq(p) return not mapped[p] and (p == QPAGE or p == P1 or p == P2 or p == PTRK) end  -- v1.4.9: every Q page behaves like page 16
 -- v1.5.1: a VOL A free cell can mirror its PROJECT 1 Q-Link slot (the MPC
 -- flags it with CC 4, see handleCC): the cell then behaves like a Q cell --
 -- Q label, value text, thematic colour, Q turn deltas and the title -- until
@@ -120,7 +127,7 @@ local hyb = {}                            -- per channel (1..16): the MPC flagge
 local pg = 1                              -- must precede qc: qc's closure reads pg
 local function qc(i)                      -- the cell behaves like a Q cell: on a Q page always, on VOL A when flagged
   if isq(pg) then return true end
-  return pg == P_VOL and hyb[i] == true
+  return (pg == P_VOL or mapped[pg] == true) and hyb[i] == true
 end
 -- v1.4.6: the channel space, counted from the BOTTOM-left -- channel 1
 -- is the bottom-left knob, which the launcher numbers e.id 13 (its ids
@@ -162,15 +169,22 @@ local valfull, vfi, vfx = {}, nil, ""                -- full Q-Link value texts 
                                                     -- chain-mode range CC 120..127 never reaches the script)
 local valfullExp = {}                               -- V118: tick when a held valfull turns stale (anti-flutter)
 
-local function text(p, x)                       -- label text for value x on page p, at most 4 characters
-  if p == P_VOL or p == PVOLB then              -- MPC fader law: dB = 40 log10(gain) + 6
+-- mapped pages: st[i] = the cell's style (nil = nothing arrived yet or nothing there: dark and silent):
+-- bits 0-1 scale (0 %, 1 dB, 2 pan, 3 no value), 4 white LED, 8 meter, 16 turning does nothing
+local st, ptitle, line = {}, nil, nil
+local function scale(i)
+  if mapped[pg] then return (st[i] or 3) & 3 end
+  return (pg == P_VOL or pg == PVOLB) and 1 or (pg == P_PAN or pg == PPANB) and 2 or 0
+end
+local function text(sc, x)                      -- value x as text, at most 4 characters
+  if sc == 1 then                               -- MPC fader law: dB = 40 log10(gain) + 6
     if x <= 0 then return "-inf" end
     local t = math.floor((40 * math.log(x / FULL, 10) + 6) * 10 + 0.5)
     local a = t < 0 and -t or t
     local s = t < 0 and "-" or "+"
     if a >= 100 then return s .. a // 10 end
     return s .. a // 10 .. "." .. a % 10
-  elseif p == P_PAN or p == PPANB then
+  elseif sc == 2 then
     local d = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5)
     if d == 0 then return "C" end
     return d < 0 and "L" .. -d or "R" .. d
@@ -318,6 +332,44 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   ring.show()
 end
 
+-- A mapped cell's ring, the same picture as ledRing() in web/core.js (tests/test_web_core.js compares them):
+-- meter AND white LED = the VOL look (seam LEDs in colour, bar, white fader LED), else the arc is the value
+-- and the white LED its tip; a meter without the LED replaces the arc while it moves.
+local function ringMapped(i)
+  local p, s, x, c = FLIP[i], st[i] or 0, v[pg][i], col[i]
+  local r, g, b, f = c[1], c[2], c[3], flash[i] > 0
+  local on, led4, meter = st[i] ~= nil and (r > 0 or g > 0 or b > 0), s & 4 > 0, s & 8 > 0
+  local bar = meter and own[i] == 0 and (vu[i] or 0) > 0 and math.max(1, math.min(16, (vu[i] * 16 + 126) // 127)) or 0
+  local a, z, t1, t2, seam = 1, 0, 0, 0, false
+  if meter and led4 then
+    seam, t1 = true, math.max(1, math.min(16, math.floor(x * 16 / FULL + 0.5)))
+  elseif bar == 0 or led4 then
+    z = (x * 16 + 8191) // FULL
+    if s & 3 == 2 then
+      local d, n = math.floor((x - 8191.5) / 8191.5 * 50 + 0.5), math.max(1, math.ceil(math.abs(x - 8191.5) / 8191.5 * 8))
+      if d == 0 then a, z, t1, t2 = 8, 9, 8, 9
+      elseif x < 8191.5 then a, z, t1 = 9 - n, 8, 9 - n
+      else a, z, t1 = 9, 8 + n, 8 + n end
+    elseif x <= 0 then seam, z, t1 = true, 1, 1
+    else z = math.max(1, z); t1 = z end
+  end
+  for l = 1, 16 do
+    local lr, lg, lb = 0, 0, 0
+    if f then lr = 255
+    elseif on then
+      if l >= a and l <= z or seam and (l == 1 or l == 16) then lr, lg, lb = r, g, b end
+      if l <= bar then
+        if l >= 14 then lr, lg, lb = 255, 0, 0
+        elseif l >= 11 then lr, lg, lb = 255, (r > 150 and g > 150 and b < 80) and 128 or 255, 0
+        else lr, lg, lb = r, g, b end
+      elseif bar > 0 and not led4 then lr, lg, lb = 0, 0, 0 end
+      if led4 and (l == t1 or l == t2) then lr, lg, lb = 255, 255, 255 end
+    end
+    ring.set(p, l, dim(lr), dim(lg), dim(lb))
+  end
+  ring.show()
+end
+
 -- The DISPLAY cells: the launcher grid draws top-down (cell 1 = top-left,
 -- cell 13 = bottom-left), the channels count bottom-up, so channel i's
 -- text goes to cell CELL[i] = FLIP[i] and the display then reads from the
@@ -326,6 +378,12 @@ end
 local CELL = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
 
 local function draw(i)
+  if mapped[pg] and not qc(i) then
+    if HAS_RING then ringMapped(i) end
+    local sc = scale(i)
+    slots.update(CELL[i], st[i] == nil and "" or show[i] > 0 and sc ~= 3 and text(sc, v[pg][i]) or nm[i])
+    return
+  end
   if HAS_RING then paintRing(i) else
     local f = flash[i] > 0
     local c = qc(i) and (qcol[i] or QCOL[(i - 1) // 4 + 1]) or col[i]
@@ -334,7 +392,8 @@ local function draw(i)
   end
   local l
   if show[i] > 0 then
-    l = qc(i) and qt[i] ~= "" and qt[i] or text(pg, v[pg][i])
+    -- a Q-Link's own text or its label: the E16 does not know the unit and must not make up a "%"
+    if qc(i) then l = qt[i] ~= "" and qt[i] or qn[i] else l = text(scale(i), v[pg][i]) end
   else
     l = qc(i) and qn[i] or nm[i]
   end
@@ -356,6 +415,13 @@ local function showErr(err)                         -- the error text on the lab
                       -- bypasses shown, an unchanged s would freeze the row at ERR
 end
 
+local function blank()                          -- a mapped page starts empty: old labels would show in the wrong format
+  for i = 1, N do
+    st[i], hyb[i], own[i], show[i], flash[i], vu[i] = nil, nil, 0, 0, 0, 0
+    qn[i], qt[i], qd[i], qf[i], dirty[i] = "", "", 0, 0, false
+  end
+  ptitle, line, shown = nil, nil, nil
+end
 local function sendVal(ch, x)                  -- 14-bit value as a CC pair (MPC scripts get no pitch bend)
   midi.sendCC(0, ch, 10, x >> 7)
   midi.sendCC(0, ch, 11, x & 127)
@@ -388,12 +454,131 @@ local function putChar(s, k, c)                -- set the k-th char of a 4-char 
   return string.sub(s, 1, k - 1) .. string.char(c) .. string.sub(s, k + 1)
 end
 
+-- Mapped pages, incoming. A cell record is CC 10/11, 0..3, 12..14 and then CC 16; got collects one bit per
+-- message and CC 16 applies the cell only if all nine came. A lost message costs the update (the MPC repeats
+-- every cell), it never shows half a label.
+local bch, got, bn, bc, bits = -1, 0, {}, {}, { 0, 0 }
+local sk, ss, ssum = nil, {}, 0                -- the running title stream: kind, bytes, checksum
+local rx, talign = {}, 0                       -- the hi halves of the values; the title alignment in use
+local function align(k)
+  if page.setTitleAlign then pcall(page.setTitleAlign, k == 1 and "center" or k == 2 and "right" or "left") end
+end
+local function unmap()                         -- back to a built-in page: labels and colours of the mapped one go
+  blank()
+  align(0); talign = 0
+  for i = 1, N do nm[i], col[i] = "", { 0, 0, 0 } end
+end
+local function setMapped(m)                    -- the MPC loaded, changed or lost its mapping file
+  local was = mapped[pg]
+  for p = 1, NP do mapped[p] = m >> (p - 1) & 1 == 1 or nil end
+  if was ~= mapped[pg] then
+    if was then unmap() else blank() end
+    drawAll()
+  end
+end
+local function stream(b)                       -- CC 24 kind, CC 25 bytes, CC 26 checksum
+  if not sk or #ss < 2 or #ss > 26 or (ssum + #ss) & 127 ~= b then sk = nil return end
+  local a, h, t = ss[1], ss[2], {}
+  for k = 3, #ss do t[#t + 1] = string.char(ss[k] == 2 and 45 or ss[k]) end
+  local s = table.concat(t)
+  if sk == 0 then
+    if h ~= talign then talign = h; align(h) end
+    ptitle = s
+  elseif s == "" then line = nil               -- back to the page title
+  elseif sk == 2 and line and line.i == a + 1 then line.s, line.h = s, h   -- an update: the clock runs on
+  else line = { i = a + 1, h = h, s = s, at = tk } end
+  sk = nil
+end
+-- While a mapping is loaded, the MPC marks where its data for a page begins (CC 23). Whatever is still on the
+-- wire after a page change belongs to the page before and must not show up on the new one.
+local sync, waited, quiet = true, 0, 0
+local function mapCC(ch, d, b)                 -- true = consumed
+  if ch == 0 and d == 23 then sync = b == pg - 1 return true end
+  if not sync and next(mapped) and not (ch == 0 and (d >= 20 and d <= 22 or d == 30)) and not (ch == 15 and d >= 99 and d <= 100) then
+    sk, bch = nil, -1
+    return true
+  end
+  if ch == 0 and d >= 20 and d <= 30 then
+    if d <= 21 then bits[d - 19] = b
+    elseif d == 22 then quiet = 0; setMapped(bits[1] | bits[2] << 7 | b << 14)
+    elseif d == 30 then if controller.setPage then pcall(controller.setPage, b + 1) end
+    elseif not mapped[pg] then return true
+    elseif d == 24 then sk, ss, ssum = b, {}, b
+    elseif d == 25 then if sk and #ss < 27 then ss[#ss + 1] = b; ssum = ssum + b end
+    elseif d == 26 then stream(b) end
+    return true
+  end
+  if not mapped[pg] then return d == 16 or d == 17 end
+  local i = ch + 1
+  if d == 17 then                              -- what the encoder drives changed: its own idea of the value is void
+    own[i], show[i], dirty[i], st[i] = 0, 0, false, nil
+    return true
+  elseif d == 4 then
+    if b > 0 and not hyb[i] then st[i], show[i], own[i] = nil, 0, 0 end
+    return false
+  elseif d == 9 then
+    if vu[i] ~= b then vu[i] = b; if st[i] and st[i] & 8 > 0 and not qc(i) and HAS_RING then ringMapped(i) end end
+    return true
+  elseif d == 10 or d == 0 then
+    if ch ~= bch or d == 10 then bch, got = ch, 0 end
+  elseif d == 5 then bch = ch
+  end
+  if ch ~= bch then return d <= 3 or d == 11 or d >= 5 and d <= 8 or d >= 12 and d <= 16 end   -- a piece without its beginning
+  if qc(i) then
+    -- a Q-Link cell: the same CCs as on the Q pages, but a text counts only when all 4 characters came
+    if d <= 3 or d >= 5 and d <= 8 then
+      local k = d <= 3 and d or d - 5
+      if k == 0 then bn = {} end
+      if #bn ~= k then return true end
+      bn[k + 1] = string.char(b == 0 and 32 or b)
+      if k < 3 then return true end
+      local s = table.concat(bn)
+      if d == 3 then
+        if s ~= qn[i] then qn[i] = s; if not s:match("%S") then qt[i] = "" end draw(i) end
+      else
+        s = s:gsub("%s+$", "")
+        if s ~= qt[i] then
+          if qt[i] ~= "" then show[i] = SHOW end
+          qt[i] = s
+          draw(i)
+        end
+      end
+      return true
+    elseif d == 16 then
+      return true
+    end
+    return false                               -- values and colours as on the Q pages
+  end
+  if d == 10 then rx[i] = b; got = 1
+  elseif d == 11 then
+    got = got | 2
+    local x = (rx[i] or 0) << 7 | b
+    if own[i] == 0 and x ~= v[pg][i] then v[pg][i] = x; if st[i] then draw(i) end end
+  elseif d <= 3 then bn[d + 1] = b; got = got | 4 << d
+  elseif d >= 12 and d <= 14 then bc[d - 11] = b << 1; got = got | 64 << (d - 12)
+  elseif d == 16 then
+    if b == 64 then
+      if st[i] then st[i] = nil end
+      draw(i)
+    elseif got == 511 then
+      local s, c = string.char(bn[1], bn[2], bn[3], bn[4]), col[i]
+      if st[i] ~= b or nm[i] ~= s or c[1] ~= bc[1] or c[2] ~= bc[2] or c[3] ~= bc[3] then
+        st[i], nm[i], c[1], c[2], c[3] = b, s, bc[1], bc[2], bc[3]
+        draw(i)
+      end
+    end
+    got = 0
+  end
+  return true
+end
+
 local hi, rxcount = {}, 0                 -- value hi halves; received-CC counter (diagnostics, in the title)
 
 local function handleCC(ch, ccnum, val)              -- one CC from the MPC, both callbacks route here
   rxcount = rxcount + 1
   alive = 0
   local d1, d2 = ccnum, val
+  if mapCC(ch, d1, d2 or 0) then return end
   -- the full value text stream lives BELOW the control range (CC 81..93):
   -- not CC 114..126 -- CC 120..127 are MIDI channel-mode messages, the chain
   -- swallows them before the script sees them, so the terminator CC 126 never
@@ -428,7 +613,7 @@ local function handleCC(ch, ccnum, val)              -- one CC from the MPC, bot
       flashbits[d1 - 95] = d2 or 0
       if d1 == 98 then applyFlash() end
     elseif d1 == 99 and (d2 or 0) < NP then
-      if (d2 + 1) ~= pg then pg = d2 + 1; for i = 1, N do flash[i], show[i] = 0, 0 end; drawAll(); shown = nil end
+      if (d2 + 1) ~= pg then pg, sync = d2 + 1, true; for i = 1, N do flash[i], show[i] = 0, 0 end; if mapped[pg] then blank() end; drawAll(); shown = nil end
     elseif d1 == 101 then
       nfi, nfx = (d2 or 0) & 15, ""
     elseif d1 >= 102 and d1 <= 113 and nfi ~= nil then
@@ -586,8 +771,13 @@ function controller.onEncoderTurn(e)
     -- The MPC pushes the lagged truth every 100 ms while the knob turns; the
     -- ring follows at the right scale.
     own[i], show[i], dirty[i] = OWN, SHOW, true    -- keep qt: the last real value text beats a wrong "%" fallback
+    if line and line.i == i then line.at = tk end
     draw(i)
     return
+  end
+  if mapped[pg] then
+    if not st[i] or st[i] & 16 > 0 then return end   -- nothing there, or its value has not arrived: a turn would start from a made-up one
+    if line and line.i == i then line.at = tk end
   end
   if pg == P_VOL then lastq = nil end   -- v1.5.1: a volume turn drops a stale hybrid title
   local x = v[pg][i] + d * (held[i] and GAIN // FINE or GAIN)
@@ -654,7 +844,27 @@ local function upd()
     end
   end
   if tk % 50 == 1 then sendCC(15, 100, 1) end   -- heartbeat once a second
-  if tk % 5 == 0 then
+  if next(mapped) then
+    if not sync then                             -- no answer to the page change: ask again
+      waited = waited + 1
+      if waited % 20 == 0 then sendCC(15, 99, pg - 1) end
+    end
+    if alive < 50 then quiet = quiet + 1 end     -- the MPC talks but names no mapped pages any more: it restarted without a file
+    if quiet > 250 then quiet = 0; setMapped(0); sync = true; sendCC(15, 99, pg - 1) end
+  end
+  if mapped[pg] then
+    if tk % 2 == 0 then                          -- the MPC writes the line, the live number (mark 1) goes in here
+      local s
+      if alive > 150 then s = "NO MPC"
+      elseif line and (line.h == 0 or tk - line.at < line.h * 50) then
+        local i = line.i
+        if not line.s:find("\1", 1, true) then s = line.s
+        elseif st[i] then s = line.s:gsub("\1", (text(scale(i), v[pg][i]):gsub("%%", "%%%%"))):sub(1, 24)
+        else s = shown or "" end                 -- the cell is being replaced right now: hold the picture
+      else s = ptitle or "" end
+      if s ~= shown and setTitleSafe(s) then shown = s end
+    end
+  elseif tk % 5 == 0 then
     local r = rxcount % 10000                   -- 4 digits: a tidy fallback title ("VOLUME 9999"); without
                                                 -- the cap the receive counter would dominate the row
     -- the last turned Q-Link's name and value in ONE line (no alternating:
@@ -753,8 +963,12 @@ local function enterPage(p)                         -- the stay path: paint the 
   if pg == P_VOL and p ~= P_VOL then              -- v1.5.1: leaving VOL A: the hybrid flags are this
     for i = 1, N do hyb[i] = nil end             -- MPC re-flags on its next VOL A pass
   end
-  pg = p
+  local was = mapped[pg]
+  pg, sync, waited = p, false, 0
   for i = 1, N do flash[i], show[i] = 0, 0 end
+  if was or mapped[p] then
+    if mapped[p] then blank() else unmap() end
+  end
   drawAll()
   sendCC(15, 99, pg - 1)
   shown = nil

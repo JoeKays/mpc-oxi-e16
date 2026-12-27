@@ -38,5 +38,6 @@ for _, t in ipairs(V.recs) do
   eq(M.recLabel(t.source, M.abbr({ names = t.names })), t.label, "rec label " .. t.source.type .. t.source.index)
 end
 for _, t in ipairs(V.pshorts) do eq(M.paramShort({ params = t.params }, t.key), t.short, "param " .. t.key) end
+for _, t in ipairs(V.colors) do eq(M.color(t.map, t, t.param) or 1, math.tointeger(t.rgb), "color " .. t.color .. " " .. t.param) end
 print(pass .. " passed, " .. bad .. " failed")
 os.exit(bad == 0 and pass > 0)

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Mapped pages:** a `mapping.json` from the web editor (`web/`) in `MPC Documents/Devices/OXIE16/` gives
+  every encoder its own channel, parameter, label, press and hold. Changes apply within two seconds. Pages the
+  file does not name, and everything without a file, stay as they are. Needs all three parts of this version:
+  `OXIE16.lua`, `oxie16bridge.so` and the E16 scene.
+
 ## v1.6.0
 
 *(Released 26.12.2026, installer updated 27.12.2026. Bundles the internal v1.8.0 line.)*

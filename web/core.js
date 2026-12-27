@@ -133,11 +133,20 @@
     const m = /^(send)(\d)$/.exec(key), k = m ? m[1] : key;
     return (has(map.params, k) ? map.params[k] : PARAM_SHORT[k] || '') + (m ? m[2] : '');
   }
-  function titleValue(tb, room, v) {                        // v = { name, param, value, title, short_name, short_param }; a long name gives way to the value
-    const make = (n) => ascii(tb.format.replace(/\{(\w+)\}/g, (all, k) => (k === 'name' ? n : has(v, k) ? String(v[k]) : ''))).replace(/ +/g, ' ').trim();
-    const name = ascii(v.name), s = make(name);
-    return (s.length > room ? make(cutName(name, name.length - (s.length - room))) : s).slice(0, room);
+  // The line for the control moved last, v = { name, param, value, title, short_name, short_param }. v.value may
+  // hold MARK: the device gets the line once and puts the live number there. MARK counts as v.max characters, so
+  // the name keeps its length while the value grows and shrinks. A long name gives way to the value.
+  const MARK = '\u0001', VALUE_MAX = { db: 4, pan: 3, pct: 4 };
+  function titleValue(tb, room, v) {
+    const size = (s) => s.length + (s.split(MARK).length - 1) * ((v.max || 1) - 1);
+    const make = (n) => tb.format.replace(/\{(\w+)\}/g, (all, k) => (k === 'name' ? n : has(v, k) ? String(v[k]) : '')).split(MARK).map(ascii).join(MARK).replace(/ +/g, ' ').trim();
+    const name = ascii(v.name);
+    let s = make(name);
+    if (size(s) > room) s = make(cutName(name, name.length - (size(s) - room)));
+    while (size(s) > room) s = s.slice(0, -1);
+    return s;
   }
+  const titleFill = (line, value) => line.split(MARK).join(value).slice(0, TITLE_MAX);
   const recTag = (tb, stems, master) => ascii(stems && master ? tb.recBoth : stems ? tb.recStems : master ? tb.recMaster : '');
   function titleLine(tb, text, tag) {
     if (!tag) return text.slice(0, TITLE_MAX);
@@ -284,9 +293,9 @@
     const tb = titleBar(map, page), tag = recTag(tb, sim.rec.stems, sim.rec.master), l = sim.last, text = titleText(page, sim.sends);
     const on = l && (tb[l.kind] === 'stay' || (tb[l.kind] === 'turning' && sim.tick - l.tick < tb.seconds * 50));
     if (!on) return titleLine(tb, text, tag);
-    const x = l.o[l.key], value = typeof x === 'boolean' ? (x ? 'on' : 'off') : l.scale === 'none' ? '' : valueText(l.scale, x) + (l.scale === 'db' ? ' dB' : '');
-    return titleLine(tb, titleValue(tb, TITLE_MAX - (tag ? tag.length + 1 : 0), { name: l.o.name, param: l.param, value, title: text,
-      short_name: shortName(l.o.name, abbrOf(map)), short_param: l.short ? paramShort(map, l.short) : '' }), tag);
+    const x = l.o[l.key], live = typeof x !== 'boolean' && l.scale !== 'none', value = live ? MARK + (l.scale === 'db' ? ' dB' : '') : typeof x === 'boolean' ? (x ? 'on' : 'off') : '';
+    return titleFill(titleLine(tb, titleValue(tb, TITLE_MAX - (tag ? tag.length + 1 : 0), { name: l.o.name, param: l.param, value, max: VALUE_MAX[l.scale], title: text,
+      short_name: shortName(l.o.name, abbrOf(map)), short_param: l.short ? paramShort(map, l.short) : '' }), tag), live ? valueText(l.scale, x) : '');
   }
   function turn(map, page, sim, e16, detents, fine) {
     const w = locate(map, page, sim, e16);
@@ -507,7 +516,7 @@
     return out;
   }
 
-  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleLine, recTag, recLabel, channelNo, channelText, TYPES, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
+  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
     shortName, formatLabel, groupKey, sendOf, activeSend, cycleSend, titleText, valueText, ledRing, createSim, step, enterPage, slotAt, cell, title, turn, act,
     order, defaultActions, fill, addPage, duplicate, flipRows, starter, normalize, validate };
 });

@@ -4,8 +4,12 @@ Eine JSON-Datei beschreibt das komplette Layout. Der Web-Editor schreibt sie, `O
 Ohne Datei verhält sich der Mixer exakt wie heute. Templates sind nur Startpunkte im Editor, keine
 Sonderfälle zur Laufzeit. Eine E16-Seite, die nicht in der Datei steht, behält ihre heutige Funktion.
 
-Umsetzung: `web/core.js` (Regeln, Simulation), `web/` (Editor), `src/mapping.lua` (Geräteseite, noch nicht in
-`OXIE16.lua` eingebunden). Tests: `tests/test_web_core.js`, `tests/test_mapping.lua`.
+Umsetzung: `web/core.js` (Regeln, Simulation), `web/` (Editor), `src/mapping.lua` (Geräteseite, per
+`tools/embed-libs.py` in `OXIE16.lua` eingebettet). Tests: `tests/test_web_core.js`, `tests/test_mapping.lua`,
+`tests/test_mapped.lua` (MPC- und E16-Skript zusammen).
+
+Auf der MPC liegt die Datei als `MPC Documents/Devices/OXIE16/mapping.json` (höchstens 64 KB). Änderungen
+wirken nach spätestens zwei Sekunden, eine fehlerhafte Datei lässt das letzte gute Mapping in Kraft.
 
 Grundregel: **alles, was ein Encoder tut, steht im Slot.** Seite und `defaults` liefern nur Vorgaben.
 Auflösung pro Feld: Slot -> `page.defaults` -> `defaults` -> eingebauter Standard.
@@ -196,17 +200,10 @@ Gemischte Seiten sollen ohne 16 Einzelklicks entstehen. Der Editor braucht dafü
 * **Mehrfachauswahl:** ein Feld für alle gewählten Slots auf einmal ändern.
 * **Seite duplizieren mit Versatz:** aus STRIP 4 für Track 1-4 wird mit Versatz 4 die Seite für Track 5-8.
 
-## 5a. Was sich im Code ändern muss
+## 5a. Umsetzung auf dem Gerät
 
-Heute bestimmt die **Seite** Parameter, Skala und Ring: im MPC-Skript über `pgd(cur).prop`, in der
-E16-Szene über `P_VOL`, `P_PAN` und `PNAME`. Gemischte Seiten brauchen das pro Encoder:
-
-* MPC: Lesen, Schreiben, Press und Hold fragen den Slot statt die Seite.
-* Protokoll: die MPC schickt pro Encoder einen Anzeigetyp (dB, Pan, Prozent, weiße LED, Meter) und pro
-  Seite den Titel. Beides muss auch nach verlorenen Nachrichten wieder ankommen, wie Labels und Werte.
-* E16: Ring, Werttext und Titel folgen diesen Daten statt der Seitennummer.
-* Beim Umschalten eines Sends dürfen alte Drehwerte nicht auf dem neuen Send landen. Die MPC verwirft
-  Drehungen des Encoders deshalb kurz, bis der neue Wert beim E16 ist.
+Die MPC rechnet alles, das E16 zeichnet pro Encoder nur, was ankommt. Nachrichten: `docs/PROTOCOL.md`,
+Abschnitt "Mapped pages".
 
 ## 6. Trennung für den späteren Live-Mixer
 
@@ -217,5 +214,5 @@ kann ein Tablet-Mixer später beliebig viele Kanäle zeigen, ohne vom E16-Layout
 ## 7. Auf dem Gerät zu prüfen
 
 * Solo: laut Dump gibt es `Solo`, `GetSolo`, `SetSolo` auf normalen und Master-Tracks; ungetestet.
-* `gotoPage`: der Launcher bietet `controller.setPage`; die Szene braucht dafür noch eine Nachricht der MPC.
+* `gotoPage`: läuft im Test über `controller.setPage`, auf dem Gerät noch nicht geprüft.
 * `track` über 16: Lesen von Namen läuft, Schreiben von Volume/Pan/Send noch nicht getestet.

@@ -1,15 +1,23 @@
 // oxie16bridge.c -- file bridge for OXIE16.lua, loaded with package.loadlib.
 //
 // A fork of bridge/bridge.c from github.com/jhirn/mpc-sidekick (MIT), trimmed
-// to the one function this project needs. The design is that project's: the
+// to what this project needs. The design is that project's: the
 // MPC's Lua has no io or os, and the MPC binary doesn't export the Lua C API,
-// so this library only READS its string arguments through the Lua 5.4 memory
+// so oxie16_cmd only READS its string arguments through the Lua 5.4 memory
 // layout and never writes interpreter memory. Like the original it "returns"
 // by leaving the call's own arguments on the stack: the int it returns IS the
 // Lua result count, so the script reads the outcome with select("#", ...).
 //
 //   oxie16_cmd(dir, line) -> 1 value if "<seq> <line>" was appended to
 //     <dir>/panel-cmd, else 0 values.
+//
+//   oxie16_read(path, offset, mark, 0 x 16) -> path, size, hash, 16 integers
+//     The mapping file for S.mp in OXIE16.lua, up to 64 KB. Offset 0 takes a
+//     fresh snapshot of the file; size -1 = no such file (or too big), hash =
+//     its FNV-1a, for "did it change". The 16 integers are the 128 bytes from
+//     offset on, little endian. Results go in place into the caller's own
+//     integer argument slots (the contract meter.c proved on the device); a
+//     refused call leaves mark where it was.
 //
 // The reader is Sidekick's add-in inside the MPC app (LD_PRELOAD); it runs one
 // panel-cmd line per poll and remembers the highest seq it ran, so this
@@ -87,6 +95,7 @@ _Static_assert(__builtin_offsetof(struct state, top) == 16, "lua_State.top");
 _Static_assert(__builtin_offsetof(struct state, ci) == 32, "lua_State.ci");
 
 #define LUA_THREAD 8
+#define IS_NUM(t) ((t) == 0x03 || (t) == 0x13)   // integer and float swapped tags between Lua 5.3 and 5.4
 #define SHORT_STR 0x44
 #define LONG_STR 0x54
 
@@ -174,4 +183,47 @@ int oxie16_cmd(void *L) {
 	int ok = write(fd, out, (size)o) == (ssize)o;
 	close(fd);
 	return ok && rename(tmp, dst) == 0;
+}
+
+#define READ_ARGS 19   // path, offset, mark, 16 data slots
+#define READ_BYTES 128
+
+int oxie16_read(void *L) {
+	static u8 file[65536 + 1];
+	static long flen = -1;
+	static unsigned hash;
+	struct state s;
+	struct value v[READ_ARGS];
+	u8 *func;
+	char name[256];
+	size n;
+	const u8 *p = arg(L, READ_ARGS, 1, &n);
+	if (!p || n == 0 || n >= sizeof name || !peek(name, p, n)) return 0;
+	name[n] = 0;
+	if (!peek(&s, L, sizeof s) || !peek(&func, s.ci, sizeof func)) return 0;
+	if (!peek(v, func + 16, sizeof v)) return 0;
+	for (int i = 1; i < READ_ARGS; i++)
+		if (!IS_NUM(v[i].tt)) return 0;   // the caller passes integer literals
+	long off = (long)v[1].gc;
+	if (off < 0) return 0;
+
+	if (off == 0) {
+		flen = -1;
+		hash = 2166136261u;
+		int fd = open(name, 0);
+		if (fd >= 0) {
+			long have = 0;
+			ssize r;
+			while (have < (long)sizeof file && (r = read(fd, file + have, sizeof file - (size)have)) > 0) have += r;
+			close(fd);
+			if (have < (long)sizeof file) flen = have;
+		}
+		for (long i = 0; i < flen; i++) hash = (hash ^ file[i]) * 16777619u;
+	}
+
+	long long out[READ_ARGS - 1] = {flen, hash};
+	for (long i = 0; i < READ_BYTES && off + i < flen; i++)
+		out[2 + i / 8] |= (long long)((unsigned long long)file[off + i] << (8 * (i % 8)));
+	for (int i = 1; i < READ_ARGS; i++) *(long long *)(void *)(func + 16 * (i + 1)) = out[i - 1];   // the tag stays the caller's
+	return READ_ARGS;
 }

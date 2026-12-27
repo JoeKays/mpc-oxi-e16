@@ -1,0 +1,291 @@
+-- test_mapped.lua -- mapped pages end to end: the real src/OXIE16.lua and the real script/e16mixer.lua talk to
+-- each other over a wire that behaves like the device (delay, the launcher's 128-message queue, 16 messages per
+-- pass, optional loss). Every text the E16 ever draws is recorded: a guess in another format, half a label or a
+-- label of the page before must never appear, not even for one tick.
+-- Run from the repo root: lua5.4 tests/test_mapped.lua
+local H = dofile("tests/harness.lua")
+local MM = (assert(loadfile("tests/mock_mpc.lua")))(H)
+local ME = (assert(loadfile("tests/mock_e16.lua")))(H)
+local J = dofile("modular_track_name_matching/qjson.lua")
+local FLIP = { 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4 }
+
+local function slot(e16, typ, index, param, more)
+  local s = { e16 = e16, source = { type = typ, index = index }, turn = { param = param } }
+  for k, v in pairs(more or {}) do s[k] = v end
+  return s
+end
+local function row(first, typ, start, param, more, n)
+  local t = {}
+  for i = 0, (n or 4) - 1 do t[#t + 1] = slot(first + i, typ, start + i, param, more) end
+  return t
+end
+local function join(...)
+  local t = {}
+  for _, l in ipairs({ ... }) do for _, s in ipairs(l) do t[#t + 1] = s end end
+  return t
+end
+local MUTE, MINMAX, NEXT = { action = "toggleMute" }, { action = "toggleMinMax" }, { action = "cycleSend" }
+local function map(more)
+  local m = { format = "oxie16-mapping", version = 1, meta = { name = "Test" }, titleBar = { mixer = "turning", seconds = 1 }, pages = {
+    { id = "p1", e16page = 13, title = "VOLUME 1-16", slots = row(0, "track", 1, "volume", { press = MUTE, hold = { action = "toggleSolo" } }, 16),
+      fallback = { type = "qlink", mode = "project2" } },
+    { id = "p2", e16page = 9, title = "PAN 1-16", slots = row(0, "track", 1, "pan", { press = { action = "setValue", value = 0.5 }, label = "{name}{param}" }, 16) },
+    { id = "p3", e16page = 5, title = "SEND {send}", sends = { 1, 3 }, slots = row(0, "track", 1, "activeSend", { press = NEXT, hold = MINMAX, label = "{name}S{send}", color = "param" }, 16) },
+    { id = "p4", e16page = 6, title = "MIX", titleBar = { mixer = "stay", format = "{short_name} {short_param} {value}", align = "center", recMaster = "REC", recPlace = "after" }, slots = join(
+      row(0, "track", 1, "volume", { press = MUTE, hold = { action = "gotoPage", page = "p2" } }), row(4, "track", 1, "send2", { press = MINMAX, label = "{name}S{send}" }),
+      row(8, "submix", 1, "volume"), row(12, "output", 5, "volume", { hold = { action = "recMaster" } }, 3)) },
+  } }
+  for k, v in pairs(more or {}) do m[k] = v end
+  return m
+end
+
+-- ---------------------------------------------------------------- the pair
+local function pair(cfg)
+  cfg = cfg or {}
+  local tracks = {}
+  for i = 1, cfg.ntracks or 16 do tracks[i] = MM.track("Track " .. i, 0.5, 0x4080C0); tracks[i].Solo = { value = false } end
+  local m = MM.new({ tracks = tracks, ntracks = cfg.ntracks or 16, qlinks = cfg.qlinks })
+  if cfg.lib then m.env.package = { loadlib = cfg.lib } end
+  m.loadscript("src/OXIE16.lua")
+  local e = ME.new({ page = 1 })
+  local w = { m = m, e = e, texts = {}, titles = {}, t = 0, dropped = 0, qmax = 0, maxtick = 0, down = {}, up = {}, queue = {} }
+  local S = m.env.OXIE16
+  w.S = S
+  local up, ti = e.env.slots.update, e.env.page.setTitle
+  e.env.slots.update = function(i, s) w.texts[#w.texts + 1] = { t = w.t, cell = i, s = s }; return up(i, s) end
+  e.env.page.setTitle = function(s) w.titles[#w.titles + 1] = { t = w.t, s = s }; return ti(s) end
+  e.loadscript("script/e16mixer.lua")
+  m.onload()
+  local out, back, delay, seed = 0, 0, cfg.delay or 1, 7
+  local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 end
+  local function collect()                                  -- what each side sent since the last look goes on the wire
+    if #m.out - out > w.maxtick then w.maxtick = #m.out - out end
+    for i = out + 1, #m.out do if rnd() >= (w.loss or 0) then w.down[#w.down + 1] = { at = w.t + delay, c = m.out[i] } end end
+    out = #m.out
+    for i = back + 1, #e.sendccs do w.up[#w.up + 1] = { at = w.t + delay, c = e.sendccs[i] } end
+    back = #e.sendccs
+  end
+  function w.ticks(n)
+    for _ = 1, n do
+      w.t = w.t + 1
+      while w.down[1] and w.down[1].at <= w.t do            -- the launcher's queue: full = lost
+        local c = table.remove(w.down, 1).c
+        if #w.queue >= 128 then w.dropped = w.dropped + 1 else w.queue[#w.queue + 1] = c end
+      end
+      if #w.queue > w.qmax then w.qmax = #w.queue end
+      for _ = 1, 5 * 16 do                                  -- five passes per 20 ms
+        local c = table.remove(w.queue, 1)
+        if not c then break end
+        e.oncc(c.ch, c.num, c.val)
+      end
+      e.env.system.update()
+      collect()
+      while w.up[1] and w.up[1].at <= w.t do
+        local c = table.remove(w.up, 1).c
+        if c.cc == 11 and m.bound[c.ch] ~= nil then m.qlinks[m.bound[c.ch]].nat(c.val < 64 and c.val or c.val - 128) end
+        m.cc(c.ch, c.cc, c.val)
+        collect()
+      end
+      S.HandleTimer()
+      collect()
+    end
+  end
+  function w.load(mp) local a, b = S.mp.parse(require_json(mp)); assert(a, b); S.mp.apply(a, b); collect() end
+  function w.page(p) e.showpage(p); collect() end
+  function w.turn(k, d) e.turn(FLIP[k + 1], d); collect() end
+  function w.push(k, ticks) e.press(16 + FLIP[k + 1]); collect(); w.ticks(ticks or 2); e.release(16 + FLIP[k + 1]); collect() end
+  function w.cell(k) return e.slots[FLIP[k + 1]] end
+  function w.title() return e.title() end
+  function w.mark() w.texts, w.titles = {}, {} end
+  function w.errors() for _, l in ipairs(m.logs) do if l:find("%f[%a][eE]rror") then return l end end for _, l in ipairs(e.logs) do if l:find("%f[%a][eE]rror") then return l end end end
+  e.oninit(); collect()
+  return w
+end
+function require_json(v)                                    -- a small encoder, so the text really passes the decoder
+  if type(v) == "table" then
+    local t = {}
+    if #v > 0 or next(v) == nil then for _, x in ipairs(v) do t[#t + 1] = require_json(x) end return "[" .. table.concat(t, ",") .. "]" end
+    for k, x in pairs(v) do t[#t + 1] = string.format("%q:%s", k, require_json(x)) end
+    return "{" .. table.concat(t, ",") .. "}"
+  end
+  return type(v) == "string" and '"' .. v .. '"' or tostring(v)
+end
+local function ready(cfg, mp)
+  local w = pair(cfg)
+  w.load(mp or map()); w.ticks(80)
+  return w
+end
+
+local DB = function(s) return s == "-inf" or s:match("^[+-]%d%.%d$") or s:match("^[+-]%d%d+$") end
+local PCT = function(s) return s:match("^%d+%%$") end
+local PAN = function(s) return s == "C" or s:match("^[LR]%d+$") end
+-- every text in the log must be empty, one of `names` for that cell, or a value in the cell's own format
+local function only(w, names, isvalue)
+  for _, x in ipairs(w.texts) do
+    local k = FLIP[x.cell] - 1
+    local s = x.s:gsub("%s+$", "")
+    local ok = s == "" or isvalue and isvalue(s)
+    for _, n in ipairs(names(k)) do ok = ok or s == n end
+    if not ok then error(("tick %d, encoder %d showed [%s]"):format(x.t, k + 1, x.s), 2) end
+  end
+end
+local function titles(w, ok)
+  for _, x in ipairs(w.titles) do if not ok(x.s) then error(("tick %d, the title showed [%s]"):format(x.t, x.s), 2) end end
+end
+
+-- ---------------------------------------------------------------- tests
+H.test("page changes: nothing of the page before, no half labels, no guesses", function()
+  local w = ready()
+  H.eq(w.title(), "VOLUME 1-16", "title"); H.eq(w.cell(11), "TR12", "label")
+  for _, p in ipairs({ { 9, "PAN 1-16", function(k) return { ("TR" .. (k + 1) .. "P"):gsub("^TR(%d%d)", "T%1") .. "" } end }, { 5, "SEND 1", function(k) return { (k < 9 and "T" or "") .. (k + 1) .. "S1" } end },
+    { 13, "VOLUME 1-16", function(k) return { "TR" .. (k + 1) } end } }) do
+    w.mark(); w.page(p[1]); w.ticks(12)
+    only(w, p[3]); titles(w, function(s) return s == "" or s == p[2] end)
+    H.eq(w.title(), p[2], "title of page " .. p[1]); H.eq(w.cell(15):gsub("%s+$", ""), p[3](15)[1], "the last cell has arrived too")
+  end
+  H.eq(w.dropped, 0, "nothing overflowed"); H.eq(w.maxtick <= 80, true, "small portions, " .. w.maxtick); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("turning: cell and title show the same number in the same format from the first line on", function()
+  local w = ready({ delay = 3 })
+  w.mark()
+  for _ = 1, 30 do w.turn(2, 1); w.ticks(1) end
+  only(w, function(k) return { "TR" .. (k + 1) } end, DB)
+  titles(w, function(s) return s == "VOLUME 1-16" or s:match("^Track 3 Volume (.+) dB$") and DB(s:match("^Track 3 Volume (.+) dB$")) end)
+  w.ticks(2)
+  H.eq(w.title(), "Track 3 Volume " .. w.cell(2) .. " dB", "the same number")
+  H.almost(w.m.tracks[2].Volume.value, math.min(16383, 8192 + 30 * 455) / 16383, "and it is the MPC's")
+  w.ticks(60); H.eq(w.title(), "VOLUME 1-16", "after a second the page title is back"); H.eq(w.cell(2), "TR3 ", "and the name")
+  w.mark(); w.turn(2, -1); w.ticks(2)
+  H.eq(w.title():match("^Track 3 Volume"), "Track 3 Volume", "the line comes back at once, without waiting for the MPC")
+  w.mark(); w.turn(5, -1); w.ticks(12)
+  titles(w, function(s) return s:match("^Track [36] Volume .+ dB$") end)
+  H.eq(w.title():match("^Track 6"), "Track 6", "from one channel to the next without a gap"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("a fast spin over many encoders keeps the queue small", function()
+  local w = ready({ delay = 2 })
+  w.mark()
+  for i = 1, 100 do for k = 0, 15 do w.turn(k, i % 20 < 10 and 1 or -1) end w.ticks(1) end
+  only(w, function(k) return { "TR" .. (k + 1) } end, DB); H.eq(w.dropped, 0, "nothing lost"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("switching the send: no old value, no turn landing on the wrong send", function()
+  local w = ready({ delay = 3 })
+  for i = 0, 15 do w.m.tracks[i].Send1.value, w.m.tracks[i].Send3.value = 0.25, 0.75 end
+  w.page(5); w.ticks(20)
+  for _ = 1, 5 do w.turn(0, 1); w.ticks(1) end
+  local before = w.m.tracks[0].Send3.value
+  w.mark(); w.e.press(16 + FLIP[1]); w.e.release(16 + FLIP[1]); w.turn(1, 1); w.ticks(1); w.turn(1, 1); w.ticks(30)
+  H.eq(w.cell(0):gsub("%s", ""), "T1S3", "label"); H.eq(w.title(), "SEND 3", "title")
+  H.almost(w.m.tracks[0].Send3.value, before, "send 3 of track 1 untouched"); H.almost(w.m.tracks[1].Send3.value, 0.75, "and of track 2, whose turns crossed the switch")
+  only(w, function(k) local n = (k < 9 and "T" or "") .. (k + 1) .. "S"; return { n .. 1, n .. 3 } end, PCT)
+  w.push(1, 30); w.ticks(5); H.almost(w.m.tracks[1].Send3.value, 0, "hold: 0%"); w.push(1, 30); w.ticks(5); H.almost(w.m.tracks[1].Send3.value, 1, "hold: 100%")
+  H.eq(w.cell(0):gsub("%s", ""), "T1S3", "a hold is not a press"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("mute, solo, pan centre, open page, recording", function()
+  local w = ready()
+  w.push(0); w.ticks(4); H.eq(w.cell(0), "MUTE", "mute"); H.eq(w.title(), "Track 1 Mute on", "title"); H.eq(w.m.tracks[0].Mute.value, true, "on the MPC")
+  w.push(0); w.ticks(4); H.eq(w.cell(0), "TR1 ", "unmute")
+  w.m.tracks[1].Mute.value = true; w.ticks(30); H.eq(w.cell(1), "MUTE", "muted on the MPC itself")
+  w.push(2, 30); w.ticks(4); H.eq(w.cell(2), "SOLO", "solo"); H.eq(w.m.tracks[2].Solo.value, true, "on the MPC")
+  w.page(9); w.ticks(10); w.turn(3, 9); w.ticks(3); w.mark(); w.push(3); w.ticks(4)
+  H.almost(w.m.tracks[3].Pan.value, 0.5, "centre", 1e-3); H.eq(w.title(), "Track 4 Pan C", "title"); only(w, function(k) return { "T" .. (k + 1) .. "P", "TR" .. (k + 1) .. "P" } end, PAN)
+  w.page(6); w.ticks(10); H.eq(w.e.titleAlign, "center", "own alignment"); H.eq(w.cell(14), "O13 ", "output label"); H.eq(w.cell(15), "", "a free encoder is dark"); H.eq(#w.e.lit(FLIP[16]), 0, "its ring too")
+  w.S.rec.active = true; w.S.mp.rec(); w.ticks(30); H.eq(w.title(), "MIX REC", "recording mark"); H.eq(w.cell(12), "RO9 ", "recording cell")
+  w.turn(4, 1); w.ticks(10); H.eq(w.title():match("^TR1 Snd2 %d+%% REC$") ~= nil, true, "mark behind the value: " .. w.title())
+  w.push(0, 30); w.ticks(12); H.eq(w.e.pg, 9, "hold opens the pan page"); H.eq(w.title(), "M PAN 1-16", "with its own mark"); H.eq(w.e.titleAlign, "left", "and alignment")
+  H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("free encoders show the Q-Links, with the MPC's own text only", function()
+  local ql = {}
+  for i = 14, 15 do
+    ql[i] = MM.qlink({ name = i == 14 and "Reverb Mix" or "Delay Time", text = "50 %", pos = 64, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. (i == 14 and " %" or " ms") end })
+  end
+  local w = pair({ ntracks = 14, qlinks = ql, delay = 2 }); w.load(map()); w.ticks(560)
+  H.eq(w.cell(13), "TR14", "tracks stay"); H.eq(w.cell(14), "Reve", "Q-Link label")
+  w.mark(); for _ = 1, 12 do w.turn(14, 1); w.ticks(2) end w.ticks(8)
+  only(w, function(k) return k == 14 and { "Reve" } or k == 15 and { "Dela" } or { "TR" .. (k + 1) } end, function(s) return s:match("^%d+$") end)
+  titles(w, function(s) return s == "VOLUME 1-16" or s:match("^Reverb Mix %d+ %%$") end)
+  H.eq(w.title(), "Reverb Mix " .. w.m.qlinks[14].ValueString.value, "title")
+  w.mark(); w.page(9); w.ticks(20); only(w, function(k) return { "T" .. (k + 1) .. "P", "TR" .. (k + 1) .. "P" } end); H.eq(w.m.boundat(14), nil, "unbound after leaving")
+  w.page(13); w.ticks(60); w.m.tracks[14] = MM.track("New", 0.5, 0xFF0000); w.ticks(40); H.eq(w.cell(14), "New ", "a new track takes its encoder"); H.eq(w.m.boundat(14), nil, "and its turns")
+  w.mark(); w.turn(14, 2); w.ticks(6); H.almost(w.m.tracks[14].Volume.value, (8192 + 910) / 16383, "it drives the track", 1e-3); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("built-in pages next to mapped ones, and a mapping that comes and goes", function()
+  local w = pair(); w.ticks(60)
+  H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "no file: the built-in page"); H.eq(w.m.count(16) + w.m.count(20) + w.m.count(24), 0, "and not one new message")
+  w.load(map()); w.ticks(20); H.eq(w.title(), "VOLUME 1-16", "loaded: the page changes by itself")
+  w.page(10); w.ticks(40); H.eq(w.title():match("^PAN B %d+$") ~= nil, true, "a page the file does not name"); H.eq(w.cell(0), "S1  ", "with its content"); H.eq(w.e.titleAlign, "left", "alignment")
+  w.page(16); w.ticks(40); w.mark(); w.page(5); w.ticks(12); H.eq(w.title(), "SEND 1", "from a Q page to a mapped one")
+  w.page(13); w.ticks(20); w.S.mp.apply(nil, {}); w.ticks(60); H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "file gone: built-in again"); H.eq(w.cell(0), "T1  ", "with its labels")
+  w.load(map()); w.ticks(20); w.page(13); w.ticks(20); H.eq(w.cell(0), "TR1 ", "choosing the same page again redraws it"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("an E16 that restarts and a wire that loses 5 % of everything still never show rubbish", function()
+  local w = ready({ delay = 2 })
+  w.loss = 0.05; w.mark()
+  for r = 1, 12 do
+    w.page(({ 9, 5, 13 })[r % 3 + 1])
+    for i = 1, 40 do w.turn(i % 16, 1); w.ticks(2) end
+    if r % 4 == 0 then w.push(r) end
+  end
+  only(w, function(k) local n = k + 1; local s = (n < 10 and "T" or "") .. n .. "S"; return { "TR" .. n, n < 10 and "TR" .. n .. "P" or "T" .. n .. "P", s .. 1, s .. 3, "MUTE" } end, function(s) return DB(s) or PCT(s) or PAN(s) end)
+  titles(w, function(s) return s == "" or s == "VOLUME 1-16" or s == "PAN 1-16" or s:match("^SEND [13]$") or s:match("^Track %d+ Volume [+-][%d.inf]+ dB$") or s:match("^Track %d+ Pan [CLR]%d*$") or s:match("^Track %d+ Send [13] %d+%%$") or s:match("^Track %d+ Mute o[nf]+$") end)
+  w.loss = 0; w.page(13); w.ticks(200); for k = 0, 15 do local l = w.cell(k); H.eq(l == "MUTE" or l:gsub("%s", "") == "TR" .. (k + 1), true, "healed, " .. l) end
+  H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("meters: tracks past 16, submixes and outputs on one page", function()
+  local w = pair({ ntracks = 20 })
+  w.load(map({ pages = { { id = "a", e16page = 13, title = "M", slots = { slot(0, "track", 18, "volume"), slot(1, "output", 1, "volume"), slot(2, "submix", 1, "volume"), slot(3, "track", 18, "pan", { meter = false }) } } } }))
+  w.ticks(20)
+  local e = w.e
+  local lit = #e.lit(13)
+  w.m.cc(15, 100, 1)
+  -- the meter sources are the caches of the built-in code: feed one through a fake registry
+  local blocks, old = 0, package.loadlib
+  w.m.env.package = { loadlib = function(_, sym) if sym == "oxie16_meter_read" then return function()
+    blocks = blocks + 1
+    local v = { 0x4F584D31, 1, 7, blocks, 500000, 17, 0 }
+    for i = 8, 242 do v[i] = (i - 3) % 5 == 3 and -1 or 0 end
+    return table.unpack(v, 1, 242)
+  end end end }
+  w.ticks(80); package.loadlib = old
+  H.eq(w.m.last(9, 0) and w.m.last(9, 0) > 60, true, "track 18 meters"); H.eq(w.m.last(9, 3) or 0, 0, "a cell without a meter gets none")
+  H.eq(#e.lit(13) > lit, true, "and the ring shows it"); w.turn(0, 2); w.ticks(4); H.almost(w.m.tracks[17].Volume.value, 9102 / 16383, "track 18 is driven", 1e-3); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("the file comes through the bridge, a change is noticed, a broken file changes nothing", function()
+  local file
+  local function lib(_, sym)
+    if sym ~= "oxie16_read" then return nil end
+    return function(path, off, ...)
+      if not file then return path, -1, 0, select(2, ...) end
+      local h = 5381
+      for i = 1, #file do h = (h * 33 + file:byte(i)) & 0xffffffff end
+      return path, #file, h, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
+    end
+  end
+  local w = pair({ lib = lib }); w.ticks(120)
+  H.eq(next(w.S.mp.pages), nil, "no file")
+  file = require_json(map()); w.ticks(120); H.eq(w.title(), "VOLUME 1-16", "appears within two seconds")
+  file = require_json(map()):gsub("VOLUME 1%-16", "MY FADERS"); w.ticks(120); H.eq(w.title(), "MY FADERS", "and follows a change")
+  file = file:sub(1, 200); w.ticks(120); H.eq(w.title(), "MY FADERS", "half a file: the last good one stays")
+  file = require_json(map()):gsub('"index":1,', '"index":999,'):gsub('"index":1}', '"index":999}'); w.ticks(120)
+  H.eq(next(w.S.mp.pages), nil, "impossible channels: those pages are skipped"); H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "the built-in page works")
+  file = nil; w.ticks(120); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("the starter mapping of the editor loads completely", function()
+  local f = assert(io.open("tests/mapping_vectors.json", "rb")); local v = J.decode(f:read("a")); f:close()
+  local w = pair(); w.load(v.map); w.ticks(60)
+  local n = 0
+  for p in pairs(w.S.mp.pages) do n = n + 1; w.page(p); w.ticks(20); H.ne(w.title(), "", "page " .. p) end
+  H.eq(n, #v.map.pages, "every page"); H.eq(w.dropped, 0, "nothing lost"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.run()

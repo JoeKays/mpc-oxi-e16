@@ -84,8 +84,8 @@
       toast('Mapping loaded. Undo brings the previous one back.');
     } catch (e) { toast(e instanceof SyntaxError ? 'The file is not valid JSON.' : 'Not loaded: ' + e.message); }
   } });
-  function download() {
-    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(map, null, 2) + '\n'], { type: 'application/json' })), download: (map.meta.name.replace(/[^\wäöüÄÖÜß-]+/g, '-') || 'mapping') + '.json' });
+  function download(name) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(map, null, 2) + '\n'], { type: 'application/json' })), download: name || (map.meta.name.replace(/[^\wäöüÄÖÜß-]+/g, '-') || 'mapping') + '.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -99,7 +99,8 @@
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
-      btn('Save', download, { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Save the mapping as a JSON file' }));
+      btn('Save', () => download(), { title: 'Save the mapping as a JSON file on this computer' }),
+      btn('Save for MPC', () => download('mapping.json'), { id: 'export', disabled: errors, title: errors ? 'Fix the errors below the preview first' : 'Saves mapping.json. Copy it to MPC Documents/Devices/OXIE16 on the MPC, it takes effect within two seconds' }));
   }
 
   // ---------------------------------------------------------------- page picker: same places as on the E16

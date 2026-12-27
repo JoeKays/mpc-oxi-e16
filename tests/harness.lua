@@ -56,8 +56,8 @@ function M.ne(a, b, msg)
   end
 end
 
-function M.almost(a, b, msg)
-  if math.abs(a - b) > 1e-9 then
+function M.almost(a, b, msg, tol)
+  if math.abs(a - b) > (tol or 1e-9) then
     error((msg or "almost") .. ": expected " .. show(b) .. ", got " .. show(a), 2)
   end
 end
