@@ -51,8 +51,6 @@
   };
   const REC_TEXT_MAX = 6;
   // what the E16 shows on the pages a mapping does not name (they keep their current function)
-  const BUILTIN = ['SNDB1', 'SNDB2', 'SNDB3', 'SNDB4', 'SND1', 'SND2', 'SND3', 'SND4', 'PAN', 'PANB', 'PROJ1', 'PROJ2',
-    'VOL', 'VOLB', 'TRACK', 'QLNK'];
 
   const isSend = (p) => /^send[1-4]$/.test(p) || p === 'activeSend';
   const paramAllowed = (type, param) => !isSend(param) || TYPES[type].sends;
@@ -383,8 +381,13 @@
       return page('VOLUME MASTER', 'VOL M', s);
     } },
     { id: 'pan', name: 'Pan 1-16', note: 'press centers', make: (d) => page('PAN 1-16', 'PAN', fill(ALL, { type: 'track', start: 1, param: 'pan', dir: d })) },
+    { id: 'panm', name: 'Pan Master', note: 'submixes, returns, outputs 1/2-7/8', make: (d) => {
+      const r = d === 'down' ? [3, 2, 1, 0] : [0, 1, 2, 3];
+      return page('PAN MASTER', 'PAN M', [...fill(rows(r[0], r[1]), { type: 'submix', start: 1, param: 'pan', dir: d }), ...fill(rows(r[2]), { type: 'return', start: 1, param: 'pan' }), ...fill(rows(r[3]), { type: 'output', start: 1, param: 'pan' })]);
+    } },
     { id: 'send', name: 'Sends 1-4 on one page', note: 'press switches the send of the whole page, hold 0/100%', make: (d) => page('SEND {send}', 'SEND', fill(ALL, { type: 'track', start: 1, param: 'activeSend', dir: d }), { sends: sends.slice() }) },
     ...sends.map((n) => ({ id: 'send' + n, name: 'Send ' + n, note: 'press 0/100%', make: (d) => page('SEND ' + n, 'SND' + n, fill(ALL, { type: 'track', start: 1, param: 'send' + n, dir: d })) })),
+    ...sends.map((n) => ({ id: 'subsend' + n, name: 'Submix Send ' + n, note: 'press 0/100%', make: (d) => page('SUBMIX SEND ' + n, 'SNDB' + n, fill(d === 'down' ? rows(3, 2) : rows(0, 1), { type: 'submix', start: 1, param: 'send' + n, dir: d })) })),
     { id: 'strip', name: 'Channel strips 1-4', note: 'rows: volume, pan, send 1, send 2', make: () => page('STRIP 1-4', 'ST1-4', [
       ...fill(rows(3), { type: 'track', start: 1, param: 'volume', extra: { color: 'param', label: '{name}{param}' } }),
       ...fill(rows(2), { type: 'track', start: 1, param: 'pan', extra: { color: 'param', label: '{name}{param}' } }),
@@ -420,6 +423,16 @@
     return { page: p, dropped: before - p.slots.length };
   }
   function flipRows(p) { p.slots.forEach((s) => { s.e16 = (3 - (s.e16 >> 2)) * 4 + (s.e16 & 3); }); p.slots.sort((a, b) => a.e16 - b.e16); }
+  // what the MPC uses without a mapping.json, page by page also for pages a mapping leaves out: templates/default.json,
+  // the same as M.default() in src/mapping.lua
+  function defaultMap() {
+    const m = { format: 'oxie16-mapping', version: 1, meta: { name: 'Default' }, titleBar: { mixer: 'turning' }, defaults: {}, colors: {}, pages: [] };
+    [[13, 'vola'], [14, 'volm'], [9, 'pan'], [10, 'panm'], ...sends.map((n) => [4 + n, 'send' + n]), ...sends.map((n) => [n, 'subsend' + n]),
+      [11, 'qproject1'], [12, 'qproject2'], [15, 'qtrack'], [16, 'qscreen']].forEach(([n, t]) => { addPage(m, n, t).id = 'd' + n; });
+    return m;
+  }
+  const DEFAULT = defaultMap(), BUILTIN = DEFAULT.pages.reduce((a, p) => { a[p.e16page - 1] = p.short; return a; }, []);
+  const defaultPage = (n) => DEFAULT.pages.find((p) => p.e16page === n);
   function starter() {
     const m = { format: 'oxie16-mapping', version: 1, meta: { name: 'My setup' }, titleBar: { mixer: 'turning' }, defaults: {}, colors: {}, pages: [] };
     [[13, 'vola'], [14, 'volb'], [10, 'volm'], [9, 'pan'], [5, 'send'], [6, 'strip'], [8, 'volsend']].forEach(([n, t]) => addPage(m, n, t));
@@ -552,5 +565,5 @@
 
   return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, QLINK_ACTIONS, qlinkMode, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
     shortName, formatLabel, groupKey, sendOf, activeSend, cycleSend, titleText, valueText, ledRing, createSim, step, enterPage, slotAt, cell, title, turn, act,
-    order, defaultActions, fill, addPage, duplicate, flipRows, starter, normalize, validate };
+    order, defaultActions, fill, addPage, duplicate, flipRows, starter, defaultMap, defaultPage, normalize, validate };
 });

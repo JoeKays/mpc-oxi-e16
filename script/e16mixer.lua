@@ -71,7 +71,7 @@
 --   CC 95 on channel 15: E16 -> MPC 1..16 = this encoder is held down (five
 --   times a second from half a second on), 0 = let go. The MPC answers with
 --   1..16 = learning on it, 17..32 = learned, 0 = over; meanwhile turns rest.
---@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PANB,PROJ1,PROJ2,VOL,VOLB,TRACK,QLNK" pad_pages=16
+--@scene title="OXIE16 Mixer" pages="SNDB1,SNDB2,SNDB3,SNDB4,SND1,SND2,SND3,SND4,PAN,PAN M,PROJ1,PROJ2,VOL A,VOL M,TRACK,SCREEN" pad_pages=16
 --@assign id=1  abbr="1" name="Enc 1" l=0 h=127 manual=true g=1
 --@assign id=2  abbr="2" name="Enc 2" l=0 h=127 manual=true g=2
 --@assign id=3  abbr="3" name="Enc 3" l=0 h=127 manual=true g=3
@@ -152,7 +152,7 @@ local SHOW = 50            -- ticks the dB text replaces the track name after a 
 local RED = 60
 local QCOL = { { 0, 255, 255 }, { 0, 255, 0 }, { 255, 255, 0 }, { 255, 0, 255 } }  -- Q-page FALLBACK by row until the MPC's thematic colour arrives
 local DEFCOL = { 0, 255, 51 }       -- RGB when the MPC has not sent one yet
-local PNAME = { "SEND B1","SEND B2","SEND B3","SEND B4","SEND 1","SEND 2","SEND 3","SEND 4","PAN","PAN B","PROJECT 1","PROJECT 2","VOLUME","VOLUME B","TRACK","Q-LINK" }
+local PNAME = { "SUBMIX SEND 1","SUBMIX SEND 2","SUBMIX SEND 3","SUBMIX SEND 4","SEND 1","SEND 2","SEND 3","SEND 4","PAN 1-16","PAN MASTER","PROJECT 1","PROJECT 2","VOLUME 1-16","VOLUME MASTER","TRACK","SCREEN" }
 local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
@@ -585,10 +585,9 @@ local function mapCC(ch, d, b)                 -- true = consumed
   return true
 end
 
-local hi, rxcount = {}, 0                 -- value hi halves; received-CC counter (diagnostics, in the title)
+local hi = {}                             -- value hi halves
 
 local function handleCC(ch, ccnum, val)              -- one CC from the MPC, both callbacks route here
-  rxcount = rxcount + 1
   alive = 0
   local d1, d2 = ccnum, val
   if mapCC(ch, d1, d2 or 0) then return end
@@ -892,8 +891,6 @@ local function upd()
       if s ~= shown and setTitleSafe(s) then shown = s end
     end
   elseif tk % 5 == 0 then
-    local r = rxcount % 10000                   -- 4 digits: a tidy fallback title ("VOLUME 9999"); without
-                                                -- the cap the receive counter would dominate the row
     -- the last turned Q-Link's name and value in ONE line (no alternating:
     -- "T-CO 100", "TIME COR 100"); the value stays whole, the name gets the
     -- rest of the 12 characters. Falls back to the page name until the
@@ -954,10 +951,9 @@ local function upd()
       s = nm ~= "" and nm .. " " .. vv or vv
       if s == "" then s = nil else s = string.sub(s, 1, 24) end
     end
-    -- the fallback until the first turn: page name (or NO MPC) + the live
-    -- receive counter. No build-marker prefix: the title row is prime
-    -- space, and the build shows in the CI and in the behavior alone.
-    s = s or (alive > 150 and ("NO MPC " .. r) or (PNAME[pg] .. " " .. r))
+    -- the fallback until the first turn: the page name (or NO MPC), the same
+    -- titles as the default mapping (src/mapping.lua)
+    s = s or (alive > 150 and "NO MPC" or PNAME[pg])
     if recBits > 0 then
       local ri = (recBits & 3) == 3 and "TM " or (recBits & 2) > 0 and "T " or "M "
       s = ri .. s

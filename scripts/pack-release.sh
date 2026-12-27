@@ -58,6 +58,9 @@ fi
 cp src/OXIE16.lua "$rel/docs/OXIE16-source.lua"
 cp README.md LICENSE CHANGELOG.md "$rel/docs/"
 cp docs/*.md "$rel/docs/"
+# the default mapping, as a starting point for the editor
+mkdir -p "$rel/templates"
+cp templates/default.json "$rel/templates/"
 # optional device pieces for the Q-Link mode sync (v1.5.0): prebuilt,
 # so a user needs no docker — only scp and install.sh. The .so files are
 # local build artifacts (gitignored like build/): a tree without them

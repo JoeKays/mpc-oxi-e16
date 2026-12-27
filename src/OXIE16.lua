@@ -340,6 +340,37 @@ S.map = (function()
     return (page.title:gsub("{send}", tostring(active(page, page.id .. "/page", sends))):gsub("[^\32-\126]", "?"))
   end
 
+  function M.default()
+    local pages = {}
+    local function page(n, title, short, param, ...)        -- ... = { type, first encoder, how many }
+      local p, a = { id = "d" .. n, e16page = n, title = title, short = short, slots = {} }, { action = "toggleMinMax" }
+      if param == "volume" then a = { action = "toggleMute" } elseif param == "pan" then a = { action = "setValue", value = 0.5 } end
+      for _, c in ipairs({ ... }) do
+        for i = 1, c[3] do
+          local s = { e16 = c[2] + i - 1, source = { type = c[1], index = i } }
+          if param then
+            local rec = param == "volume" and (c[1] == "output" and "recMaster" or c[1] == "return" and i == 4 and "recStems")
+            s.turn, s.press, s.hold = { param = param }, a, { action = rec or "none" }
+          end
+          p.slots[#p.slots + 1] = s
+        end
+      end
+      pages[#pages + 1] = p
+      return p
+    end
+    local t, s, r, o = { "track", 0, 16 }, { "submix", 0, 8 }, { "return", 8, 4 }, { "output", 12, 4 }
+    page(13, "VOLUME 1-16", "VOL A", "volume", t).fallback = { type = "qlink", mode = "project2" }
+    page(14, "VOLUME MASTER", "VOL M", "volume", s, r, o)
+    page(9, "PAN 1-16", "PAN", "pan", t)
+    page(10, "PAN MASTER", "PAN M", "pan", s, r, o)
+    for n = 1, 4 do page(4 + n, "SEND " .. n, "SND" .. n, "send" .. n, t) end
+    for n = 1, 4 do page(n, "SUBMIX SEND " .. n, "SNDB" .. n, "send" .. n, s) end
+    for _, q in ipairs({ { 11, "PROJECT 1", "PROJ1", "project1" }, { 12, "PROJECT 2", "PROJ2", "project2" }, { 15, "TRACK", "TRACK", "track" }, { 16, "SCREEN", "SCREEN", "screen" } }) do
+      page(q[1], q[2], q[3], nil, { "qlink", 0, 16 }).qlinkMode = q[4]
+    end
+    return { format = "oxie16-mapping", version = 1, meta = { name = "Default" }, titleBar = { mixer = "turning" }, defaults = {}, colors = {}, pages = pages }
+  end
+
   return M
 end)()
 -- END src/mapping.lua
@@ -2931,12 +2962,27 @@ do
     if mp.on then mp.sendPages(); mp.allNames(); stream(1, 0, 0, "") end
     refresh()
   end
+  -- Without a file the default mapping counts, and a page a file leaves out comes from it too: what works without a file
+  -- and what templates/default.json says is one and the same. S.builtin (tests only) = the code from before the mappings.
+  function mp.use(map, pages)                              -- map = nil: no file
+    mp.isDef = not map
+    if S.builtin then mp.apply(map, pages or {}) return end
+    local dflt = M.default()
+    map, pages = map or dflt, pages or {}
+    for _, p in ipairs(dflt.pages) do
+      if not pages[p.e16page] then
+        if map ~= dflt then p.id = "#" .. p.e16page end    -- the file may use the same names elsewhere
+        pages[p.e16page] = p
+      end
+    end
+    mp.apply(map, pages)
+  end
   function mp.poll()                                       -- at load and every 2 s: a new file takes effect by itself
     local text, sig = read(PATH, mp.sig)
     if not sig or sig == mp.sig then return end
     mp.sig, mp.bad = sig, nil
     if not text then
-      if next(mp.pages) then log("mapping: the file is gone, back to the built-in pages"); mp.apply(nil, {}) end
+      if not mp.isDef then log("mapping: the file is gone, back to the default mapping"); mp.use() end
       return
     end
     local map, pages = mp.parse(text)
@@ -2944,7 +2990,7 @@ do
     local n = 0
     for _ in pairs(pages) do n = n + 1 end
     log(string.format("mapping: loaded [%s], %d pages, %d bytes", tostring(type(map.meta) == "table" and map.meta.name or "?"), n, #text))
-    mp.apply(map, pages)
+    mp.use(map, pages)
   end
   function mp.layouts(text)                                -- text of qlinks.json, nil = there is none
     if not text then mp.ly, mp.lybad = nil, nil
@@ -4159,6 +4205,7 @@ function S.OnLoad(...)
     callm(m, "AddCCToScript", 15, CCPRESS)
     callm(m, "AddCCToScript", 15, CCLPRESS)       -- the encoder push (boolean toggle)
   end
+  S.mp.use()
   S.mp.watch()
   if S.timer then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and

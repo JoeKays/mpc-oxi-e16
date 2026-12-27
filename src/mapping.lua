@@ -16,6 +16,7 @@
 --   M.paramShort(map, key)           -> "Vol", "Snd2" (map.params over the defaults), for v.short_param; v.short_name = M.short(name, 4, abbr)
 --   M.recLabel(source, abbr)         -> the cell while the master records: "RO1", "RO11"
 --   M.key(page, r)                   -> the send group of a slot;  M.color(map, r, param) -> 0xRRGGBB, nil = the track's colour
+--   M.default()                      -> the mapping in use without a file, the same as templates/default.json
 --   M.cycle(page, r, sends)          -> next send of the slot's group (sends = runtime table, owned by the caller)
 return (function()
   local M = {}
@@ -194,6 +195,37 @@ return (function()
 
   function M.title(page, sends)
     return (page.title:gsub("{send}", tostring(active(page, page.id .. "/page", sends))):gsub("[^\32-\126]", "?"))
+  end
+
+  function M.default()
+    local pages = {}
+    local function page(n, title, short, param, ...)        -- ... = { type, first encoder, how many }
+      local p, a = { id = "d" .. n, e16page = n, title = title, short = short, slots = {} }, { action = "toggleMinMax" }
+      if param == "volume" then a = { action = "toggleMute" } elseif param == "pan" then a = { action = "setValue", value = 0.5 } end
+      for _, c in ipairs({ ... }) do
+        for i = 1, c[3] do
+          local s = { e16 = c[2] + i - 1, source = { type = c[1], index = i } }
+          if param then
+            local rec = param == "volume" and (c[1] == "output" and "recMaster" or c[1] == "return" and i == 4 and "recStems")
+            s.turn, s.press, s.hold = { param = param }, a, { action = rec or "none" }
+          end
+          p.slots[#p.slots + 1] = s
+        end
+      end
+      pages[#pages + 1] = p
+      return p
+    end
+    local t, s, r, o = { "track", 0, 16 }, { "submix", 0, 8 }, { "return", 8, 4 }, { "output", 12, 4 }
+    page(13, "VOLUME 1-16", "VOL A", "volume", t).fallback = { type = "qlink", mode = "project2" }
+    page(14, "VOLUME MASTER", "VOL M", "volume", s, r, o)
+    page(9, "PAN 1-16", "PAN", "pan", t)
+    page(10, "PAN MASTER", "PAN M", "pan", s, r, o)
+    for n = 1, 4 do page(4 + n, "SEND " .. n, "SND" .. n, "send" .. n, t) end
+    for n = 1, 4 do page(n, "SUBMIX SEND " .. n, "SNDB" .. n, "send" .. n, s) end
+    for _, q in ipairs({ { 11, "PROJECT 1", "PROJ1", "project1" }, { 12, "PROJECT 2", "PROJ2", "project2" }, { 15, "TRACK", "TRACK", "track" }, { 16, "SCREEN", "SCREEN", "screen" } }) do
+      page(q[1], q[2], q[3], nil, { "qlink", 0, 16 }).qlinkMode = q[4]
+    end
+    return { format = "oxie16-mapping", version = 1, meta = { name = "Default" }, titleBar = { mixer = "turning" }, defaults = {}, colors = {}, pages = pages }
   end
 
   return M

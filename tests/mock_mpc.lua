@@ -326,6 +326,7 @@ function M.new(cfg)
   function m.loadscript(path)
     H.loadscript(path, env)
     local S = env.OXIE16
+  S.builtin = not cfg.default                            -- the code from before the mappings, unless a test wants the default one
     S.midiOut = outmock
     S.mappings = { script = mapmock, controlSurface = mapmock.controlSurface }
     S.timer = timermock

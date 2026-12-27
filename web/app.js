@@ -14,7 +14,7 @@
 
   function load() {
     try { const s = localStorage.getItem(KEY); if (s) return C.normalize(JSON.parse(s)); } catch (e) { console.warn('saved mapping not loaded:', e.message); }
-    return C.starter();
+    return C.defaultMap();
   }
   function loadQ() {
     try { const s = localStorage.getItem(QKEY); if (s) return QL.normalize(JSON.parse(s)); } catch (e) { console.warn('saved Q-Link layouts not loaded:', e.message); }
@@ -24,6 +24,7 @@
   function save() { try { localStorage.setItem(KEY, JSON.stringify(map)); localStorage.setItem(QKEY, JSON.stringify(qmap)); } catch (e) { /* private mode: export still works */ } }
   const pageAt = (n) => map.pages.find((p) => p.e16page === n) || null;
   const cur = () => pageAt(ui.pos);
+  const shown = () => cur() || C.defaultPage(ui.pos);        // a page the mapping leaves out is the default one
 
   // every change goes through edit(): one undo step, typing in one field counts as one
   function edit(fn, key) {
@@ -169,13 +170,13 @@
   // ---------------------------------------------------------------- page picker: same places as on the E16
   function openPage(n) {
     if (ui.live || ui.order) { ui.picker = false; if (Live.status === 'on') Live.act('g', n); renderKnobs(); return; }   // the E16 opens it and the picture follows
-    ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim, pageAt(n)); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
+    ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim, shown()); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
   function renderPages() {
     $('pages').replaceChildren(h('h2', {}, 'Pages'), h('div', { className: 'picker' }, C.BUILTIN.map((name, i) => {
       const p = pageAt(i + 1), on = ui.pos === i + 1;
-      return btn('', () => openPage(i + 1), { className: (p ? '' : 'free') + (on ? ' on' : ''), ariaPressed: String(on), title: p ? p.title : `${name}: built-in function`,
-        ariaLabel: `Page ${i + 1}, ${p ? p.title : name + ', built-in function'}` });
-    })), h('p', { className: 'mut' }, 'Same places as in the page picker on the E16. Dashed pages keep their built-in function.'));
+      return btn('', () => openPage(i + 1), { className: (p ? '' : 'free') + (on ? ' on' : ''), ariaPressed: String(on), title: p ? p.title : `${name}: default page`,
+        ariaLabel: `Page ${i + 1}, ${p ? p.title : name + ', default page'}` });
+    })), h('p', { className: 'mut' }, 'Same places as in the page picker on the E16. Dashed pages are not in your mapping, they stay the default ones.'));
     [...$('pages').querySelectorAll('.picker button')].forEach((b, i) => { const p = pageAt(i + 1); b.append(p ? p.short || p.title : C.BUILTIN[i], h('small', {}, String(i + 1))); });
   }
 
@@ -258,10 +259,10 @@
       if (at >= 0) Live.turn(at, n, fine); else if (v.live) toast('To turn it from here, open a page on the E16 that shows this Q-Link.');
       return;
     }
-    if (ui.live) { Live.turn(e16, n, fine); return; } const p = cur(); if (p) C.turn(map, p, sim, e16, n, fine); }
+    if (ui.live) { Live.turn(e16, n, fine); return; } const p = shown(); if (p) C.turn(map, p, sim, e16, n, fine); }
   function action(e16, which) {
     if (ui.live) { Live.act(which === 'press' ? 'p' : 'h', e16); return; }
-    const p = cur(); if (!p) return;
+    const p = shown();
     const r = C.act(map, p, sim, e16, which);
     if (r.goto) { const t = map.pages.find((x) => x.id === r.goto); if (t) openPage(t.e16page); }
   }
@@ -303,7 +304,7 @@
     $('shift').classList.toggle('on', ui.picker);
     $('shift').setAttribute('aria-pressed', String(ui.picker));
     $('hint').textContent = ui.order && !ui.picker ? orderHint() : ui.live && !ui.picker ? liveHint() : ui.picker ? 'Shift is on: click an encoder to open the page at its place, or Shift again to cancel.'
-      : !p ? 'This page is not in the mapping and keeps its built-in function. You can reassign it in the settings.'
+      : !p ? 'This is the default page, it is not in your mapping. You can make it yours or replace it in the settings.'
         : ui.play ? 'Scroll or drag up/down to turn, click to press, keep pressed for half a second to hold. The Shift key turns finely.'
           : 'Click selects an encoder, Ctrl+click several, the arrows whole rows and columns.';
   }
@@ -356,7 +357,7 @@
   }
   function paint() {
     if (ui.order) { paintOrder(); return; }
-    const p = cur(), texts = Array(16).fill('');
+    const p = shown(), texts = Array(16).fill('');
     knobs.forEach((k, e16) => {
       const c = ui.live ? Live.cell(e16) : p ? C.cell(map, p, sim, e16) : { text: '', leds: null };
       if (ui.live && c.info !== k.live) k.info.replaceChildren(h('b', {}, k.live = c.info));
@@ -497,7 +498,8 @@
   const freePos = () => { for (let i = 1; i <= 16; i++) if (!pageAt(i)) return i; return 0; };
   function pageTab(p) {
     if (!p) {
-      return [h('h2', {}, `Reassign page ${ui.pos}`), h('p', { className: 'mut' }, `This is ${C.BUILTIN[ui.pos - 1]} by default. A template is only the starting point, you can change everything afterwards.`),
+      return [h('h2', {}, `Reassign page ${ui.pos}`), h('p', { className: 'mut' }, `This is the default page "${C.defaultPage(ui.pos).title}", it works without being in your mapping. Make it yours to change it, or start from a template.`),
+        h('div', { className: 'row' }, btn('Make it mine', () => edit(() => { const p = C.addPage(map, ui.pos, 'empty'); Object.assign(p, C.clone(C.defaultPage(ui.pos)), { id: p.id }); ui.sel = new Set([0]); }), { className: 'on' })),
         field('Order', dirSwitch()), ...C.TEMPLATES.map((t) => h('button', { type: 'button', className: 'tpl', onclick: () => edit(() => { C.addPage(map, ui.pos, t.id, ui.dir); ui.sel = new Set([0]); }) }, t.name, h('small', {}, t.note)))];
     }
     const list = p.sends || [1, 2, 3, 4], free = freePos(), key = p.id;
@@ -532,8 +534,9 @@
       entries(PNAMES).map(([k, t]) => field(t, text('Short name for parameter ' + t, map.params && map.params[k] !== undefined ? map.params[k] : C.PARAM_SHORT[k], (v) => edit(() => { (map.params = map.params || {})[k] = v; }, 'pshort' + k), { maxLength: C.PARAM_SHORT_MAX })))),
     group('Colors per parameter', h('p', { className: 'mut' }, 'Used by every encoder whose color is set to “per parameter”.'),
       entries(C.PARAM_COLORS).map(([k, d]) => field(C.PARAMS[k], h('input', { type: 'color', ariaLabel: C.PARAMS[k], value: map.colors[k] || d, oninput: (ev) => edit(() => { map.colors[k] = ev.target.value; }, 'pc' + k), onchange: () => { editKey = null; } })))),
-    group('Start over', h('div', { className: 'row' }, btn('Load example', () => { edit(() => { map = C.starter(); ui.pos = 13; }); toast('Example loaded. Undo brings your mapping back.'); }),
-      btn('Delete all pages', () => { edit(() => { map.pages = []; }); toast('All pages deleted. Undo brings them back.'); })))];
+    group('Start over', h('div', { className: 'row' }, btn('Load default', () => { edit(() => { map = C.defaultMap(); ui.pos = 13; }); toast('Default loaded, the same as without a mapping. Undo brings your mapping back.'); }),
+      btn('Load example', () => { edit(() => { map = C.starter(); ui.pos = 13; }); toast('Example loaded. Undo brings your mapping back.'); }),
+      btn('Delete all pages', () => { edit(() => { map.pages = []; }); toast('All pages deleted, the E16 shows the default ones. Undo brings yours back.'); })))];
   }
   function renderInspector() {
     const p = cur();

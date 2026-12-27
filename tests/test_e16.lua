@@ -328,7 +328,7 @@ end)
 H.test("no MPC: heartbeat out, NO MPC title after 150 ticks", function()
   local m = fresh()
   m.ticks(160)
-  H.eq(m.title(), "NO MPC 0", "the idle alarm overrides the title")
+  H.eq(m.title(), "NO MPC", "the idle alarm overrides the title")
   H.eq(m.cccount(100), 4, "heartbeats at tk 1, 51, 101, 151")
 end)
 

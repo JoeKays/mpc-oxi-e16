@@ -188,10 +188,10 @@ regardless) — both are MPC engine behaviour, not metering quirks.
 
 Turn pages on the E16 (Shift + push an encoder, or press one with the picker
 overview open; the label printed above a knob is exactly the page that knob
-opens, v1.4.6 -- the bottom-left knob opens `VOL`, the bottom-right one
-`QLNK`). Page map since v1.4.7, read from the bottom-left: bottom row
-13–16 `VOL, VOLB, -, QLNK`, second row 9–12 `PAN, PANB, -, -`, third row
-5–8 `SND1..SND4`, top row 1–4 `SNDB1..B4`; the scene boots on `VOL`.
+opens, v1.4.6 -- the bottom-left knob opens `VOL A`, the bottom-right one
+`SCREEN`). Page map since v1.4.7, read from the bottom-left: bottom row
+13–16 `VOL A, VOL M, TRACK, SCREEN`, second row 9–12 `PAN, PAN M, PROJ1, PROJ2`, third row
+5–8 `SND1..SND4`, top row 1–4 `SNDB1..B4`; the scene boots on `VOL A`.
 Channels count from the bottom-left
 too: the bottom-left knob is Track 1 on every page (v1.4.6). Daily
 use: turn an encoder, press+turn for fine, push a Q-Link encoder to toggle

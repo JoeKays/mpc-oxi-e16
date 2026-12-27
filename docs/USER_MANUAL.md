@@ -24,12 +24,12 @@ Read from the bottom-left, the grid is:
 
 | Page | Name | What the 16 encoders do |
 | --- | --- | --- |
-| 13 | `VOL` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
-| 14 | `VOL B` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume). The output cells double as VU meters (see "VU metering on VOL B", below) |
+| 13 | `VOL A` | Track volumes 1–16, MPC fader law on the labels (the boot page) |
+| 14 | `VOL M` | Submixes 1–8, returns 1–4, outputs 1–4 of 16 (Out 1/2–7/8, volume). The output cells double as VU meters (see "VU metering on VOL B", below) |
 | 15 | `TRACK` | Q-Links of the MPC's Track mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
-| 16 | `QLNK` | The 16 Q-Links of the current MPC bank |
+| 16 | `SCREEN` | The 16 Q-Links of the current MPC bank |
 | 9 | `PAN` | Track pans, `L50 … C … R50` labels, bipolar ring |
-| 10 | `PAN B` | Submix/return pans, plus the first 4 of the 16 outputs (v1.4.4) |
+| 10 | `PAN M` | Submix/return pans, plus the first 4 of the 16 outputs (v1.4.4) |
 | 11 | `PROJ1` | Q-Links of the MPC's Project 1 mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
 | 12 | `PROJ2` | Q-Links of the MPC's Project 2 mode (v1.4.9; the mode follows the page automatically since v1.5.0) |
 | 5–8 | `SND1..SND4` | Track sends 1–4 |
@@ -69,6 +69,12 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   first. Needs the Sidekick add-in and an MPC OS version it supports (3.11),
   else holding does nothing; `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
+- **Default mapping** - without a `mapping.json` the pages above are in use, and a
+  page your mapping leaves out stays the one above. `templates/default.json` holds
+  exactly these pages, to start your own from (editor: Mapping tab, `Load
+  default`, or `Make it mine` on a single page). The MPC script and the E16 scene
+  must be from the same version. (Older texts here call `VOL M` VOL B and `PAN M`
+  PAN B.)
 - **Hybrid pages** (volumes, with Q-Links on the free encoders) - the editor's Page
   tab sets `Q-Links from`: a fixed mode, which the MPC switches to when you open
   the page, or `last opened`: the Q-Links that were open last, on the E16 or on
@@ -350,8 +356,8 @@ Use after every deployment of either script:
    turning the bottom-left knob moves Track 1 and lights the ring around
    THAT knob; Shift+push the bottom-left knob opens VOL A directly (no
    redirect); the bottom-right knob opens the Q-Links; the second row from
-   the bottom prints PAN, PAN B; the two top rows print the sends; the
-   picker prints VOL bottom-left and QLNK bottom-right, and every label
+   the bottom prints PAN, PAN M; the two top rows print the sends; the
+   picker prints VOL A bottom-left and SCREEN bottom-right, and every label
    sits above the knob that opens it.
 9. Press (v1.4.5/v1.4.8): on PAN A, a press snaps the ring to the center top pair;
    on VOL A, a press swaps the cell to `MUTE` and a second press brings the

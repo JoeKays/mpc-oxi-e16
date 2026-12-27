@@ -44,7 +44,7 @@ local function pair(cfg)
   cfg = cfg or {}
   local tracks = {}
   for i = 1, cfg.ntracks or 16 do tracks[i] = MM.track("Track " .. i, 0.5, 0x4080C0); tracks[i].Solo = { value = false } end
-  local m = MM.new({ tracks = tracks, ntracks = cfg.ntracks or 16, qlinks = cfg.qlinks })
+  local m = MM.new({ tracks = tracks, ntracks = cfg.ntracks or 16, qlinks = cfg.qlinks, default = cfg.default })
   if cfg.lib then m.env.package = { loadlib = cfg.lib } end
   m.loadscript("src/OXIE16.lua")
   local e = ME.new({ page = 1 })
@@ -70,7 +70,7 @@ local function pair(cfg)
       w.t = w.t + 1
       while w.down[1] and w.down[1].at <= w.t do            -- the launcher's queue: full = lost
         local c = table.remove(w.down, 1).c
-        if #w.queue >= 128 then w.dropped = w.dropped + 1 else w.queue[#w.queue + 1] = c end
+        if #w.queue >= (cfg.queue or 128) then w.dropped = w.dropped + 1 else w.queue[#w.queue + 1] = c end
       end
       if #w.queue > w.qmax then w.qmax = #w.queue end
       for _ = 1, 5 * 16 do                                  -- five passes per 20 ms
@@ -217,11 +217,11 @@ end)
 
 H.test("built-in pages next to mapped ones, and a mapping that comes and goes", function()
   local w = pair(); w.ticks(60)
-  H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "no file: the built-in page"); H.eq(w.m.count(16) + w.m.count(20) + w.m.count(24), 0, "and not one new message")
+  H.eq(w.title() == "VOLUME 1-16", true, "no file: the built-in page"); H.eq(w.m.count(16) + w.m.count(20) + w.m.count(24), 0, "and not one new message")
   w.load(map()); w.ticks(20); H.eq(w.title(), "VOLUME 1-16", "loaded: the page changes by itself")
-  w.page(10); w.ticks(40); H.eq(w.title():match("^PAN B %d+$") ~= nil, true, "a page the file does not name"); H.eq(w.cell(0), "S1  ", "with its content"); H.eq(w.e.titleAlign, "left", "alignment")
+  w.page(10); w.ticks(40); H.eq(w.title() == "PAN MASTER", true, "a page the file does not name"); H.eq(w.cell(0), "S1  ", "with its content"); H.eq(w.e.titleAlign, "left", "alignment")
   w.page(16); w.ticks(40); w.mark(); w.page(5); w.ticks(12); H.eq(w.title(), "SEND 1", "from a Q page to a mapped one")
-  w.page(13); w.ticks(20); w.S.mp.apply(nil, {}); w.ticks(60); H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "file gone: built-in again"); H.eq(w.cell(0), "T1  ", "with its labels")
+  w.page(13); w.ticks(20); w.S.mp.apply(nil, {}); w.ticks(60); H.eq(w.title() == "VOLUME 1-16", true, "file gone: built-in again"); H.eq(w.cell(0), "T1  ", "with its labels")
   w.load(map()); w.ticks(20); w.page(13); w.ticks(20); H.eq(w.cell(0), "TR1 ", "choosing the same page again redraws it"); H.eq(w.errors(), nil, "no errors")
 end)
 
@@ -460,7 +460,7 @@ H.test("the file comes through the bridge, a change is noticed, a broken file ch
   file = require_json(map()):gsub("VOLUME 1%-16", "MY FADERS"); w.ticks(120); H.eq(w.title(), "MY FADERS", "and follows a change")
   file = file:sub(1, 200); w.ticks(120); H.eq(w.title(), "MY FADERS", "half a file: the last good one stays")
   file = require_json(map()):gsub('"index":1,', '"index":999,'):gsub('"index":1}', '"index":999}'); w.ticks(120)
-  H.eq(next(w.S.mp.pages), nil, "impossible channels: those pages are skipped"); H.eq(w.title():match("^VOLUME %d+$") ~= nil, true, "the built-in page works")
+  H.eq(next(w.S.mp.pages), nil, "impossible channels: those pages are skipped"); H.eq(w.title() == "VOLUME 1-16", true, "the built-in page works")
   file = nil; w.ticks(120); H.eq(w.errors(), nil, "no errors")
 end)
 
@@ -649,6 +649,41 @@ H.test("a hybrid page can keep the Q-Links opened last instead of a fixed mode",
   w.page(14); d.run(120); H.eq(d.mode, 12, "a fixed page still switches"); w.page(13); w.ticks(5); w.page(11); d.run(5); w.page(13); d.run(160); H.eq(d.mode, 4, "quick page changes"); H.eq(w.S.mp.hybMode(), 4); H.eq(w.errors(), nil, "no errors")
   d, w = learner({ ntracks = 12, none = true })                                              -- no add-in: the mode is unknown
   w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last") } }); d.run(400); H.eq(label(w, 11), "TR12"); d.slots[12] = { { track = "a", name = "Wobble", id = 5 } }; d.assignNames(); d.run(120); H.eq(label(w, 12), "Wobb", "the Q-Links show anyway"); H.eq(w.errors(), nil, "no errors")
+end)
+
+H.test("without a file the default mapping counts: rings and turns as before, titles from the template", function()
+  local ql = {}
+  for i = 0, 15 do ql[i] = MM.qlink({ name = i < 9 and "Par " .. string.char(65 + i) or "", text = i .. " %", pos = i * 8 }) end
+  local file
+  local function lib(_, sym)
+    if sym ~= "oxie16_read" then return nil end
+    return function(path, off, ...)
+      if not file or path:find("qlinks") then return path, -1, 0, select(2, ...) end
+      return path, #file, #file, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
+    end
+  end
+  local old, new = pair({ ntracks = 12, qlinks = ql, queue = 1000 }),   -- the old code overruns the real queue
+    pair({ ntracks = 12, qlinks = ql, lib = lib, default = true })
+  local function ring(w, k) local t = {}; for led = 1, 16 do t[led] = table.concat(w.e.ring[FLIP[k + 1]][led], ",") end return table.concat(t, " ") end
+  old.ticks(400); new.mark(); new.ticks(400)
+  titles(new, function(s) return s == "VOLUME 1-16" or s == "" end)
+  local f = assert(io.open("templates/default.json", "rb")); local T = J.decode(f:read("a")); f:close()
+  for _, p in ipairs(T.pages) do
+    old.page(p.e16page); new.page(p.e16page); old.ticks(200); new.ticks(200)
+    H.eq(new.title(), p.title, "title"); H.eq(old.title(), p.title, "the same without the mapping code"); for k = 0, 15 do H.eq(ring(new, k), old.cell(k):match("%S") and ring(old, k) or ("0,0,0 "):rep(15) .. "0,0,0", "ring " .. k + 1 .. " of " .. p.title) end   -- nothing there = dark, the old code left a mark
+    for k = 0, 15 do if new.cell(k):match("%S") then H.eq(new.m.boundat(k), old.m.boundat(k), "binding") end; H.eq(new.cell(k):match("%S") ~= nil, old.cell(k):match("%S") ~= nil, p.title .. ": the same encoders in use, " .. k + 1) end
+  end
+  for _, w in ipairs({ old, new }) do
+    w.page(13); w.ticks(80); w.push(0); w.ticks(10); H.eq(w.m.tracks[0].Mute.value, true, "press mutes")
+    w.page(9); w.ticks(80); w.turn(1, 5); w.ticks(5); H.ne(w.m.tracks[1].Pan.value, 0.5); w.push(1); w.ticks(10); H.almost(w.m.tracks[1].Pan.value, 0.5, "press centres", 1e-3)
+    w.page(6); w.ticks(80); w.m.tracks[2].Send2.value = 0.3; w.ticks(30); w.push(2); w.ticks(10); H.almost(w.m.tracks[2].Send2.value, 0, "press 0%"); w.push(2); w.ticks(10); H.almost(w.m.tracks[2].Send2.value, 1, "press 100%")
+    w.page(1); w.ticks(80); w.turn(3, 2); w.ticks(5); w.page(14); w.ticks(80); w.turn(12, -2); w.ticks(5); H.eq(w.errors(), nil, "no errors")
+  end
+  for i = 0, 15 do for _, n in ipairs({ "Volume", "Pan", "Send1" }) do H.eq(new.m.masters[i][n] and new.m.masters[i][n].value, old.m.masters[i][n] and old.m.masters[i][n].value, "bus " .. i .. " " .. n) end end
+  -- a file: its pages count, the rest stays the default; without the file everything is the default again
+  file = require_json(map()); new.ticks(120); new.page(13); new.ticks(60); new.push(2, 30); new.ticks(5); H.eq(new.m.tracks[2].Solo.value, true, "the file's page")
+  new.page(14); new.ticks(80); H.eq(new.title(), "VOLUME MASTER", "a page it leaves out"); new.page(6); new.ticks(80); H.eq(new.title(), "MIX")
+  file = nil; new.ticks(120); H.eq(new.title(), "SEND 2", "file gone"); H.eq(new.errors(), nil, "no errors"); H.eq(new.dropped, 0, "nothing lost")
 end)
 
 H.run()

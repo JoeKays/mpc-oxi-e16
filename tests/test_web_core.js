@@ -133,6 +133,15 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
   throws(edit((m) => { m.colors.volume = 'red;}'; }), 'colour'); throws(edit((m) => { m.pages[0].slots[0].source = null; }), 'missing source');
 }
 
+// the default mapping: what the MPC uses without a file, shipped as templates/default.json
+{
+  const m = C.defaultMap(), text = JSON.stringify(m) + '\n', file = 'templates/default.json';
+  eq(m.pages.map((p) => p.e16page).sort((a, b) => a - b), Array.from({ length: 16 }, (_, i) => i + 1), 'all 16 pages'); eq(C.validate(m), [], 'nothing to complain about');
+  eq(C.normalize(JSON.parse(text)), m, 'survives saving'); eq(C.BUILTIN.length, 16, 'names'); eq(text.length < 50000, true, 'fits: ' + text.length);
+  if (process.argv.includes('--write')) { fs.mkdirSync('templates', { recursive: true }); fs.writeFileSync(file, text); }
+  eq(fs.existsSync(file) && fs.readFileSync(file, 'utf8').replace(/\r/g, '') === text, true, 'templates/default.json is current (else run with --write)');
+}
+
 // vectors for the Lua side
 {
   const map = C.starter(), used = new Set(map.pages.map((p) => p.e16page));

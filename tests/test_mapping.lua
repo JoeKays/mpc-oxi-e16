@@ -9,6 +9,13 @@ local function eq(a, b, what)
   if a == b then pass = pass + 1 else bad = bad + 1; print(("FAIL %s: got %s, want %s"):format(what, tostring(a), tostring(b))) end
 end
 
+local function same(a, b, at)                              -- both ways, so nothing is missing on either side
+  if type(a) ~= "table" or type(b) ~= "table" then eq(a, b, at) return end
+  for k in pairs(a) do same(a[k], b[k], at .. "." .. tostring(k)) end
+  for k in pairs(b) do if a[k] == nil then eq(nil, b[k], at .. "." .. tostring(k)) end end
+end
+same(M.default(), J.decode(slurp("templates/default.json")), "default")
+
 for _, case in ipairs(V.cases) do
   local page = V.map.pages[math.tointeger(case.page)]
   local slots, sends = M.slots(V.map, page), {}
