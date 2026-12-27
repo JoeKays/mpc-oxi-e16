@@ -4,7 +4,7 @@
 
 *(Released 27.12.2026)*
 
-> The zip was replaced in the night of the release: audio monitor and Send To are new in it. If you downloaded it before,
+> The zip was replaced on 28.12.2026: audio monitor, Send To and single outputs are new in it. If you downloaded it before,
 > please download and install it again.
 
 **The mixer in the browser.** All channels of the MPC on a tablet, with faders, stereo meters and the recorders. Guide:
@@ -31,8 +31,8 @@
 - **Recorders in the mixer:** a stem button on every channel, and `Stems` and `Master` in the top bar with the time they run.
 - **Track templates:** save a track with its output and inserts, and make new tracks from it with `+ Track` in the mixer
   or with an encoder (`New track from template` for press or hold in the editor).
-- **Audio outputs and inputs in the mixer:** every strip shows where it goes, for example `Sub 1` or `Out 1/2`, and changes
-  it. Audio tracks show and change their input too (MPC Live III).
+- **Audio outputs and inputs in the mixer:** every strip shows where it goes, for example `Sub 1`, `Out 1/2` or only `Out 1`,
+  and changes it. Audio tracks show and change their input too (MPC Live III).
 - **Audio monitor and Send To in the mixer:** the monitor of audio tracks, and the track that also gets the MIDI of another
   one. How it works: [docs/HOST_INTERNALS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/HOST_INTERNALS.md)
 - **Rename or delete a track in the mixer:** right click or a long press on its head.

@@ -63,7 +63,7 @@ secondary base the scan finds.
 | 4 | int | number of the submix or the output pair, from 0 |
 | 8 | uint64 | channels, bit 0 left, bit 1 right (3 = stereo) |
 | 16, 20 | int | seen as 0 and 1 |
-| 24 | float | gain: 1.0 stereo, 0.5 for one output **[code]** |
+| 24 | float | gain: 1.0 stereo, 0.5 for one output |
 
 This is the value of a property at `Program + 0x5f0` (listeners first, the value at `+0x20`).
 
@@ -76,11 +76,13 @@ The value is the index in the list of the MPC (`0x2a7d8c0` index to route, `0x2a
 | 0 | none |
 | 1-8 | submix 1-8, tracks only |
 | 9 ... | output pairs, 9 = Out 1/2 |
-| 9 + number of pairs ... | one output, left and right in turn |
+| 9 + number of pairs ... | one output, left and right in turn **[device]** |
 
 The commands of the plugin have codes of their own for one output, 101-132, because the index depends on the number of pairs.
 The MPC takes that number from an object of the program when it turns a route into its index (`0x2b73030`): pointer at
-`Program + 0x770`, int at `+0x1c`. The plugin reads the same place. If it makes no sense there, single outputs are not offered. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
+`Program + 0x770`, int at `+0x1c`. The plugin reads the same place. If it makes no sense there, single outputs are not offered.
+The Live III has 16 pairs, so its single outputs start at 25. The last pair is `Out 31,32 <none>`: like the inputs, the MPC lists
+outputs the device does not have, and so does the mixer. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
 
 The names on the web page are those of the output channels of the mixer (`masterTracks`). On the Live III outputs 1-6 are the
 jacks, from 7 on they are USB outputs and count from 1 again **[device]**.
@@ -222,6 +224,10 @@ What did not work is here too, so that nobody has to try it twice.
    `SetTrackMidiSendCommand` led to the undo command, and its code to the property. The pointer in it is `Track + 0x818`, which
    turned out to be the base our scan finds, so no new search was needed.
 
+9. **Single outputs:** the function that turns the index into a route (`0x2a7d8c0`) gets the number of pairs from its caller. After the
+   inputs we did not want to guess it. `0x2b73030`, which asks for the current index, reads it from `+0x6f8` of the mixer part of the
+   program, and that part starts at `Program + 0x78`: together `+0x770`.
+
 A check on the device is worth more than another hour of disassembly: steps 3 and 6 looked right in the code, and step 7 even
 reported success.
 
@@ -250,13 +256,15 @@ The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
 2. **`setParameter` is different:** look at the new code in `mpcre.py class 12AudioProgram`, entry `+0x50`, and compare it with
    `dis`. Only if it still does the same, take its first 96 instructions into `kSetter` and `kSetterMask` (mask branches with
    `0xfc000000`, `adrp` with `0x9f00001f`, and the `ldr`/`add` that uses the page with `0xffc003ff`).
-3. **Outputs or inputs are missing or wrong in the mixer:** an offset moved. Follow the loading of a project again: it
+3. **Single outputs are missing:** the number of pairs moved. The log line with `outputs of` has it (`16 output pairs`, 0 = not found).
+   Look at the code around `0x2b73030` again: `kOutputs`, `kOutputPairs`.
+4. **Outputs or inputs are missing or wrong in the mixer:** an offset moved. Follow the loading of a project again: it
    reads the output at `+0x610` (`0x2025448`) and the input at `+0x3f0c` (`0x2025868`).
-4. **The audio monitor is gone:** its place in the code is different. Look at the end of the loading of an audio program again
+5. **The audio monitor is gone:** its place in the code is different. Look at the end of the loading of an audio program again
    (`0x2025c98`), it has the offset and the function: `kAudioMonitor`, `kMonitorSetter`.
-5. **Send To is gone:** `mpcre.py class 23SetTrackMidiSendCommand`, entry `+0x40`, has both offsets and the function: `kSendCommand`,
+6. **Send To is gone:** `mpcre.py class 23SetTrackMidiSendCommand`, entry `+0x40`, has both offsets and the function: `kSendCommand`,
    `kSendSetter`, `kSendProperty`, `kSendValue`.
-6. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
+7. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
    a Send To with the screen of the MPC, then set each of them and listen.
 
 The tests use stand-ins with the same class names and offsets: `tools/meterinsert/tests/test_trackmap.cpp`.
