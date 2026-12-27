@@ -177,18 +177,19 @@
     s.inBox = h('div', { className: 'mx-to mx-in', hidden: true }, h('small', {}, 'Audio In'), s.inList, h('div', { className: 'steps' }, ...s.inStep));
     s.midiBox.append(s.inBox);
   }
-  // The MPC counts 28 channels: 0-13 pairs, 14 and 15 nothing (it takes them as 0), 16-43 single ones. Those the device has not are "<none>".
+  // The MPC counts 28 channels: 0-13 pairs, 14 and 15 nothing (it takes them as 0), 16-43 single ones. Those the device has not are "<none>" on the MPC too.
   const inChannel = (x) => (x > 15 ? x - 16 : 2 * x), inReal = (x) => (x > 15 ? x - 15 : 2 * x + 2) <= inputs[0] + inputs[1];
   function inText(x) {
     const a = inChannel(x), usb = a >= inputs[0], n = usb ? a - inputs[0] : a;
-    return inReal(x) ? (usb ? 'USB ' : 'In ') + (x > 15 ? n + 1 : `${n + 1}/${n + 2}`) : 'None';
+    if (!inReal(x)) return (x > 15 ? a + 1 : `${a + 1}/${a + 2}`) + ' none';
+    return (usb ? 'USB ' : 'In ') + (x > 15 ? n + 1 : `${n + 1}/${n + 2}`);
   }
   function input(s) {
     const x = s.in === 14 || s.in === 15 ? 0 : s.in, on = canSet && x != null && inputs[0] * inputs[1] > 0;
     s.inBox.hidden = !on;
     if (!on) return;
-    const all = range(44, (i) => i).filter((i) => i === x || (i !== 14 && i !== 15 && inReal(i)));   // one that is not there only as long as it is set
-    const sig = inputs + ':' + all, at = all.indexOf(x);
+    const all = range(44, (i) => i).filter((i) => i !== 14 && i !== 15);
+    const sig = String(inputs), at = all.indexOf(x);
     s.inAll = all;
     s.inStep.forEach((b, i) => { b.disabled = all[at + (i ? 1 : -1)] == null; b.setAttribute('aria-label', b.title + ' ' + s.title); });
     if (document.activeElement === s.inList) return;

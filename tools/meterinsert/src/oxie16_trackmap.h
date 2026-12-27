@@ -447,9 +447,9 @@ inline int64_t usbInputs(const std::vector<uint64_t>& channels)
 
 inline bool isInput(int64_t raw)
 {
-    // the MPC always counts 28 channels: 0-13 pairs, 14 and 15 nothing, 16-43 single ones; those it has not are "<none>"
-    const int64_t have = std::min<int64_t>(28, g_hardware + g_usb);
-    return g_hardware > 0 && g_usb > 0 && raw >= 0 && (raw < 14 ? 2 * raw + 1 < have : raw >= 16 && raw - 16 < have);
+    // the MPC always counts 28 channels: 0-13 pairs, 14 and 15 nothing, 16-43 single ones. Those the device
+    // has not are "<none>" in its list, but can be chosen there too.
+    return g_hardware > 0 && g_usb > 0 && raw >= 0 && raw < 44 && raw != 14 && raw != 15;
 }
 
 inline bool isAudioProgram(uint64_t prog)

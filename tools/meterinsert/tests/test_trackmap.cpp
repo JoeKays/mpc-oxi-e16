@@ -176,9 +176,9 @@ int main()
     if (out("Renamed") >> 16 != 4 || out("Drum Track") >> 16) { printf("input is %lld\n", (long long)(out("Renamed") >> 16)); return 1; }
     int drumPage = -1;
     for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Renamed")) page = p; if (rowIs(v, "Drum Track")) drumPage = p; }
-    for (const int64_t raw : { 0, 12, 16, 41 }) { call(page, v, 13, raw, h1, h2); if (v[0] != 1 || (out("Renamed") >> 16) - 1 != raw) { printf("input %lld failed\n", (long long)raw); return 1; } }
+    for (const int64_t raw : { 0, 13, 16, 43 }) { call(page, v, 13, raw, h1, h2); if (v[0] != 1 || (out("Renamed") >> 16) - 1 != raw) { printf("input %lld failed\n", (long long)raw); return 1; } }
     const int sets = g_sets;
-    for (const int64_t raw : { -1, 13, 14, 15, 42 }) { call(page, v, 13, raw, h1, h2); if (v[0] != -2) { printf("input out of range\n"); return 1; } }
+    for (const int64_t raw : { -1, 14, 15, 44 }) { call(page, v, 13, raw, h1, h2); if (v[0] != -2) { printf("input out of range\n"); return 1; } }
     call(drumPage, v, 11); { const int64_t a = v[2], b = v[3]; call(drumPage, v, 13, 1, a, b); }
     if (v[0] != -2 || g_sets != sets) { printf("input of a drum track\n"); return 1; }
     trackmap::g_hardware = 4; if (trackmap::isInput(14) || trackmap::isInput(15) || !trackmap::isInput(13) || !trackmap::isInput(16) || !trackmap::isInput(43) || trackmap::isInput(44)) { printf("14 pairs\n"); return 1; }
