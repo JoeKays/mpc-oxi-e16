@@ -3292,7 +3292,7 @@ do
   end
   -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
   -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
-  X.o = { map = {}, new = {}, n = 0, k = 0, last = -1e9 }
+  X.o = { map = {}, new = {}, page = {}, newPage = {}, set = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o
     if o.off then return end
@@ -3302,8 +3302,8 @@ do
       o.fn = T.loadNameMap()
       if not o.fn then o.off = true return end
     end
-    local function call(page)
-      local ok, r = pcall(function() return { o.fn(11, page, 0, 0, 0) } end)
+    local function call(page, cmd)
+      local ok, r = pcall(function() return { o.fn(cmd or 11, page, 0, 0, 0) } end)
       if ok and #r == 5 then return r end
       o.off, o.map = true, {}
       log("mixer: the meter plugin does not know the outputs (older version?)")
@@ -3315,8 +3315,11 @@ do
       if not r then return end
       o.scan = r[1] < 0
       if not o.scan then
-        o.n, o.k, o.new = r[1], 0, {}
-        if o.n ~= o.said then o.said = o.n; log("mixer: outputs of " .. o.n .. " channels found") end
+        o.n, o.k, o.new, o.page, o.newPage = r[1], 0, {}, {}, {}
+        local s = call(-1, 12)                             -- can this firmware set them too?
+        if not s then return end
+        o.set = s[1]
+        if o.n ~= o.said then o.said = o.n; log("mixer: outputs of " .. o.n .. " channels found, setting " .. (o.set == 1 and "works" or "is off (" .. o.set .. ")")) end
       end
       return
     end
@@ -3326,11 +3329,12 @@ do
       if r[5] == 1 then
         local key = string.format("%d:%d", r[3], r[4])
         if o.new[key] and o.new[key] ~= r[2] then o.new[key] = -1 else o.new[key] = r[2] end   -- two of one name: say nothing
+        o.newPage[key] = o.newPage[key] and -1 or o.k
       else o.due = o.due or tick + 25 end
       o.k = o.k + 1
       if o.k >= o.n then
         for key, x in pairs(o.new) do if x < 0 then o.new[key] = nil end end
-        o.map, o.new, o.k = o.new, {}, 0
+        o.map, o.new, o.page, o.newPage, o.k = o.new, {}, o.newPage, {}, 0
         return
       end
     end
@@ -3506,6 +3510,19 @@ do
     for i = 0, 139 do if trim(get(strip(i) or {}, "Name")) == name then n = n + 1 end end
     return n
   end
+  function X.output(id, code)                              -- 1-8 submix, 9-24 output pair
+    local c, o = X.ch[id], X.o
+    local page = c and c.key and o.page[c.key]
+    if not c or popupOpen() or o.set ~= 1 or o.scan then return end
+    if code < (id < 128 and 1 or 9) or code > 24 or not X.ch[code < 9 and 127 + code or 131 + code] then return end
+    if not page or page < 0 then tell("The output of " .. c.name .. " cannot be changed: another channel has the same name.") return end
+    local a, b = c.key:match("^(%d+):(%d+)$")
+    a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
+    local ok, r = pcall(function() return { o.fn(12, page, code, a, b) } end)
+    log("mixer: output of " .. c.name .. " -> " .. code .. ": " .. tostring(ok and r[1]) .. " " .. tostring(ok and r[2] or r))
+    if ok and r[1] == 1 and r[2] == code then o.map[c.key], o.new[c.key] = code, nil; look(id)
+    else tell("The MPC did not take the output of " .. c.name .. "."); o.due = o.due or tick + 25 end
+  end
   function X.rename(id, was)                               -- the new name came before, one character a time (22), then its length and sum (24)
     local t, q, new = X.text or {}, X.textEnd, ""
     X.text, X.textEnd = nil, nil
@@ -3589,6 +3606,7 @@ do
       if op == 21 and id < 128 then X.remove(id, x)
       elseif op == 22 and id < 40 and x < 256 then X.text = X.text or {}; X.text[id] = x
       elseif op == 23 and id < 128 then X.rename(id, x)
+      elseif op == 25 and id < 140 then X.output(id, x)
       elseif op == 24 and id <= 40 then X.textEnd = { id, x } end
       return
     end
@@ -3652,10 +3670,11 @@ do
       local sw = TVU.stem and TVU.stem[id]
       ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
     end
-    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s]}',
+    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],"out":%d}',
       tostring(X.pop == true), tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true),
       X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
-      S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""))
+      S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""),
+      X.o.set == 1 and 1 or 0)
   end
   function W.json()
     local cells, qs = {}, {}

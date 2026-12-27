@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -115,7 +115,11 @@
     SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {}));
       k.title = 'Send ' + (i + 1); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
     sends.append(s.outBox);
-    s.to = h('div', { className: 'mx-to', title: 'Audio output. Change it on the MPC' });
+    s.to = h('div', { className: 'mx-to' }); s.toText = h('span', {}); s.toList = h('select', { title: 'Audio output', hidden: true });
+    const go = (x) => { s.out = x; s.until.out = performance.now() + 2000; output(s); Live.mix(OP.output, id, x); };
+    s.toList.addEventListener('change', () => { const x = +s.toList.value; s.toList.blur(); go(x); });
+    s.toStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous output' : 'Next output' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.toAll[s.toAll.indexOf(s.out) + n]; if (x) go(x); }); return b; });
+    s.toBox = h('div', { className: 'steps', hidden: true }, ...s.toStep); s.to.append(s.toText, s.toList, s.toBox);
     s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol, s.to);
     return s;
   }
@@ -162,7 +166,28 @@
     for (const w of ['pointerup', 'pointercancel', 'pointerleave']) s.head.addEventListener(w, off);
     s.head.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
   }
-  const outText = (x) => (x == null ? '' : x === 0 ? 'Off' : x < 9 ? 'Sub ' + x : x < 25 ? `Out ${2 * x - 17},${2 * x - 16}` : 'Out ' + (x - 100));
+  let names = {}, namesSig = '', canSet = false;              // of the submixes and outputs: from the seventh on the outputs are USB
+  function outText(x) {
+    if (x == null) return '';
+    if (x === 0) return 'Off';
+    if (x < 9) return names[127 + x] || 'Sub ' + x;
+    const pair = x < 25 ? x - 9 : (x - 101) >> 1, name = names[140 + pair] || `Out ${2 * pair + 1}/${2 * pair + 2}`;
+    return x < 25 ? name : name.replace(/(\d+)\D+(\d+)\s*$/, x % 2 ? '$1' : '$2');
+  }
+  function output(s) {
+    const x = /^(midi|cv)/i.test(s.type) ? null : s.out, list = canSet && x != null;
+    s.toText.hidden = list; s.toList.hidden = s.toBox.hidden = !list;
+    s.toText.textContent = outText(x); s.toText.title = x == null ? '' : 'Audio output';
+    if (!list) return;
+    const all = range(24, (i) => i + 1).filter((n) => (n < 9 ? s.id < 128 && names[127 + n] : names[131 + n]));
+    if (!all.includes(x)) all.unshift(x);                   // off, or one side of a pair: to be seen, not to be chosen again
+    s.toAll = all;
+    s.toStep.forEach((b, i) => { const to = all[all.indexOf(x) + (i ? 1 : -1)]; b.disabled = !(to >= 1 && to < 25); b.setAttribute('aria-label', b.title + ' ' + s.title); });
+    if (document.activeElement === s.toList) return;
+    const sig = all.join() + namesSig;
+    if (sig !== s.toSig) { s.toSig = sig; s.toList.replaceChildren(...all.map((n) => h('option', { value: String(n) }, outText(n)))); }
+    s.toList.value = String(x); s.toList.setAttribute('aria-label', 'Audio output ' + s.title);
+  }
   function flip(s, what) {
     const on = !s.on[what];
     s.on[what] = on; s.until[what] = performance.now() + 600;
@@ -275,8 +300,11 @@
       }
       groups();
     }
+    canSet = mix.out === 1;
+    names = Object.fromEntries(mix.ch.filter((c) => c[0] > 127 && (c[0] < 136 || c[0] > 139)).map((c) => [c[0], c[1].replace(/^Submix (?=\d+$)/, 'Sub ')]));
+    namesSig = JSON.stringify(names) + canSet;
     mix.ch.forEach((d, i) => {
-      const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling;
+      const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
       s.meter.classList.toggle('mono', s.side[1].u === null);
       const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
@@ -295,8 +323,8 @@
       if (now >= chosen) s.el.classList.toggle('sel', mix.sel === id && id < 128);
       for (const w in AT) if (s.c[w].ptr === null && now >= s.c[w].until && s.c[w].x !== d[AT[w]]) show(s, w, d[AT[w]]);
       if (!(now < s.until.monitor)) s.midi = d[12] || null;
-      const to = /^(midi|cv)/i.test(type) ? '' : outText(d[13]);
-      if (s.to.textContent !== to) { s.to.textContent = to; s.to.setAttribute('aria-label', to && 'Output ' + to); }
+      if (!(now < s.until.out)) s.out = id < 140 ? d[13] : null;
+      output(s);
       if (!(now < s.until.stem)) s.stem = stem;
       if (!(now < s.until.auto)) s.auto = d[11] == null ? -1 : d[11];
       [['mute', 1], ['solo', 2], ['arm', 4]].forEach(([w, bit]) => { if (!(now < s.until[w])) s.on[w] = !!(f & bit); s.b[w].hidden = !(f & bit * 8); });

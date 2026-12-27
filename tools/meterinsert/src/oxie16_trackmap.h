@@ -24,6 +24,10 @@
 //   reports rows = -1 until it is finished. The other pages read the memory of that moment, so a new output
 //   shows without a scan; valid = 0: the track is gone, scan again.
 //   Program +0x610: int destination (1 submix, 2 outputs), int number, uint64 channels (1 left, 2 right).
+// Lua: oxie16_meter_vst(12, page, output, nameHash1, nameHash2) -> (status, output now, 0, 0, 0)
+//   Sets the output of the track of that page (output 1-24) with the function of the MPC that its own mixer uses
+//   (it tells the audio engine and the screen). page -1 only asks whether that is possible.
+//   status 1 done / possible, 0 the function was not found in this firmware, -1 not the main thread, -2 another track.
 //   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
@@ -419,6 +423,107 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
         if (rows.size() < 400 && readName(t, name) && readRoute(programOf(t), out)) rows.push_back({ t, peek(t) });
 }
 
+// ---- setting an output --------------------------------------------------------------------------------
+// Property<AudioOutputRoute>::set(property, const value&), found by its code: first the one place that sets the
+// output pair of a program (kCaller, it ends with the call), then the function itself has to look as expected.
+// Offsets in calls and page addresses are masked out. Seen in MPC 3.10.0.49 at 0x23e149c and 0x20e8140.
+constexpr uint32_t kCaller[7] = { 0x2a1503e1, 0xaa1303e0, 0x94000000, 0xf941ae80, 0xaa1303e1, 0x9117c000, 0x94000000 };
+constexpr uint64_t kProgramRouteProperty = 0x5f0;       // the add in kCaller; the value sits at +0x20
+constexpr uint32_t kSetter[92] = {
+    0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4, 0xf002e7c0, 0xf9467800,
+    0xa9045bf5, 0xaa0103f6, 0xa90563f7, 0x910023f7, 0x910043f8, 0xf9400021, 0xf9400002, 0xf9000fe2,
+    0xd2800002, 0xf9401280, 0xa900dff8, 0xeb00003f, 0x54000600, 0xad4006c0, 0x91002295, 0xf9400a93,
+    0x79c03280, 0xad010680, 0x11000401, 0x79003281, 0xeb15027f, 0x540001e0, 0xd503201f, 0xd503201f,
+    0xb4000793, 0xf9400e62, 0x927ef440, 0xf240045f, 0xfa400804, 0x54000341, 0xf9400673, 0xeb15027f,
+    0x54ffff01, 0x79403280, 0x51000400, 0x13003c00, 0x39406a81, 0x79003280, 0x37000361, 0xaa1703e0,
+    0x94163848, 0xf002e7c0, 0xf9467800, 0xf9400fe2, 0xf9400001, 0xeb010042, 0xd2800001, 0x54000481,
+    0xa9427bfd, 0xa94353f3, 0xa9445bf5, 0xa94563f7, 0x910183ff, 0xd50323bf, 0xd65f03c0, 0xf9400002,
+    0xaa1603e1, 0xf9401442, 0xd63f0040, 0x17ffffe3, 0xf94006c1, 0xf9401680, 0xeb00003f, 0x54fff9c1,
+    0x17ffffe7, 0xaa1803e1, 0xaa1403e0, 0x94164858, 0x17ffffe3, 0xd503249f, 0x79403281, 0xaa0003f3,
+    0xaa1703e0, 0x51000421, 0x79003281, 0x94163825, 0xf002e7c0, 0xf9467800, 0xf9400fe2, 0xf9400001,
+    0xeb010042, 0xd2800001, 0x54000080, 0x97ad6e5d,
+};
+constexpr uint32_t kSetterMask[92] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xfc000000, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xfc000000, 0xffffffff, 0xffffffff, 0xfc000000, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000,
+};
+
+// counts the callers in b (4-byte aligned) and gives the function the last one calls
+inline int findCaller(const unsigned char* b, size_t n, uint64_t base, uint64_t& target)
+{
+    int hits = 0;
+    for (size_t o = 0; o + sizeof kCaller <= n; o += 4)
+    {
+        uint32_t v[7];
+        memcpy(v, b + o + 12, 4);
+        if (v[0] != kCaller[3]) continue;
+        memcpy(v, b + o, sizeof v);
+        bool same = true;
+        for (int i = 0; i < 7; ++i) same = same && (v[i] & (kCaller[i] == 0x94000000 ? 0xfc000000 : 0xffffffff)) == kCaller[i];
+        if (!same) continue;
+        ++hits;
+        target = base + o + 24 + (uint64_t)((int64_t)(int32_t)(v[6] << 6) >> 4);
+    }
+    return hits;
+}
+
+inline bool isSetter(const uint32_t* v)
+{
+    for (int i = 0; i < 92; ++i)
+        if ((v[i] & kSetterMask[i]) != (kSetter[i] & kSetterMask[i])) return false;
+    return true;
+}
+
+inline std::atomic<uint64_t> g_setter{0};
+
+inline void findSetter()                                // worker thread, after readRegions()
+{
+    static bool done = false;
+    if (done) return;
+    done = true;
+#if defined(__aarch64__)
+    char exe[160] = {};
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) <= 0) return;
+    void* mem = mmap(nullptr, kChunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return;
+    int hits = 0;
+    uint64_t target = 0;
+    for (const Region& r : regions())
+        if (r.readable && !strcmp(r.name, exe))
+            chunks(r, (unsigned char*)mem, sizeof kCaller - 4, [&](uint64_t base, const unsigned char* b, size_t n) { hits += findCaller(b, n, base, target); });
+    munmap(mem, kChunk);
+    uint32_t v[92];
+    if (hits == 1 && vstPeek(v, (const void*)(uintptr_t)target, sizeof v) && isSetter(v)) g_setter.store(target, std::memory_order_release);
+#endif
+}
+
+struct RouteValue { int32_t dest, sub; uint64_t bits; int32_t a, b; float gain; int32_t pad; };   // as the MPC makes it for a stereo output
+static_assert(sizeof(RouteValue) == 32, "route");
+
+// the listeners are a ring through the property, nobody walks it now
+inline bool isProperty(uint64_t p)
+{
+    int16_t busy = 1;
+    if (!vstPeek(&busy, (const void*)(uintptr_t)(p + 24), 2) || busy != 0) return false;
+    uint64_t node = peek(p + 16);
+    for (int i = 0; i < 256 && node; ++i)
+    {
+        if (node == p + 8) return true;
+        node = peek(node + 8);
+    }
+    return false;
+}
+
 // ---- worker ------------------------------------------------------------------------------------------
 // The scan walks the whole heap, far too long for the script thread (the MPC UI stalls).
 // state: 0 idle, 1 scanning, 2 result waiting in `scanned`.
@@ -454,6 +559,7 @@ inline void workRoutes()
     pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
     collectRoutes(scannedRoutes);
+    findSetter();
     routeState.store(2, std::memory_order_release);
 }
 
@@ -499,6 +605,27 @@ inline void readRoutes(int page, int64_t* vals)
     if (!s[0] || strnlen(s, 128) >= 128 || !readRoute(programOf(r.track), vals[1])) return;
     hashes(s, vals);
     vals[4] = 1;
+}
+
+// vals in: 12, page, output, hash1, hash2; out: status, output now
+inline void writeRoute(int page, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
+{
+    const uint64_t set = g_setter.load(std::memory_order_acquire);
+    int64_t now[5] = {};
+    vals[1] = vals[2] = vals[3] = vals[4] = 0;
+    vals[0] = !set ? 0 : (pid_t)syscall(SYS_gettid) != getpid() ? -1 : 1;
+    if (vals[0] != 1 || page < 0) return;
+    vals[0] = -2;
+    if (code < 1 || code > 24) return;
+    readRoutes(page, now);
+    if (now[4] != 1 || now[2] != h1 || now[3] != h2) return;
+    const uint64_t property = programOf(g_routes[page].track) + kProgramRouteProperty;
+    if (!isProperty(property)) return;
+    const RouteValue v{ code < 9 ? 1 : 2, (int32_t)(code < 9 ? code - 1 : code - 9), 3, 0, 1, 1.0f, 0 };
+    ((void (*)(void*, const RouteValue*))(uintptr_t)set)((void*)(uintptr_t)property, &v);
+    readRoutes(page, now);
+    vals[0] = 1;
+    vals[1] = now[1];
 }
 
 // vals: rows, id, hash1, hash2, valid
@@ -564,8 +691,14 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || (cmd != 10 && cmd != 11) || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd == 11) trackmap::readRoutes((int)page, vals);
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 12 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd == 12)
+    {
+        int64_t code = 0, h1 = 0, h2 = 0;
+        if (!lxReadInt(func, 2, &code) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
+        trackmap::writeRoute((int)page, code, h1, h2, vals);
+    }
+    else if (cmd == 11) trackmap::readRoutes((int)page, vals);
     else trackmap::read((int)page, vals);
     for (int i = 0; i < kN; ++i)
         if (!lxWriteInt(func, i, vals[i])) return 0;

@@ -127,7 +127,12 @@ input[type=range]{padding:0}
 #mixer .mx-head{display:flex;flex-direction:column;align-items:stretch;gap:0;text-align:left;border:0;border-radius:0;padding:3px 5px;height:46px;min-height:0;min-width:0;flex:none;background:#1b1d20;position:sticky;top:0;z-index:2}
 #mixer div.mx-head{cursor:default}
 #mixer button.mx-head{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-x}
-.mx-to{text-align:center;font-size:10px;line-height:14px;height:16px;color:#a3abb2;flex:none;white-space:nowrap;overflow:hidden}
+.mx-to{text-align:center;font-size:10px;line-height:20px;height:52px;color:#a3abb2;flex:none;white-space:nowrap;overflow:hidden}
+#mixer .mx-to select{appearance:none;display:block;width:calc(100% - 6px);height:20px;min-height:0;margin:0 3px;padding:0 2px;border:1px solid #30343a;border-radius:4px;background:#1b1d20;color:#e8ebee;font-size:10px;line-height:18px;text-align:center;text-align-last:center;text-overflow:ellipsis}
+#mixer .mx-to select[hidden],#mixer .mx-to .steps[hidden]{display:none}
+#mixer .mx-to .steps{display:flex;gap:3px;margin:3px 3px 0}
+#mixer .mx-to .steps button{flex:1;min-width:0;min-height:0;height:26px;padding:0;font-size:15px;line-height:1}
+#mixer .mx-to .steps button:disabled{opacity:.35}
 #mx-edit{width:340px;max-width:calc(100vw - 24px);box-sizing:border-box;margin:auto;padding:18px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
 #mx-edit::backdrop{background:rgba(0,0,0,.6)}
 #mx-edit p{margin:0 0 12px;overflow-wrap:anywhere}

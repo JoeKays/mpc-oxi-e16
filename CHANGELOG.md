@@ -28,7 +28,7 @@
 - **Recorders in the mixer:** a stem button on every channel, and `Stems` and `Master` in the top bar with the time they run.
 - **Track templates:** save a track with its output and inserts, and make new tracks from it with `+ Track` in the mixer
   or with an encoder (`New track from template` for press or hold in the editor).
-- **Audio outputs in the mixer:** every strip shows where it goes, for example `Sub 1` or `Out 1,2` (read only).
+- **Audio outputs in the mixer:** every strip shows where it goes, for example `Sub 1` or `Out 1/2`, and changes it.
 - **Rename or delete a track in the mixer:** right click or a long press on its head.
 
 ### Changed

@@ -39,7 +39,7 @@ struct InsBase { virtual ~InsBase() {} char pad[0x98] = {}; };
 struct InsSecond { virtual ~InsSecond() {} uint64_t pad[5] = {}; uint64_t plugin = 0; char tail[0x260] = {}; };
 struct InsertEffect : InsBase, InsSecond {};
 struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEffect*> slots; char tail[0x400] = {}; };
-struct Program { virtual ~Program() {} char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
+struct Program { virtual ~Program() {} char pad[0x5e8] = {}; uint64_t prop = 0, ring = 0, first = (uint64_t)&ring, busy = 0; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
@@ -67,10 +67,10 @@ static Program* programWith(AEffect* fx, size_t slot)
     return program;
 }
 
-static void call(int64_t page, int64_t* v, int64_t cmd = 10)
+static void call(int64_t page, int64_t* v, int64_t cmd = 10, int64_t a = 0, int64_t b = 0, int64_t c = 0)
 {
     memset(g_frame, 0, sizeof g_frame);
-    const int64_t args[5] = { cmd, page, 0, 0, 0 };
+    const int64_t args[5] = { cmd, page, a, b, c };
     for (int i = 0; i < 5; ++i) lxWriteInt(g_frame, i, args[i]);
     if (oxie16_meter_vst(nullptr) != 5) { printf("cmd 10: refused\n"); _exit(1); }
     for (int i = 0; i < 5; ++i) lxReadInt(g_frame, i, &v[i]);
@@ -91,6 +91,9 @@ static bool rowIs(const int64_t* v, const char* name)
     for (const unsigned char* p = (const unsigned char*)name; *p; ++p) { a = (a ^ *p) * 16777619u; b = b * 33u + *p; }
     return v[4] == 1 && (uint32_t)v[2] == a && (uint32_t)v[3] == b;
 }
+
+static int g_sets = 0;
+static void setStandIn(unsigned char* property, const void* value) { memcpy(property + 0x20, value, 32); ++g_sets; }
 
 int main()
 {
@@ -133,6 +136,26 @@ int main()
     }
     plain->x->owner->dest = 1; plain->name = strdup("Renamed");
     if (out("Renamed") != 1) { printf("renamed track lost\n"); return 1; }
+    // cmd 12: setting it, with a stand-in for the function of the MPC
+    int page = -1;
+    for (int p = 0; p < 3; ++p) { call(p, v, 11); if (rowIs(v, "Renamed")) { page = p; break; } }
+    const int64_t h1 = v[2], h2 = v[3];
+    call(page, v, 12, 9, h1, h2);
+    if (v[0] != 0) { printf("set without the function: %lld\n", (long long)v[0]); return 1; }
+    trackmap::g_setter.store((uint64_t)(uintptr_t)&setStandIn);
+    call(page, v, 12, 9, h1 + 1, h2);
+    if (v[0] != -2 || g_sets) { printf("set on another track\n"); return 1; }
+    plain->x->owner->busy = 1; call(page, v, 12, 9, h1, h2); plain->x->owner->busy = 0;
+    if (v[0] != -2 || g_sets) { printf("set while the listeners are called\n"); return 1; }
+    for (const int64_t code : { 1, 8, 9, 10, 24 })
+    {
+        call(page, v, 12, code, h1, h2);
+        if (v[0] != 1 || v[1] != code || out("Renamed") != code) { printf("set %lld: status %lld, now %lld\n", (long long)code, (long long)v[0], (long long)v[1]); return 1; }
+    }
+    call(page, v, 12, 25, h1, h2);
+    if (v[0] != -2 || g_sets != 5) { printf("set out of range\n"); return 1; }
+    std::thread([&] { call(-1, v, 12); }).join();
+    if (v[0] != -1) { printf("allowed on another thread\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

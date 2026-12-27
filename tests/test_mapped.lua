@@ -376,9 +376,15 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
+  local wrote
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return function(cmd, page)
+    if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
+      if cmd == 12 then
+        if page < 0 then return 1, 0, 0, 0, 0 end
+        wrote = { page, x, h1, h2 }; routes[page + 1][2] = x
+        return 1, x, 0, 0, 0
+      end
       if cmd ~= 11 then return 0, 0, 0, 0, 0 end
       if page < 0 then
         if waiting == 0 then scans, waiting = scans + 1, 3 return -1, 0, 0, 0, 0 end
@@ -488,6 +494,10 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       H.eq(ch(0)[14], 1, "Sub 1"); H.eq(ch(6)[14], nil, "two of one name: nothing is said")
       local n = scans
       routes[1][2] = 10; run(400); H.eq(ch(0)[14], 10, "a new output shows"); H.eq(scans, n, "without a scan")
+      H.eq(pic.mix.out, 1, "they can be set")
+      go(8, { 25, 0, 3 }); run(200); H.eq(wrote[1] .. " " .. wrote[2], "0 3"); H.eq(math.type(wrote[3]) .. math.type(wrote[4]), "integerinteger"); H.eq(ch(0)[14], 3, "Sub 3")
+      wrote = nil
+      go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); H.eq(wrote, nil, "only what there is")
       routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")
     end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
