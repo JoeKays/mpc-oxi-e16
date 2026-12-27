@@ -458,7 +458,7 @@ end
 -- message and CC 16 applies the cell only if all nine came. A lost message costs the update (the MPC repeats
 -- every cell), it never shows half a label.
 local bch, got, bn, bc, bits = -1, 0, {}, {}, { 0, 0 }
-local sk, ss, ssum = nil, {}, 0                -- the running title stream: kind, bytes, checksum
+local sk, ss, ssum, sn = nil, {}, 0, 0         -- the running title stream: kind, bytes, checksum, announced count
 local rx, talign = {}, 0                       -- the hi halves of the values; the title alignment in use
 local function align(k)
   if page.setTitleAlign then pcall(page.setTitleAlign, k == 1 and "center" or k == 2 and "right" or "left") end
@@ -470,18 +470,24 @@ local function unmap()                         -- back to a built-in page: label
 end
 local function setMapped(m)                    -- the MPC loaded, changed or lost its mapping file
   local was = mapped[pg]
-  for p = 1, NP do mapped[p] = m >> (p - 1) & 1 == 1 or nil end
+  for p = 1, NP do
+    local on = m >> (p - 1) & 1 == 1 or nil
+    if mapped[p] and not on and page.setPageName then pcall(page.setPageName, p) end   -- the picker shows the built-in name again
+    mapped[p] = on
+  end
   if was ~= mapped[pg] then
     if was then unmap() else blank() end
     drawAll()
   end
 end
-local function stream(b)                       -- CC 24 kind, CC 25 bytes, CC 26 checksum
-  if not sk or #ss < 2 or #ss > 26 or (ssum + #ss) & 127 ~= b then sk = nil return end
+local function stream(b)                       -- CC 24 kind, CC 25 bytes, CC 27 count, CC 26 checksum
+  if not sk or #ss < 2 or #ss > 26 or sn ~= #ss or (ssum + #ss) & 127 ~= b then sk = nil return end
   local a, h, t = ss[1], ss[2], {}
   for k = 3, #ss do t[#t + 1] = string.char(ss[k] == 2 and 45 or ss[k]) end
   local s = table.concat(t)
-  if sk == 0 then
+  if sk == 3 then
+    if page.setPageName and mapped[a + 1] then pcall(page.setPageName, a + 1, s ~= "" and s or nil) end   -- launcher with setPageName only
+  elseif sk == 0 then
     if h ~= talign then talign = h; align(h) end
     ptitle = s
   elseif s == "" then line = nil               -- back to the page title
@@ -494,7 +500,8 @@ end
 local sync, waited, quiet = true, 0, 0
 local function mapCC(ch, d, b)                 -- true = consumed
   if ch == 0 and d == 23 then sync = b == pg - 1 return true end
-  if not sync and next(mapped) and not (ch == 0 and (d >= 20 and d <= 22 or d == 30)) and not (ch == 15 and d >= 99 and d <= 100) then
+  if d == 24 and ch == 0 and b == 3 then sk, ss, ssum, sn = 3, {}, 3, 0 return true end   -- a name for the page picker, for any page
+  if not sync and next(mapped) and not (ch == 0 and (d >= 20 and d <= 22 or d == 30 or sk == 3 and d >= 25 and d <= 27)) and not (ch == 15 and d >= 99 and d <= 100) then
     sk, bch = nil, -1
     return true
   end
@@ -502,8 +509,9 @@ local function mapCC(ch, d, b)                 -- true = consumed
     if d <= 21 then bits[d - 19] = b
     elseif d == 22 then quiet = 0; setMapped(bits[1] | bits[2] << 7 | b << 14)
     elseif d == 30 then if controller.setPage then pcall(controller.setPage, b + 1) end
-    elseif not mapped[pg] then return true
-    elseif d == 24 then sk, ss, ssum = b, {}, b
+    elseif not mapped[pg] and sk ~= 3 then return true
+    elseif d == 24 then sk, ss, ssum, sn = b, {}, b, 0
+    elseif d == 27 then sn = b
     elseif d == 25 then if sk and #ss < 27 then ss[#ss + 1] = b; ssum = ssum + b end
     elseif d == 26 then stream(b) end
     return true

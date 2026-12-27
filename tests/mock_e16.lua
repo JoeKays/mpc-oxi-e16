@@ -64,6 +64,7 @@ function M.new(cfg)
       m.titles[#m.titles + 1] = s
       return true
     end,
+    setPageName = function(n, s) m.pageNames = m.pageNames or {}; m.pageNames[n] = s end,
     setTitleAlign = function(a)          -- the V118 launcher API
       m.titleAlign = a
       return true

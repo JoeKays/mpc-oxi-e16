@@ -239,6 +239,15 @@ H.test("an E16 that restarts and a wire that loses 5 % of everything still never
   H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("the page picker shows the names of the mapping", function()
+  local m = map(); m.pages[1].short = "VOL"; m.pages[4].short = "MIX 1"
+  local w = pair(); w.ticks(60); w.load(m); w.ticks(60)
+  H.eq(table.concat({ w.e.pageNames[13], w.e.pageNames[9], w.e.pageNames[5], w.e.pageNames[6] }, ","), "VOL,PAN 1-16,SEND 1,MIX 1", "short name, else the title")
+  m.pages[4].short = "NEW"; w.page(16); w.load(m); w.ticks(60); H.eq(w.e.pageNames[6], "NEW", "a change arrives on a built-in page too")
+  w.e.pageNames = {}; w.ticks(820); H.eq(w.e.pageNames[13], "VOL", "repeated, so a lost one heals")
+  w.S.mp.apply(nil, {}); w.ticks(60); H.eq(next(w.e.pageNames), nil, "without a mapping the built-in names are back"); H.eq(w.errors(), nil, "no errors")
+end)
+
 H.test("meters: tracks past 16, submixes and outputs on one page", function()
   local w = pair({ ntracks = 20 })
   w.load(map({ pages = { { id = "a", e16page = 13, title = "M", slots = { slot(0, "track", 18, "volume"), slot(1, "output", 1, "volume"), slot(2, "submix", 1, "volume"), slot(3, "track", 18, "pan", { meter = false }) } } } }))

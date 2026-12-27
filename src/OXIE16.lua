@@ -77,7 +77,7 @@ local PAGES = {
 -- every Q page drives the 16 Q-Link slots of the mode the MPC is currently in
 -- (Screen on page 16, Project 1/2 and Track on the new pages, switched BY HAND
 -- on the MPC -- the Lua API can neither read nor switch the Q-Link mode).
-S.mp = { pages = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
+S.mp = { pages = {}, namePend = {}, cells = {}, st = {}, sends = {}, desc = { prop = "Map", map = true } }   -- the mapping file's pages, see MAPPED PAGES
 local function pgd(p) return S.mp.pages[p] and S.mp.desc or PAGES[p] or {} end  -- the page descriptor ({} = a dark page)
 local function isQ(p) return pgd(p).q == true end  -- v1.4.9: every page whose 16 slots are the current mode's Q-Links
 local function emptyPage(p) return pgd(p).prop == nil end  -- spares + free: dark
@@ -2185,6 +2185,7 @@ do
     local sum = kind + #bytes
     cc(0, CCSTREAM, kind)
     for _, x in ipairs(bytes) do sum = sum + x; cc(0, CCSTREAM + 1, x) end
+    cc(0, CCSTREAM + 3, #bytes)                            -- the exact count: lost bytes can cancel out in a 7-bit sum
     cc(0, CCSTREAM + 2, sum & 127)
   end
   local function tag() return M.recTag(mp.tb, S.stem and S.stem.active, S.rec.active) end
@@ -2216,6 +2217,25 @@ do
     end
     return M.titleLine(mp.tb, M.titleValue(mp.tb, 24 - (#t > 0 and #t + 1 or 0), v), t)
   end
+  function mp.names()                                      -- the page picker's names, one per call; then the slow repeat
+    if tick % 50 == 0 then
+      mp.nameHeal = (mp.nameHeal or 0) % 16 + 1
+      mp.namePend[mp.nameHeal] = true
+    end
+    if tick % 4 ~= 2 then return end
+    for n = 1, 16 do
+      if mp.namePend[n] then
+        mp.namePend[n] = nil
+        local p = mp.pages[n]
+        if p then
+          local s = type(p.short) == "string" and p.short ~= "" and p.short or M.title(p, mp.sends)
+          stream(3, n - 1, 0, (s:gsub("[^\32-\126]", "?"):sub(1, 11)))
+          return
+        end
+      end
+    end
+  end
+  function mp.allNames() for n = 1, 16 do mp.namePend[n] = true end end
   function mp.flush()
     if mp.titlePend and wireCC <= 24 then
       mp.titlePend = nil
@@ -2490,7 +2510,7 @@ do
     mp.map, mp.pages = map, pages
     mp.on = mp.on or next(pages) ~= nil                    -- once a mapping ran, the E16 also has to hear that it is gone
     if not connected then return end
-    if mp.on then mp.sendPages(); stream(1, 0, 0, "") end
+    if mp.on then mp.sendPages(); mp.allNames(); stream(1, 0, 0, "") end
     refresh()
   end
   function mp.poll()                                       -- at load and every 2 s: a new file takes effect by itself
@@ -2665,7 +2685,7 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
           -- updateHyb re-flags (and re-paints) the mirror cells; the native
           -- bindings survive (the page never left VOL A on this side)
           if S.mp.hybMode() then for i = 0, 15 do hyb[i] = nil end end
-          if S.mp.on then S.mp.sendPages() end
+          if S.mp.on then S.mp.sendPages(); S.mp.allNames() end
           refresh()
           sendRecState()
           log("E16 connected, page " .. cur)
@@ -3291,6 +3311,7 @@ function S.HandleTimer()
     end
     if not connected then return end
     if tick % 50 == 0 and S.mp.on then S.mp.sendPages() end
+    if S.mp.on then S.mp.names() end
     if tick % 50 == 0 then cc(15, CCBEAT, 1) end    -- keepalive: resets the E16's "NO MPC" idle alarm; a dead
     -- output port now shows as a permanent NO MPC instead of a healthy-looking
     -- link. On the Q page the only other idle traffic is the 2.5 s heal sweep

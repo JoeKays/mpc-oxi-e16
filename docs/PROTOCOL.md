@@ -83,7 +83,7 @@ All on channel 0 unless noted:
 | --- | --- |
 | 20-22 | bitmap of the mapped pages, 7 bits each; on connect, on every page change and with the 50-tick keepalive |
 | 23 | **page marker**: from here on the data is for page `value + 1`. After a page change the E16 drops everything until this arrives, because what is still on the wire belongs to the page before. No marker for 20 ticks: it sends its CC 99 again |
-| 24, 25, 26 | a text stream: kind (0 page title, 1 new line, 2 update of the line), bytes, checksum `(sum + count) & 127`. The first two bytes are, for a title, 0 and the alignment (0 left, 1 center, 2 right), for a line its encoder and the seconds it stays (0 = stays). In the text byte 1 is the place of the live number and byte 2 a `-`. An empty line = back to the page title |
+| 24, 25, 27, 26 | a text stream: kind (0 page title, 1 new line, 2 update of the line, 3 page picker name: first byte = page - 1; needs a launcher with `page.setPageName`), bytes, their count, checksum `(sum + count) & 127`. The first two bytes are, for a title, 0 and the alignment (0 left, 1 center, 2 right), for a line its encoder and the seconds it stays (0 = stays). In the text byte 1 is the place of the live number and byte 2 a `-`. An empty line = back to the page title |
 | 30 | open page `value + 1` (`gotoPage`) |
 | 16 on channel `k` | **commit of a cell**: applied only if CC 10, 11, 0-3 and 12-14 all arrived before it. Bits 0-1 scale (0 %, 1 dB, 2 pan, 3 no value), 4 white LED, 8 meter, 16 turning does nothing; 64 = dark |
 | 17 on channel `k` | the encoder drives something else now: forget the local value and turn. The MPC ignores its turns for 5 ticks |
