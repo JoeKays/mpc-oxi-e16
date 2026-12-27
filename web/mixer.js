@@ -1,17 +1,16 @@
-// mixer.js -- the mixer page: every channel of the MPC with fader, meter, pan, sends, mute, solo and record arm.
+// mixer.js -- the mixer page: every channel of the MPC with fader, meters, pan, sends, mute, solo, record arm and automation, all at once.
 // The data comes with the live picture (live.js, "mix"), docs/PROTOCOL.md "Mixer" describes it.
 (function () {
   'use strict';
-  const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383, TKEY = 'oxie16-mixer-tab';
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11 };
+  const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
-  const TABS = { volume: 'Volume', pan: 'Pan & Volume', sends: 'Sends' };
+  const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
   const TICKS = [6, 0, -6, -12, -24, -40];                    // dB, as on the fader: 40 log10(position) + 6
   const place = (db) => Math.pow(10, (db - 6) / 40);
   const strips = new Map();                                   // id -> strip
-  let open = false, tab = 'volume', order = '', timer = null, since = 0, builtAt = 0;
-  try { if (TABS[localStorage.getItem(TKEY)]) tab = localStorage.getItem(TKEY); } catch (e) { /* private mode */ }
+  let open = false, order = '', timer = null, since = 0, builtAt = 0;
 
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   function h(tag, props, ...kids) {
@@ -88,24 +87,31 @@
   }
 
   function build(id) {
-    const s = { id, c: {}, b: {}, type: '', u: null, level: 0, peak: 0, peakAt: 0, until: {} };
+    const s = { id, c: {}, b: {}, type: '', until: {}, on: {}, auto: -1, midi: null };
     const but = (what, text, name) => { const b = h('button', { type: 'button', className: 'mx-' + what, title: name }, text); b.addEventListener('click', () => flip(s, what)); s.b[what] = b; s.b[what].label = name; return b; };
-    s.no = h('small', {}); s.name = h('b', {}); s.marks = h('span', { className: 'marks' });
-    s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name, s.marks);
-    if (id < 128) { s.head.type = 'button'; s.head.addEventListener('click', () => Live.mix(OP.select, id, 0)); }
-    s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'));
+    s.no = h('small', {}); s.name = h('b', {});
+    s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name);
+    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC'; s.head.addEventListener('click', () => { for (const x of strips.values()) x.el.classList.toggle('sel', x === s); chosen = performance.now() + 800; Live.mix(OP.select, id, 0); }); }
+    s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
+      s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
+    s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
+    s.mon = h('button', { type: 'button' }); s.route = h('small', {});
+    s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
+    s.midiBox = h('div', { className: 'mx-midi' }, s.mon, s.route);
     s.pos = h('i', {}); s.panText = h('span', {});
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
-    s.cap = h('i', { className: 'cap' }); s.lit = h('i', { className: 'lit' }); s.top = h('i', { className: 'top' });
-    s.lane = h('div', { className: 'lane' }, h('div', { className: 'meter' }, s.lit, s.top), s.cap);
+    s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
+    s.side = [0, 1].map(() => { const lit = h('i', { className: 'lit' }), top = h('i', { className: 'top' }); s.meter.append(h('div', {}, lit, top)); return { lit, top, u: null, level: 0, peak: 0, peakAt: 0 }; });
+    s.lane = h('div', { className: 'lane' }, s.meter, s.cap);
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
     const fader = h('div', { className: 'mx-fader' }, s.lane);
     s.vol = h('div', { className: 'mx-vol' });
     const sends = h('div', { className: 'mx-sends' });
     control(s, 'volume', fader, { vertical: true, size: () => s.lane.clientHeight || 200 });
     control(s, 'pan', pan, { size: () => pan.clientWidth || 80, home: 8192 });
-    SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {})); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
-    s.el = h('section', { className: 'strip' }, s.head, s.keys, pan, fader, s.vol, sends);
+    SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {}));
+      k.title = 'Send ' + (i + 1); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
+    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol);
     return s;
   }
   function flip(s, what) {
@@ -113,13 +119,24 @@
     s.on[what] = on; s.until[what] = performance.now() + 600;
     marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
   }
+  const port = (p) => (p < 0 ? '?' : 'P' + p), channel = (c, none) => (c < 0 ? '?' : c > 15 ? none : String(c + 1));
   function marks(s) {
+    s.midiBox.classList.toggle('none', !s.midi);
+    if (s.midi) {
+      const [m, ip, ic, op, oc] = s.midi;
+      s.mon.textContent = 'Mon ' + (MON[m] || '?'); s.mon.className = m === 0 ? '' : 'on';
+      s.mon.title = 'MIDI monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'MIDI monitor ' + (MON[m] || '') + ' ' + s.title);
+      s.route.textContent = `${port(ip)}:${channel(ic, 'All')} \u2192 ${port(op)}:${channel(oc, '-')}`;
+      s.route.title = `MIDI in: port ${ip}, channel ${channel(ic, 'all')}. MIDI out: port ${op}, channel ${channel(oc, 'none')}`;
+    }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
-    s.marks.replaceChildren(...[['mute', 'M'], ['solo', 'S'], ['arm', '\u25CF']].filter(([w]) => s.on[w]).map(([w, t]) => h('em', { className: 'mx-' + w }, t)));
+    s.a.hidden = s.auto < 0; s.a.className = 'mx-auto a' + s.auto; s.a.textContent = AUTO[s.auto] || '';
+    s.a.setAttribute('aria-label', 'Automation ' + (AUTO[s.auto] || '') + ' ' + s.title);
   }
 
   // ---------------------------------------------------------------- a picture arrived
+  let chosen = 0;                                             // until then our own choice counts, the MPC needs a moment
   function take(mix) {
     const now = performance.now(), ids = mix.ch.map((c) => c[0]).join();
     if (ids !== order) {
@@ -138,9 +155,9 @@
     }
     mix.ch.forEach((d, i) => {
       const s = strips.get(d[0]), sig = d.join('|') + (mix.sel === d[0]);
-      const u = mix.u.substr(i * 2, 2);
-      s.u = u === '--' ? null : parseInt(u, 16);
-      const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t);
+      s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
+      s.meter.classList.toggle('mono', s.side[1].u === null);
+      const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
       if (sig === s.sig && !s.again) return;
       s.sig = sig; s.again = wait;                             // look once more when the hand is off
       const [id, name, color, type] = d, f = d[10];
@@ -153,9 +170,10 @@
       }
       const hex = '#' + (color || 0x8b9196).toString(16).padStart(6, '0');
       if (hex !== s.hex) { s.hex = hex; s.el.style.setProperty('--c', hex); s.el.style.setProperty('--on', bright(color || 0x8b9196) ? '#000' : '#fff'); }
-      s.el.classList.toggle('sel', mix.sel === id && id < 128);
+      if (now >= chosen) s.el.classList.toggle('sel', mix.sel === id && id < 128);
       for (const w in AT) if (s.c[w].ptr === null && now >= s.c[w].until && s.c[w].x !== d[AT[w]]) show(s, w, d[AT[w]]);
-      s.on = s.on || {};
+      if (!(now < s.until.monitor)) s.midi = d[12] || null;
+      if (!(now < s.until.auto)) s.auto = d[11] == null ? -1 : d[11];
       [['mute', 1], ['solo', 2], ['arm', 4]].forEach(([w, bit]) => { if (!(now < s.until[w])) s.on[w] = !!(f & bit); s.b[w].hidden = !(f & bit * 8); });
       for (const w of SENDS) if (d[AT[w]] < 0) s.c[w].el.classList.add('none');
       marks(s);
@@ -169,13 +187,14 @@
     const dt = Math.min(0.1, (now - clock) / 1000); clock = now;
     const live = Live.status === 'on';
     for (const s of strips.values()) {
-      const goal = live && s.u ? place(s.u / 127 * 60 - 60) : 0;
-      const level = goal > s.level ? goal : Math.max(goal, s.level - dt * 0.9);
-      if (level >= s.peak) { s.peak = level; s.peakAt = now; } else if (now - s.peakAt > 1200) s.peak = Math.max(level, s.peak - dt * 0.5);
-      if (level !== s.level || s.shownPeak !== s.peak) {
-        s.level = level; s.shownPeak = s.peak;
-        s.lit.style.transform = `scaleY(${level.toFixed(4)})`;
-        s.top.style.bottom = (s.peak * 100).toFixed(2) + '%'; s.top.style.opacity = s.peak > 0.03 ? 1 : 0;
+      for (const m of s.side) {
+        const goal = live && m.u ? place(m.u / 127 * 60 - 60) : 0;
+        const level = goal > m.level ? goal : Math.max(goal, m.level - dt * 0.9);
+        if (level >= m.peak) { m.peak = level; m.peakAt = now; } else if (now - m.peakAt > 1200) m.peak = Math.max(level, m.peak - dt * 0.5);
+        if (level === m.level && m.shown === m.peak) continue;
+        m.level = level; m.shown = m.peak;
+        m.lit.style.transform = `scaleY(${level.toFixed(4)})`;
+        m.top.style.bottom = (m.peak * 100).toFixed(2) + '%'; m.top.style.opacity = m.peak > 0.03 ? 1 : 0;
       }
     }
     requestAnimationFrame(frame);
@@ -200,11 +219,6 @@
     const id = Math.min(...[...strips.keys()].filter((x) => x >= g)), s = strips.get(id);
     if (s) $('mx-strips').scrollTo({ left: s.el.offsetLeft, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
-  function setTab(t) {
-    tab = t; try { localStorage.setItem(TKEY, t); } catch (e) { /* private mode */ }
-    $('mx-strips').className = 'tab-' + t;
-    [...$('mx-tabs').children].forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-  }
   function note() {
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && !mix && performance.now() - since > 4000;
     const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
@@ -219,14 +233,13 @@
     note();
   }
   function start() {
-    if (!$('mx-tabs').children.length) {
-      $('mx-tabs').append(...Object.entries(TABS).map(([k, t]) => { const b = h('button', { type: 'button' }, t); b.dataset.tab = k; b.addEventListener('click', () => setTab(k)); return b; }));
+    if (!$('mx-groups').children.length) {
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
       let due = null;
       $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }
     open = true; since = clock = performance.now();
-    setTab(tab); note();
+    note();
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
   }

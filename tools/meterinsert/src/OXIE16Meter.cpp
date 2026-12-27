@@ -66,6 +66,7 @@ struct MeterRec
     std::atomic<int64_t> id;      // 0 = free slot; unique id per instance
     std::atomic<int64_t> blocks;  // process() calls; frozen = host-bypassed/suspended
     std::atomic<int64_t> peak;    // max |L/R| sample x1e6 since the last read
+    std::atomic<int64_t> left, right;   // the same for each side
     std::atomic<int64_t> slot;    // track index assigned by the Lua side, -1 = unknown
 };
 
@@ -81,6 +82,8 @@ MeterRec* meter_register()
         {
             r.blocks.store(0, std::memory_order_relaxed);
             r.peak.store(0, std::memory_order_relaxed);
+            r.left.store(0, std::memory_order_relaxed);
+            r.right.store(0, std::memory_order_relaxed);
             r.slot.store(-1, std::memory_order_relaxed);
             g_reg_ok.fetch_add(1);
             return &r;
@@ -178,20 +181,18 @@ public:
         const float* inR = ctx.numInputs > 1 ? ctx.inputs[1] : nullptr;
         const int n = ctx.numFrames;
 
-        // Peak of both channels (one ring per cell; max(L,R) like the ALSA tap).
-        float p = 0.0f;
+        // Peak of each side, and of both together (one ring per cell; max(L,R) like the ALSA tap).
+        float pl = 0.0f, pr = 0.0f;
         if (inL != nullptr)
-            for (int i = 0; i < n; ++i) { float a = inL[i]; if (a < 0.0f) a = -a; if (a > p) p = a; }
+            for (int i = 0; i < n; ++i) { float a = inL[i]; if (a < 0.0f) a = -a; if (a > pl) pl = a; }
         if (inR != nullptr)
-            for (int i = 0; i < n; ++i) { float a = inR[i]; if (a < 0.0f) a = -a; if (a > p) p = a; }
+            for (int i = 0; i < n; ++i) { float a = inR[i]; if (a < 0.0f) a = -a; if (a > pr) pr = a; }
 
         if (m_rec != nullptr)
         {
-            int64_t q = (int64_t)(p * 1.0e6f + 0.5f);
-            if (q < 0) q = 0;
-            int64_t cur = m_rec->peak.load(std::memory_order_relaxed);
-            while (q > cur && !m_rec->peak.compare_exchange_weak(cur, q, std::memory_order_relaxed))
-                ;
+            raise(m_rec->peak, pl > pr ? pl : pr);
+            raise(m_rec->left, pl);
+            raise(m_rec->right, inR != nullptr ? pr : pl);
         }
 
         // Pass-through. In-place (the MPC host contract for effects) means the
@@ -207,6 +208,13 @@ public:
     }
 
 private:
+    static void raise(std::atomic<int64_t>& to, float p)
+    {
+        const int64_t q = (int64_t)(p * 1.0e6f + 0.5f);
+        int64_t cur = to.load(std::memory_order_relaxed);
+        while (q > cur && !to.compare_exchange_weak(cur, q, std::memory_order_relaxed))
+            ;
+    }
     MeterRec* m_rec = nullptr;
     int m_stagedProgram = -1;   // from loadExtraState (UI thread), swapped in reset()
 public:
@@ -370,7 +378,8 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     // 2 + 16*5 int slots:
     //   [0] magic, [1] instance count,
     //   then per instance i: id, blocks, peak (x1e6, max-since-last-read),
-    //   assigned slot (-1 unknown), reserved (0).
+    //   assigned slot (-1 unknown), sides: 1 << 48 | left << 24 | right
+    //   (x1e6, at most 24 bits; older builds: always 0).
     constexpr int kN = 2 + kMaxMeterInstances * 5;
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
@@ -392,6 +401,12 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
         vals[w + 2] = (id != 0) ? g_meter[i].peak.exchange(0, std::memory_order_relaxed) : 0;
         vals[w + 3] = (id != 0) ? g_meter[i].slot.load(std::memory_order_relaxed) : -1;
         vals[w + 4] = 0;
+        if (id != 0)
+        {
+            const int64_t top = (1 << 24) - 1;
+            const int64_t l = g_meter[i].left.exchange(0, std::memory_order_relaxed), r = g_meter[i].right.exchange(0, std::memory_order_relaxed);
+            vals[w + 4] = (int64_t)1 << 48 | (l < top ? l : top) << 24 | (r < top ? r : top);
+        }
         if (id != 0) ++count;
         w += 5;
     }

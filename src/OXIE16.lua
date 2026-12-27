@@ -133,7 +133,7 @@ local meterLoaded, meterPairs = false, nil               -- MASTER METER: lazy-l
 local clipAt = {}                                        -- MASTER METER: tick of the last 0 dBFS clip per device pair (flash arm window)
 local lastFb, fbAt = -1, -1000                           -- MASTER METER: last-sent clip bitmap + its tick (change-triggered, 10-tick heal while clipping)
 -- TRACK METER: group per-slot VU, mute and fader caches under one local to stay below the MPC chunk-local limit.
-local TVU = { tpv = {}, tpc = {}, tclip = {}, tmut = {}, spv = {}, spc = {}, smut = {}, tvol = {}, smvol = {} }
+local TVU = { side = {}, tpv = {}, tpc = {}, tclip = {}, tmut = {}, spv = {}, spc = {}, smut = {}, tvol = {}, smvol = {} }
 local function faderGain(v)                               -- TRACK METER: MPC fader law = the scene text() twin: dB = 40 log10(v) + 6,
 -- so the linear gain is ~ 2*v*v (0 dB at ~71 % fader, +6 dB at the top).
 -- v is the FADER POSITION, not a linear gain -- reading it as a linear gain runs up to 6 dB too quiet (device-verified)
@@ -3270,9 +3270,17 @@ do
     if ok then return getv(p) end
   end
   function X.on() return tick - X.at < 150 end
+  function TVU.sides(id, l, r)
+    local s = TVU.side[id] or { 0, 0 }
+    TVU.side[id] = s
+    s[1], s[2] = math.max(l, s[1] * 0.94), math.max(r, s[2] * 0.94)
+  end
+  local AUTO = { "Off", "Read", "Write" }                  -- the names the MPC itself uses
+  local ROUTE = { "MonitorState", "InputPort", "InputChannel", "OutputPort", "OutputChannel" }
   local function look(id, all)                             -- read one channel; false = there is none
     local o = strip(id)
-    local name, c = o and trim(get(o, "Name")) or "", X.ch[id]
+    local raw = o and get(o, "Name")
+    local name, c = trim(raw), X.ch[id]
     if name == "" then
       if c then X.ch[id], X.sorted = nil, false end
       return false
@@ -3285,7 +3293,22 @@ do
       local ok, col = callm(mpc.tracks, "GetTrackColour", name)
       if not ok or type(col) ~= "number" then col = get(o, "Colour") end
       c.colour = type(col) == "number" and math.floor(col) & 0xFFFFFF or 0
-      c.type = tostring(get(o, "Type") or "")
+      c.type, c.raw, c.auto = tostring(get(o, "Type") or ""), raw, -1
+      if (X.miss or 0) < 8 then                            -- not every firmware may have it
+        local okA, a = callm(mpc.tracks, "GetAutomationFilterType", raw)
+        for i, n in ipairs(AUTO) do if okA and tostring(a) == n then c.auto = i - 1 end end
+        if id < 128 then X.miss = c.auto < 0 and (X.miss or 0) + 1 or -1e9 end
+      end
+      c.midi = nil                                         -- MIDI monitor and routing: tracks that are no audio tracks
+      if id < 128 then
+        local okI, audio = callm(mpc.tracks, "IsTrackAudio", raw)
+        local t = {}
+        for i, n in ipairs(okI and audio == false and ROUTE or {}) do
+          local okR, v = callm(mpc.tracks, "GetTrack" .. n, raw)
+          t[i] = okR and math.type(v) == "integer" and v or -1
+        end
+        if (t[1] or -1) >= 0 then c.midi = t end
+      end
       if #name > 40 then name = name:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
       c.name, c.head = trim(get(o, "Name")), id .. "," .. str(name) .. "," .. c.colour .. "," .. str(c.type:sub(1, 12))
     end
@@ -3297,7 +3320,7 @@ do
     c.mute = m == true or m == 1
     local f = (c.mute and 1 or 0) + ((s == true or s == 1) and 2 or 0) + ((a == true or a == 1) and 4 or 0)
       + (m ~= nil and 8 or 0) + (s ~= nil and 16 or 0) + (a ~= nil and 32 or 0)
-    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "]"
+    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]" or "") .. "]"
     return true
   end
   local function sorted()
@@ -3308,11 +3331,29 @@ do
     end
     return X.order
   end
+  function X.current()
+    local ok, i = pcall(function() return mpc.tracks.currentTrack.Index.value end)
+    return ok and type(i) == "number" and math.floor(i) or -1
+  end
+  function X.probe()                                       -- DIAG, to be removed: what the routing getters mean. Reads only.
+    X.pr = (X.pr or -1) + 1
+    local c = X.ch[X.pr < 14 and X.pr or X.pr == 14 and 128 or -1]
+    if not c then return end
+    local t = {}
+    for _, n in ipairs({ "InputPort", "InputChannel", "OutputPort", "OutputChannel", "MonitorState" }) do
+      local ok, v = callm(mpc.tracks, "GetTrack" .. n, c.raw)
+      t[#t + 1] = n .. "=" .. (ok and tostring(v) or "ERR " .. tostring(v):sub(1, 60))
+    end
+    for i = 0, 4 do
+      local ok, v = callm(mpc.tracks, "GetInsertEnabled", c.raw, i)
+      t[#t + 1] = "ins" .. i .. "=" .. (ok and tostring(v) or "ERR")
+    end
+    log("MIXDIAG " .. c.head .. " auto=" .. c.auto .. " " .. table.concat(t, " "))
+  end
   function X.step()
     if tick % 25 == 1 or X.pop == nil then
       X.pop = popupOpen()
-      local ok, i = pcall(function() return mpc.tracks.currentTrack.Index.value end)
-      X.sel = ok and type(i) == "number" and math.floor(i) or -1
+      X.sel = X.current()
     end
     if X.pop then return end                               -- a window is open on the MPC: hands off (LIMITATIONS L8)
     if not X.done or tick % 2 == 1 then                    -- are there new ones?
@@ -3327,6 +3368,7 @@ do
     end
     local o = sorted()
     if #o == 0 then return end
+    if (X.pr or 0) < 15 and tick % 10 == 0 then X.probe() end
     for _ = 1, 2 do
       X.near = (X.near + 1) % math.max(1, X.count)
       local id = o[X.first + X.near]
@@ -3356,21 +3398,29 @@ do
       callm(o, "Set" .. n, x ~= 0)
       setv(o[n], x ~= 0)
     elseif op == 11 and id < 128 then
-      if callm(mpc.tracks, "SetCurrentTrack", id) then X.sel = id end
+      callm(mpc.tracks, "SetCurrentTrack", X.ch[id].raw)   -- it wants the name; the number is for a firmware that sees it differently
+      if X.current() ~= id then callm(mpc.tracks, "SetCurrentTrack", id) end
+      X.sel = id                                           -- step() looks again
+    elseif op == 12 and X.ch[id].auto >= 0 and AUTO[x + 1] then
+      callm(mpc.tracks, "SetAutomationFilterType", X.ch[id].raw, AUTO[x + 1])
+    elseif op == 13 and X.ch[id].midi and x < 4 then       -- 0 off, 1 in, 2 auto, 3 merge
+      callm(mpc.tracks, "SetTrackMonitorState", X.ch[id].raw, x)
     end
-    look(id)
+    look(id, op > 11)
   end
-  function X.json()                                        -- u = the meters, two hex digits each, -60..0 dBFS after the fader
+  function X.json()                                        -- u = the meters, left and right, two hex digits each, -60..0 dBFS after the fader
     local ch, u = {}, {}
+    local function hex(lv) return lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--" end
     for i, id in ipairs(sorted()) do
       local c = X.ch[id]
-      local lv
-      if id < 140 then
-        if id < 128 then lv = TVU.tpv[id] else lv = TVU.spv[id - 128] end
-        if lv then lv = c.mute and 0 or lv * faderGain(math.max(0, c.v[1]) / FULL) end
-      else lv = pv[id - 140] end
-      ch[i] = c.json
-      u[i] = lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--"
+      local s, l, r = TVU.side[id]
+      if id < 128 then l = TVU.tpv[id] elseif id < 140 then l = TVU.spv[id - 128] else l = pv[id - 140] end
+      if l and s then l, r = s[1], s[2] end
+      if l and id < 140 then                               -- the insert hears the channel before fader and pan
+        local g, pan = c.mute and 0 or faderGain(math.max(0, c.v[1]) / FULL), c.v[2] < 0 and 0.5 or c.v[2] / FULL
+        l, r = l * g * (r and math.min(1, 2 - 2 * pan) or 1), r and r * g * math.min(1, 2 * pan)
+      end
+      ch[i], u[i] = c.json, hex(l) .. hex(r)
     end
     return string.format(',"mix":{"pop":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s"}', tostring(X.pop == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u))
   end
@@ -3815,6 +3865,8 @@ function S.HandleTimer()
       if ok and type(f) == "function" then
         meterPairs = f
         log("meter: getPairs loaded")
+        local ok2, f2 = pcall(package.loadlib, "/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getLevels")
+        TVU.main = ok2 and type(f2) == "function" and f2 or nil
       elseif ok then
         log("meter: getPairs export missing: " .. tostring(f))
       else
@@ -3837,6 +3889,10 @@ function S.HandleTimer()
             local x = (type(p[i + 1]) == "number" and p[i + 1] or 0) / 1e6
             pv[i] = math.max(fresh and x or 0, (pv[i] or 0) * 0.94)
             if fresh and x >= CFG.clipAt then clipAt[i] = tick end  -- 0 dBFS on the pair: arm the clip flash
+          end
+          if TVU.main and S.web.mix.on() then                -- left and right of Out 1/2, only the mixer of the web page shows them
+            local l, r = TVU.main(0, 0, 0, 0, 0)
+            if type(l) == "number" and type(r) == "number" then TVU.sides(140, fresh and l / 1e6 or 0, fresh and r / 1e6 or 0) end
           end
           -- VU sends skip the 25-tick resync bursts (32 value CCs + names):
           -- the E16's midi-in drops burst tails, VU can wait one tick
@@ -4031,6 +4087,11 @@ function S.HandleTimer()
             T.ids[id] = true
             msMap[slot] = true
             local x = (db > 0) and pk or 0
+            local lr = p[7 + i * 5]                          -- both sides, plugins before v1.8.0 have 0 here
+            if slot >= 0 and type(lr) == "number" and lr > 0 then
+              lr = math.floor(lr)
+              TVU.sides(slot, db > 0 and (lr >> 24 & 0xFFFFFF) / 1e6 or 0, db > 0 and (lr & 0xFFFFFF) / 1e6 or 0)
+            end
             if slot >= 0 and slot <= 127 then            -- mapped pages reach past track 16
               TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
               local fv = TVU.tvol[slot]

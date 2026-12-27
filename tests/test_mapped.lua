@@ -369,17 +369,35 @@ H.test("turning and pressing in the live view reaches the MPC and the E16", func
 end)
 
 H.test("the mixer of the web page: all channels, with and without an E16", function()
-  local pic, todo
+  local pic, todo, sides
+  local blocks = 0
   local function lib(_, sym)
+    if sym == "oxie16_meter_read" then return function()
+      blocks = blocks + 1
+      local v = { 0x4F584D31, 1, sides and 7 or 0, blocks, 1000000, sides and 4 or -1, sides or 0 }
+      for i = 8, 242 do v[i] = (i - 3) % 5 == 3 and -1 or 0 end
+      return table.unpack(v, 1, 242)
+    end end
     if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
     if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
   end
   for _, gone in ipairs({ false, true }) do
+    sides = nil
     local w = pair({ ntracks = 20, lib = lib, default = true })
     local m, E = w.m, w.m.env.mpc
     for i = 0, 19 do m.tracks[i].RecArm = { value = false } end
     E.tracks.currentTrack = { Index = { value = 2 } }
-    E.tracks.SetCurrentTrack = function(i) E.tracks.currentTrack.Index.value = i return true end
+    E.tracks.SetCurrentTrack = function(n)                 -- like the MPC: the name counts
+      for i = 0, 20 do local t = m.tracks[i]; if t and t.Name.value == n then E.tracks.currentTrack.Index.value = i return end end
+      error("no such track")
+    end
+    local auto, mon = {}, {}
+    E.tracks.IsTrackAudio = function(n) assert(type(n) == "string"); return n == "Track 6" end
+    for n, v in pairs({ InputPort = 2, InputChannel = 16, OutputPort = 0, OutputChannel = 4 }) do E.tracks["GetTrack" .. n] = function(t) assert(type(t) == "string"); return v end end
+    E.tracks.GetTrackMonitorState = function(n) assert(type(n) == "string"); return mon[n] or 2 end
+    E.tracks.SetTrackMonitorState = function(n, v) assert(type(n) == "string" and math.type(v) == "integer"); mon[n] = v end
+    E.tracks.GetAutomationFilterType = function(n) assert(type(n) == "string"); if n:match("^Out") then error("does not exist") end return auto[n] or "Read" end
+    E.tracks.SetAutomationFilterType = function(n, v) assert(v == "Off" or v == "Read" or v == "Write"); auto[n] = v end
     local function run(n) if gone then for _ = 1, n do w.S.HandleTimer() end else w.ticks(n) end end
     local function make(...)
       local b = ("\0"):rep(48)
@@ -387,12 +405,12 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       todo = b
     end
     local function go(n, ...) make({ 1, 0, 8 }, ...); run(n) end
-    local function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(2 * i - 1, 2 * i) end end end
+    local function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(4 * i - 3, 4 * i) end end end
     run(400); H.eq(w.S.web.mix.done, nil, "nobody asked: nothing is read"); H.eq(pic.mix, nil)
     go(100); go(60)
     H.eq(#pic.mix.ch, 20 + 8 + 4 + 16, "every channel once"); H.eq(pic.mix.done, true); H.eq(pic.mix.sel, 2, "the selected one")
     local ids = {}; for _, c in ipairs(pic.mix.ch) do ids[#ids + 1] = c[1] end
-    H.eq(table.concat(ids, " ", 19, 22), "18 19 128 129", "in order"); H.eq(#pic.mix.u, 96, "a meter each")
+    H.eq(table.concat(ids, " ", 19, 22), "18 19 128 129", "in order"); H.eq(#pic.mix.u, 192, "two meters each"); H.eq(select(2, ch(4)), "----", "no insert, no meter")
     H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
     H.eq(ch(136)[7], -1, "a return has no sends"); H.eq(ch(140)[2], "Out 1/2")
     go(4, { 2, 4, 4000 }, { 3, 4, 0 }, { 6, 4, 16383 })
@@ -400,8 +418,16 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     run(4); H.eq(ch(4)[5], 4000, "the picture follows at once")
     go(8, { 8, 4, 1 }, { 9, 4, 1 }, { 10, 4, 1 }); H.eq(m.tracks[4].Mute.value and m.tracks[4].Solo.value and m.tracks[4].RecArm.value, true, "mute, solo, arm"); H.eq(ch(4)[11], 63)
     go(8, { 8, 4, 0 }, { 9, 4, 0 }, { 10, 4, 0 }); H.eq(ch(4)[11], 56, "and off")
-    go(8, { 11, 7, 0 }, { 2, 155, 0 }, { 2, 130, 16383 }); H.eq(pic.mix.sel, 7, "select a track"); H.eq(m.masters[27].Volume.value, 0, "the last output"); H.eq(m.masters[2].Volume.value, 1, "a submix")
+    go(8, { 11, 7, 0 }, { 2, 155, 0 }, { 2, 130, 16383 }); H.eq(pic.mix.sel, 7, "select a track"); go(60); H.eq(pic.mix.sel, 7, "the MPC says so too"); H.eq(m.masters[27].Volume.value, 0, "the last output"); H.eq(m.masters[2].Volume.value, 1, "a submix")
     go(8, { 4, 136, 5000 }, { 2, 60, 5000 }, { 10, 140, 1 }); H.eq(m.masters[8].Send1, nil, "nothing is invented")
+    H.eq(ch(4)[12], 1, "automation: read"); H.eq(ch(140)[12], -1, "an output has none"); H.eq(table.concat(ch(4)[13], " "), "2 2 16 0 4", "MIDI monitor and routing"); H.eq(ch(5)[13], nil, "not on an audio track"); H.eq(ch(128)[13], nil); go(8, { 13, 4, 3 }, { 13, 5, 1 }, { 13, 6, 4 }); H.eq(ch(4)[13][1], 3, "merge"); H.eq(mon["Track 6"] or mon["Track 7"], nil, "nonsense does nothing"); go(8, { 12, 4, 2 }); H.eq(auto["Track 5"], "Write"); H.eq(ch(4)[12], 2, "write"); go(8, { 12, 4, 0 }, { 12, 140, 2 }, { 12, 5, 3 }); H.eq(ch(4)[12], 0, "off"); H.eq(auto["Track 6"], nil, "nonsense does nothing")
+    -- the meters: left and right from the insert, before fader and pan; an older plugin gives one
+    sides = 1 << 48 | 1000000 << 24 | 100000
+    m.tracks[4].Volume.value, m.tracks[4].Pan.value = 10 ^ (-6 / 40), 0.5
+    go(90); H.eq(select(2, ch(4)), "7f55", "left 0 dB, right -20 dB")
+    m.tracks[4].Pan.value = 0; go(100); go(100); H.eq(select(2, ch(4)), "7f00", "panned to the left"); m.tracks[4].Pan.value = 0.5
+    m.tracks[4].Mute.value = true; go(20); H.eq(select(2, ch(4)), "0000", "muted"); m.tracks[4].Mute.value = false
+    sides = 0; m.tracks[4].Volume.value = 4000 / 16383
     m.tracks[3].Volume.value = 0.25; go(20); H.eq(ch(3)[5], 4096, "moved on the MPC, on the screen here: soon")
     m.tracks[17].Volume.value = 0.25; go(110); H.eq(ch(17)[5], 4096, "elsewhere: a bit later")
     m.tracks[20] = MM.track("New", 0.5, 1); m.tracks[1].Name.value = "Renamed \"x\""; go(140); H.eq(ch(20)[2], "New", "a new track"); H.eq(ch(1)[2], "Renamed \"x\"", "a new name")

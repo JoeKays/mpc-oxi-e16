@@ -135,6 +135,8 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 2, 3, 4-7 | volume, pan, sends 1-4, 0-16383 |
 | 8, 9, 10 | mute, solo, record arm, 0 or 1 |
 | 11 | select this track on the MPC |
+| 12 | automation: 0 off, 1 read, 2 write |
+| 13 | MIDI monitor: 0 off, 1 in, 2 auto, 3 merge |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
 
@@ -142,8 +144,8 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | --- | --- |
 | `pop` | a window is open on the MPC: nothing is read or changed |
 | `done`, `sel` | all channels were looked for once; the selected track, -1 = not known |
-| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags]`, -1 = does not exist. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
-| `u` | the meters in the order of `ch`, two hex digits each, 0-127 for -60 to 0 dBFS after the fader, `--` = none |
+| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks that are no audio tracks have one more: `[MIDI monitor, input port, input channel, output port, output channel]`, channels 0-15, 16 = all or none. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
+| `u` | the meters in the order of `ch`, left and right, two hex digits each, 0-127 for -60 to 0 dBFS after fader and pan. `--` = none; only the right one `--` = one bar for both |
 
 Reading is spread out: per tick at most a few channels, those on the screen first.
 
