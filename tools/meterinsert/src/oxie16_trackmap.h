@@ -28,6 +28,10 @@
 //   Sets the output of the track of that page (output 1-24) with the function of the MPC that its own screen uses.
 //   The audio thread does it a moment later, cmd 11 shows it then. page -1 only asks whether that is possible.
 //   status 1 sent / possible, 0 the function looks different in this firmware, -1 not the main thread, -2 another track.
+// Lua: oxie16_meter_vst(13, page, input, nameHash1, nameHash2): the same for the input of an audio track
+//   Input: first the stereo pairs, then the single channels; hardware inputs first, then USB. cmd 12 with page -1 also
+//   returns the number of hardware and USB input channels (0 = unknown, then inputs cannot be set). cmd 11 returns the
+//   input in bits 16 and up of the output, plus 1; 0 = no audio track.
 //   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
@@ -244,10 +248,10 @@ inline uint64_t allocSize(uint64_t obj)
 }
 
 // Track: name and pointers sit in a secondary base, so all its vtables count (readName filters)
-inline std::vector<uint64_t> vtTrack, vtInserts;
+inline std::vector<uint64_t> vtTrack, vtInserts, vtChannels;
 
 // one pass over the heap collects all Track and Inserts objects; after readRegions()
-inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& inserts)
+inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& inserts, std::vector<uint64_t>* channels = nullptr)
 {
     void* mem = mmap(nullptr, kChunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem != MAP_FAILED)
@@ -255,6 +259,7 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
         unsigned char* buf = (unsigned char*)mem;
         if (vtTrack.empty()) vtTrack = findVtables("5Track", buf);
         if (vtInserts.empty()) vtInserts = findVtables("7Inserts", buf);
+        if (channels && vtChannels.empty()) vtChannels = findVtables("22MpcAudioIOChannelTypes", buf);
         const uint64_t own = (uint64_t)(uintptr_t)mem;
         if (!vtTrack.empty() && !vtInserts.empty())
             for (const Region& r : regions())
@@ -270,11 +275,14 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
                         if (w < 0x10000) continue;
                         const uint64_t at = base + o;   // not our own copies of the vtable values
                         if (at - (uint64_t)(uintptr_t)vtTrack.data() < vtTrack.size() * 8
-                            || at - (uint64_t)(uintptr_t)vtInserts.data() < vtInserts.size() * 8) continue;
+                            || at - (uint64_t)(uintptr_t)vtInserts.data() < vtInserts.size() * 8
+                            || at - (uint64_t)(uintptr_t)vtChannels.data() < vtChannels.size() * 8) continue;
                         if (std::find(vtTrack.begin(), vtTrack.end(), w) != vtTrack.end())
                         { if (tracks.size() < 4096) tracks.push_back(at); }
                         else if (std::find(vtInserts.begin(), vtInserts.end(), w) != vtInserts.end())
                         { if (inserts.size() < 4096) inserts.push_back(at); }
+                        else if (channels && std::find(vtChannels.begin(), vtChannels.end(), w) != vtChannels.end())
+                        { if (channels->size() < 16) channels->push_back(at); }
                     }
                 });
             }
@@ -411,11 +419,59 @@ inline bool readRoute(uint64_t prog, int64_t& out)
     return true;
 }
 
+// The input channels: hardware first (a fixed number per device), then USB (24, or 8 by a setting of the MPC).
+// MpcAudioIOChannelTypes: size_t USB channels at +0x50, bool at +0x60: the inputs are those of the MPC itself.
+inline int hardwareInputs(const char* product)
+{
+    static const struct { const char* code; int n; } known[] = { { "ACVG", 2 }, { "ACVC", 4 }, { "ACVA3", 2 }, { "ACVR2", 2 }, { "ADA2S", 2 } };
+    for (const auto& k : known) if (!strcmp(product, k.code)) return k.n;       // Live III, XL, One, Key 37, Force
+    return 0;
+}
+
+inline int g_hardware = -1;                             // -1 = not looked at yet
+inline int64_t scannedUsb = 0, g_usb = 0;
+
+inline int64_t usbInputs(const std::vector<uint64_t>& channels)
+{
+    int64_t n = 0;
+    for (const uint64_t c : channels)
+    {
+        uint8_t own = 0;
+        const uint64_t usb = peek(c + 0x50);
+        if (!vstPeek(&own, (const void*)(uintptr_t)(c + 0x60), 1) || own != 1 || usb > 64 || (usb & 1)) continue;
+        if (n && n != (int64_t)usb) return 0;
+        n = (int64_t)usb;
+    }
+    return n;
+}
+
+inline bool isInput(int64_t raw)
+{
+    const int64_t pairs = (g_hardware + g_usb) / 2, first = pairs == 14 ? 16 : pairs;       // the MPC leaves a gap there
+    return g_hardware > 0 && g_usb > 0 && raw >= 0 && (raw < pairs || (raw >= first && raw < first + 2 * pairs));
+}
+
+inline bool isAudioProgram(uint64_t prog)
+{
+    const uint64_t vt = peek(prog), ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
+    char name[15] = {};
+    return np && vstPeek(name, (const void*)(uintptr_t)np, sizeof name) && !memcmp(name, "12AudioProgram", 15);
+}
+
+constexpr uint64_t kAudioProgramInput = 0x3f0c;
+
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
     readRegions();
-    std::vector<uint64_t> tracks, inserts;
-    findObjects(tracks, inserts);
+    std::vector<uint64_t> tracks, inserts, channels;
+    findObjects(tracks, inserts, &channels);
+    scannedUsb = usbInputs(channels);
+    if (g_hardware < 0)
+    {
+        char code[16] = {};
+        if (FILE* f = fopen("/sys/firmware/devicetree/base/inmusic,product-code", "r")) { if (!fgets(code, sizeof code, f)) code[0] = 0; fclose(f); }
+        g_hardware = hardwareInputs(code);
+    }
     rows.clear();
     std::string name;
     int64_t out = 0;
@@ -430,7 +486,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
 // It is a virtual function, so the object itself says where it is. Before the first call its code has to look as
 // expected; offsets in calls and page addresses are masked out. Seen in MPC 3.10.0.49 at 0x2c7a804.
 constexpr uint64_t kSetParameterSlot = 0x50;
-constexpr uint32_t kMixer = 0x101, kAudioRoute = 0x145;
+constexpr uint32_t kMixer = 0x101, kAudioRoute = 0x145, kAudioInput = 0x48a;       // the input: audio tracks only
 constexpr uint32_t kSetter[96] = {
     0xd503233f, 0xd10483ff, 0xb0028b43, 0xf9467863, 0xa90d7bfd, 0x910343fd, 0xa90e53f3, 0x2a0203f3,
     0xaa0003f4, 0xa90f5bf5, 0x2a0103f5, 0xf9400062, 0xf90067e2, 0xd2800002, 0x7110967f, 0x540002ec,
@@ -548,6 +604,7 @@ inline void readRoutes(int page, int64_t* vals)
             return;
         }
         g_routes.swap(scannedRoutes);
+        g_usb = scannedUsb;
         routeState.store(0);
     }
     vals[0] = (int64_t)g_routes.size();
@@ -560,10 +617,13 @@ inline void readRoutes(int page, int64_t* vals)
     if (!s[0] || strnlen(s, 128) >= 128 || !readRoute(programOf(r.track), vals[1])) return;
     hashes(s, vals);
     vals[4] = 1;
+    uint32_t in = 0;
+    const uint64_t prog = programOf(r.track);
+    if (isAudioProgram(prog) && vstPeek(&in, (const void*)(uintptr_t)(prog + kAudioProgramInput), 4) && in < 200) vals[1] |= (int64_t)(in + 1) << 16;
 }
 
-// vals in: 12, page, output, hash1, hash2; out: status
-inline void writeRoute(int page, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
+// vals in: 12 or 13, page, output or input, hash1, hash2; out: status
+inline void writeRoute(int page, bool input, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
 {
     int64_t now[5] = {};
     for (int i = 0; i < 5; ++i) vals[i] = 0;
@@ -571,16 +631,17 @@ inline void writeRoute(int page, int64_t code, int64_t h1, int64_t h2, int64_t* 
     if (page < 0)
     {
         for (const RouteTrack& r : g_routes)
-            if (peek(r.track) == r.vt && setterOf(programOf(r.track))) { vals[0] = 1; return; }
+            if (peek(r.track) == r.vt && setterOf(programOf(r.track))) { vals[0] = 1; vals[1] = g_hardware > 0 ? g_hardware : 0; vals[2] = g_usb; return; }
         return;
     }
     vals[0] = -2;
-    if (code < 1 || code > 24) return;
+    if (input ? !isInput(code) : code < 1 || code > 24) return;
     readRoutes(page, now);
     if (now[4] != 1 || now[2] != h1 || now[3] != h2) return;
     const uint64_t prog = programOf(g_routes[page].track), set = setterOf(prog);
+    if (input && !isAudioProgram(prog)) return;
     vals[0] = set ? 1 : 0;
-    if (set) ((void (*)(void*, uint32_t, uint32_t, float))(uintptr_t)set)((void*)(uintptr_t)prog, kMixer, kAudioRoute, (float)code);
+    if (set) ((void (*)(void*, uint32_t, uint32_t, float))(uintptr_t)set)((void*)(uintptr_t)prog, kMixer, input ? kAudioInput : kAudioRoute, (float)code);
 }
 
 // vals: rows, id, hash1, hash2, valid
@@ -646,12 +707,12 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 12 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd == 12)
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 13 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd >= 12)
     {
         int64_t code = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &code) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        trackmap::writeRoute((int)page, code, h1, h2, vals);
+        trackmap::writeRoute((int)page, cmd == 13, code, h1, h2, vals);
     }
     else if (cmd == 11) trackmap::readRoutes((int)page, vals);
     else trackmap::read((int)page, vals);

@@ -376,13 +376,13 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
-  local wrote
+  local wrote, deaf
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
     if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
-      if cmd == 12 then
-        if page < 0 then return 1, 0, 0, 0, 0 end
-        wrote = { page, x, h1, h2 }; routes[page + 1][2] = x
+      if cmd == 12 or cmd == 13 then
+        if page < 0 then return 1, 2, 24, 0, 0 end
+        wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
         return 1, x, 0, 0, 0
       end
       if cmd ~= 11 then return 0, 0, 0, 0, 0 end
@@ -395,7 +395,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       if not r or not r[1] then return #routes, 0, 0, 0, 0 end
       local a, b = 2166136261, 5381
       for i = 1, #r[1] do local c = r[1]:byte(i); a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff end
-      return #routes, r[2], a, b, 1
+      return #routes, r[2] | (r[3] and r[3] + 1 or 0) << 16, a, b, 1
     end end
     if sym == "oxie16_meter_read" then return function()
       blocks = blocks + 1
@@ -496,6 +496,11 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       routes[1][2] = 10; run(400); H.eq(ch(0)[14], 10, "a new output shows"); H.eq(scans, n, "without a scan")
       H.eq(pic.mix.out, 1, "they can be set")
       go(8, { 25, 0, 3 }); run(200); H.eq(wrote[1] .. " " .. wrote[2], "0 3"); H.eq(math.type(wrote[3]) .. math.type(wrote[4]), "integerinteger"); H.eq(ch(0)[14], 3, "Sub 3")
+      H.eq(pic.mix["in"][1] .. " " .. pic.mix["in"][2], "2 24"); H.eq(ch(0)[15], nil, "no audio track: no input")
+      wrote = nil; go(8, { 26, 0, 3 }); H.eq(wrote, nil, "and none to be set")
+      routes[1][3] = 0; run(400); H.eq(ch(0)[15], 0, "Input 1,2"); H.eq(ch(0)[14], 3, "the output is still there")
+      go(8, { 26, 0, 13 }); H.eq(ch(0)[15], 13, "at once"); run(400); H.eq(wrote[2], 13); H.eq(ch(0)[15], 13, "Input 1"); H.eq(ch(0)[14], 3)
+      deaf = true; go(8, { 26, 0, 5 }); run(800); H.eq(ch(0)[15], 13, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the input of Track 1."); deaf = nil
       wrote = nil
       go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); H.eq(wrote, nil, "only what there is")
       routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")

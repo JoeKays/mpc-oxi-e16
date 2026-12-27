@@ -42,6 +42,9 @@ struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEf
 #define V(n) virtual void v##n() {}                      // the destructor takes two places, setParameter is at +0x50
 struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
+struct AudioProgram : Program { char more[0x3f0c - sizeof(Program)] = {}; uint32_t input = 0; char end[64] = {}; };
+static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
+struct MpcAudioIOChannelTypes { virtual ~MpcAudioIOChannelTypes() {} char pad[0x48] = {}; uint64_t usb = 24, device = 0; bool in = true, out = true; };
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackHead { virtual ~TrackHead() {} char pad[0x810] = {}; };
@@ -97,6 +100,7 @@ static int g_sets = 0;
 void Program::setParameter(uint32_t component, uint32_t parameter, float value)
 {
     const int x = (int)value;
+    if (parameter == 0x48a) { static_cast<AudioProgram*>(this)->input = (uint32_t)x; ++g_sets; return; }
     if (component != 0x101 || parameter != 0x145) { printf("wrong parameter\n"); _exit(1); }
     dest = x < 9 ? 1 : 2; sub = x < 9 ? x - 1 : x - 9; bits = 3; ++g_sets;
 }
@@ -161,6 +165,24 @@ int main()
     if (v[0] != -2 || g_sets != 5) { printf("set out of range\n"); return 1; }
     std::thread([&] { call(-1, v, 12); }).join();
     if (v[0] != -1) { printf("allowed on another thread\n"); return 1; }
+    // cmd 13: the input of an audio track
+    AudioProgram* audio = new AudioProgram; audio->input = 3; plain->x->owner = audio;
+    static MpcAudioIOChannelTypes* volatile io = new MpcAudioIOChannelTypes; (void)io;
+    trackmap::g_hardware = 2;
+    routes(n);
+    call(-1, v, 12); if (v[0] != 1 && v[0] != 0) { printf("inputs: status %lld\n", (long long)v[0]); return 1; }
+    trackmap::g_setter = (*(uint64_t**)audio)[10];
+    call(-1, v, 12); if (v[0] != 1 || v[1] != 2 || v[2] != 24) { printf("inputs: %lld + %lld\n", (long long)v[1], (long long)v[2]); return 1; }
+    if (out("Renamed") >> 16 != 4 || out("Drum Track") >> 16) { printf("input is %lld\n", (long long)(out("Renamed") >> 16)); return 1; }
+    int drumPage = -1;
+    for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Renamed")) page = p; if (rowIs(v, "Drum Track")) drumPage = p; }
+    for (const int64_t raw : { 0, 12, 13, 38 }) { call(page, v, 13, raw, h1, h2); if (v[0] != 1 || (out("Renamed") >> 16) - 1 != raw) { printf("input %lld failed\n", (long long)raw); return 1; } }
+    const int sets = g_sets;
+    for (const int64_t raw : { -1, 39 }) { call(page, v, 13, raw, h1, h2); if (v[0] != -2) { printf("input out of range\n"); return 1; } }
+    call(drumPage, v, 11); { const int64_t a = v[2], b = v[3]; call(drumPage, v, 13, 1, a, b); }
+    if (v[0] != -2 || g_sets != sets) { printf("input of a drum track\n"); return 1; }
+    trackmap::g_hardware = 4; if (trackmap::isInput(14) || !trackmap::isInput(13) || !trackmap::isInput(16) || !trackmap::isInput(43) || trackmap::isInput(44)) { printf("14 pairs\n"); return 1; }
+    if (trackmap::hardwareInputs("ACVG") != 2 || trackmap::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

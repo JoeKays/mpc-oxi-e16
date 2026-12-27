@@ -33,6 +33,8 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   one FLAC file per channel. New inserts are on. The button is solid red and locked while stems record. On the MPC it is the
   switch `Arm Track` on the page of the plugin, saved with the project. `Record Stems` next to it starts and stops the recorder
   for all armed channels, no matter in which insert you press it.
+- **Audio in** (audio tracks): the input the track records from, by list or with `-` and `+`: first the stereo pairs, then
+  the single channels. It works like the output, on the MPC Live III, XL, One (2025), Key 37 (2025) and Force (2025).
 - **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it you choose
   the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
 
