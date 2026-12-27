@@ -137,6 +137,8 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 11 | select this track on the MPC |
 | 12 | automation: 0 off, 1 read, 2 write |
 | 13 | MIDI monitor: 0 off, 1 in, 2 auto, 3 merge |
+| 15, 16 | MIDI input channel (0 = all, 1-16), MIDI output channel (0-15, 16 = off) |
+| 17, 18, 19 | a MIDI port: bits 0-13, bits 14-27, then bits 28-31 plus 16 for the output port; 19 sets it |
 | 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off. Works with a window open too |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
@@ -146,7 +148,7 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | `pop` | a window is open on the MPC: nothing is read or changed |
 | `play`, `rec`, `dub` | the sequencer runs; record is on; overdub is on |
 | `done`, `sel` | all channels were looked for once; the selected track, -1 = not known |
-| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks that are no audio tracks have one more: `[MIDI monitor, input port, input channel, output port, output channel]`, `null` = not known. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC`, `F5` and `F4` none, `F6` DIN, `FB` DAW; any other number is a hash of the name of a connected device. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
+| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks that are no audio tracks have one more: `[MIDI monitor, input port, input channel, output port, output channel]`, `null` = not known. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC`, `F5` and `F4` none, `F6` DIN, `FB` DAW; any other number is a hash of the name of a connected device; `/api/ports` lists them as `{"in":{"<number>":"<name>"},"out":{...}}`. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
 | `u` | the meters in the order of `ch`, left and right, two hex digits each, 0-127 for -60 to 0 dBFS after fader and pan. `--` = none; only the right one `--` = one bar for both |
 
 Reading is spread out: per tick at most a few channels, those on the screen first.

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -95,9 +95,10 @@
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
     s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
-    s.mon = h('button', { type: 'button' }); s.route = h('div', {});
+    s.mon = h('button', { type: 'button' }); s.f = {};
     s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
-    s.midiBox = h('div', { className: 'mx-midi' }, h('small', {}, 'Monitor'), s.mon, s.route);
+    s.midiBox = h('div', { className: 'mx-midi' }, h('small', {}, 'Monitor'), s.mon, h('small', {}, 'MIDI In'), field(s, 'ip', 1, 'MIDI input'), field(s, 'ic', 2, 'MIDI input channel'));
+    s.outBox = h('div', { className: 'mx-midi mx-out' }, h('small', {}, 'MIDI Out'), field(s, 'op', 3, 'MIDI output'), field(s, 'oc', 4, 'MIDI output channel'));
     s.pos = h('i', {}); s.panText = h('span', {});
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
     s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
@@ -111,6 +112,7 @@
     control(s, 'pan', pan, { size: () => pan.clientWidth || 80, home: 8192 });
     SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {}));
       k.title = 'Send ' + (i + 1); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
+    sends.append(s.outBox);
     s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol);
     return s;
   }
@@ -120,19 +122,52 @@
     marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
   }
   // the MPC's fixed numbers for its own ports; every other number is made from the name of a connected device
-  const PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All Ports', 0x7ffffffc: '<none>', 0x7ffffff6: 'DIN', 0x7ffffff5: '<none>', 0x7ffffffb: 'DAW', 0x7ffffff4: '<none>' };
-  const port = (p) => (p == null ? '?' : PORTS[p] || 'USB');
-  const input = (c) => (c == null ? '?' : c ? String(c) : 'All'), output = (c) => (c == null ? '?' : c > 15 ? 'off' : String(c + 1));   // counted differently
+  const NONE = 0x7ffffff4, PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All Ports', 0x7ffffffc: '<none>', 0x7ffffffb: 'DAW', 0x7ffffffa: 'Pads', 0x7ffffff9: 'Keyboard', 0x7ffffff6: 'DIN', 0x7ffffff5: '<none>', [NONE]: '<none>' };
+  let known = { in: {}, out: {} }, asked = -1e9;                 // the ports of the connected devices, from the server
+  const short = (t) => t.replace(/ MIDI 1$/, '');
+  const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const devices = (o) => Object.entries(o).map(([k, t]) => [+k, short(t)]);
+  const LIST = {
+    ip: () => [[0x7ffffffd, 'All Ports'], [0x7ffffffc, '<none>'], [0x7ffffff6, 'DIN'], ...devices(known.in)],
+    ic: () => range(17, (i) => [i, i ? 'Ch ' + i : 'All']),
+    op: () => [[NONE, '<none>'], ...devices(known.out)],
+    oc: () => range(16, (i) => [i, 'Ch ' + (i + 1)]),
+  };
+  async function askPorts() {
+    if (performance.now() - asked < 5000) return;
+    asked = performance.now();
+    const p = await Live.ports();
+    if (p && p.in && p.out && JSON.stringify(p) !== JSON.stringify(known)) { known = p; for (const s of strips.values()) if (s.title) marks(s); }
+  }
+  function field(s, key, at, name) {                          // one choice of the routing, a list of the browser
+    const e = h('select', { title: name, ariaLabel: name });
+    e.addEventListener('change', () => {
+      const x = +e.value, u = x >>> 0;
+      s.midi = s.midi.slice(); s.midi[at] = x; s.until.monitor = performance.now() + 1500;
+      if (key === 'ic' || key === 'oc') Live.mix(key === 'ic' ? OP.inCh : OP.outCh, s.id, x);
+      else { Live.mix(OP.low, s.id, u & 16383); Live.mix(OP.mid, s.id, u >>> 14 & 16383); Live.mix(OP.high, s.id, u >>> 28 | (key === 'op' ? 16 : 0)); }
+      e.blur();
+    });
+    s.f[key] = { e, at, was: '' };
+    return e;
+  }
+  function choices(s) {
+    for (const [key, f] of Object.entries(s.f)) {
+      const x = s.midi[f.at], list = LIST[key]();
+      if (x != null && !list.some(([v]) => v === x)) list.push([x, key === 'oc' ? 'off' : key === 'ic' ? '?' : PORTS[x] || 'not connected']);
+      const sig = JSON.stringify(list);
+      if (document.activeElement === f.e) continue;           // the list is open
+      if (sig !== f.was) { f.was = sig; f.e.replaceChildren(...list.map(([v, t]) => h('option', { value: String(v) }, t))); }
+      f.e.value = String(x);
+    }
+  }
   function marks(s) {
-    s.midiBox.classList.toggle('none', !s.midi);
+    s.midiBox.classList.toggle('none', !s.midi); s.outBox.hidden = !s.midi || !midi(s);
     if (s.midi) {
-      const [m, ip, ic, op, oc] = s.midi;
+      const m = s.midi[0];
       s.mon.textContent = MON[m] || '?'; s.mon.className = m === 0 ? '' : 'on';
       s.mon.title = 'MIDI monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'MIDI monitor ' + (MON[m] || '') + ' ' + s.title);
-      const line = (t) => h('span', {}, t), send = !midi(s);     // the names of the I/O page of the MPC
-      s.route.replaceChildren(h('small', {}, 'MIDI In'), line(port(ip)), line(input(ic)), h('small', {}, send ? 'Send To' : 'MIDI Out'),
-        line(send ? (PORTS[op] || (op == null ? '?' : '#' + op)) : port(op) + ' ' + output(oc)));
-      s.route.title = `MIDI in: port ${port(ip)}, channel ${input(ic)}. MIDI out: port ${port(op)}, channel ${output(oc)}`;
+      choices(s);
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
@@ -210,7 +245,11 @@
   }
 
   // ---------------------------------------------------------------- around it
-  function ask() {                                            // "still here, and this is what I show"
+  function ask() {                                            // and which devices are there
+    if (Live.status === 'on' && !document.hidden) askPorts();
+    keep();
+  }
+  function keep() {                                           // "still here, and this is what I show"
     const box = $('mx-strips'), all = [...box.children], l = box.scrollLeft, r = l + box.clientWidth;
     let first = all.findIndex((e) => e.offsetLeft + e.offsetWidth > l), n = 0;
     if (first < 0) first = 0;

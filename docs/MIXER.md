@@ -16,9 +16,8 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
-- **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it is
-  the routing as on the I/O page of the MPC: MIDI In (port and channel), and Send To or, on MIDI tracks, MIDI Out. `USB`
-  stands for any connected device.
+- **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it you choose
+  the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
 
 ## Good to know
 
@@ -28,5 +27,5 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   The outputs need the meter add-in of the same version.
 - While a window is open on the MPC, the mixer waits until it is closed.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
-- Audio inputs and outputs, the monitor of audio tracks and the insert effects cannot be changed here yet.
+- Audio inputs and outputs, Send To, the monitor of audio tracks and the insert effects cannot be changed here yet.
 - There is no password. Everybody in the same network can move the faders.

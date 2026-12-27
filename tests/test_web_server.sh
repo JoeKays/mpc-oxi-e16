@@ -11,6 +11,18 @@ check() { local what="$1"; shift; if "$@"; then pass=$((pass+1)); echo "PASS  $w
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$@"; }
 is() { [ "$1" = "$2" ] || { echo "      got [$1], expected [$2]"; return 1; }; }
 
+cat > "$T/seq" <<'EOF'
+Client info
+  cur  clients : 3
+Client   0 : "System" [Kernel Legacy]
+  Port   0 : "Timer" (Rwe-) [In/Out]
+Client  28 : "E16 Launcher" [Kernel Legacy]
+  Port   0 : "E16 Launcher MIDI 1" (RWeX) [In/Out]
+Client  32 : "Keys" [Kernel]
+  Port   0 : "Keys" (R-e-)
+Client 128 : "MPC" [User Legacy]
+  Port   0 : "own" (RWe-)
+EOF
 sh tools/web/build.sh && cp build/web/oxie16web "$T/" && gcc -shared -fPIC -O2 -Wall -Wextra -o "$T/bridge.so" tools/oxie16bridge.c || exit 1
 cat > "$T/b.lua" <<'EOF'
 local T = arg[1]
@@ -41,6 +53,16 @@ check "no other files" is "$(code --path-as-is $U/../../etc/passwd)" 404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
 check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":5}'
+cat > "$T/h.cpp" <<'EOF'
+#include <cstdio>
+#include <functional>
+#include <string>
+int main(int, char **a) { printf("%d", (int)std::hash<std::string>()(a[1])); }
+EOF
+g++ -o "$T/h" "$T/h.cpp"
+"$T/oxie16web" -f -p 8627 -d "$T/s" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
+PORTS=$(curl -s http://127.0.0.1:8627/api/ports); kill $SP; wait $SP 2>/dev/null
+check "the MIDI ports, by the MPC's numbers" is "$PORTS" "{\"in\":{\"$("$T/h" 'E16 Launcher MIDI 1Input')\":\"E16 Launcher MIDI 1\",\"$("$T/h" KeysInput)\":\"Keys\"},\"out\":{\"$("$T/h" DINOutput)\":\"DIN\",\"$("$T/h" 'E16 Launcher MIDI 1Output')\":\"E16 Launcher MIDI 1\"}}"
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
@@ -137,7 +159,7 @@ post $'m 1 0 8\n' >/dev/null; post $'m 2 155 1\nm 2 155 2\nm 8 3 1\nm 1 4 9\nm 9
 check "first the one that waits" is "$(t)" "48=1 50=8"; sleep 0.1
 check "four at a time, only the newest of each" is "$(t)" "48=2 49=-101 50=2 52=8 53=3 54=1 56=1 57=4 58=9 60=9 61=3 62=1"; sleep 0.1
 check "then the others" is "$(t)" "48=10 49=3 50=1 52=11 53=3"
-post $'m 0 1 1\nm 15 1 1\nm 2 156 1\nm 2 1 16384\nm 2 1 -1\nm 2 1\n' >/dev/null
+post $'m 0 1 1\nm 20 1 1\nm 2 156 1\nm 2 1 16384\nm 2 1 -1\nm 2 1\n' >/dev/null
 check "no nonsense" is "$(t)" none
 check "a foreign page may not turn" is "$(post $'t 3 1 0\n' -H 'Origin: https://example.com')" 403
 post $'t 3 9 0\n' >/dev/null; sleep 1.4

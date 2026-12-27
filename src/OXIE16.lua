@@ -3277,6 +3277,13 @@ do
   end
   local AUTO = { "Off", "Read", "Write" }                  -- the names the MPC itself uses
   local ROUTE = { "MonitorState", "InputPort", "InputChannel", "OutputPort", "OutputChannel" }
+  function X.route(c, raw)
+    for i, n in ipairs(ROUTE) do
+      local ok, v = callm(mpc.tracks, "GetTrack" .. n, raw)
+      c.midi[i] = ok and math.type(v) == "integer" and v or "null"
+    end
+    if c.midi[1] == "null" then c.midi = nil end           -- a firmware without it
+  end
   local function look(id, all)                             -- read one channel; false = there is none
     local o = strip(id)
     local raw = o and get(o, "Name")
@@ -3302,12 +3309,7 @@ do
       c.midi = nil                                         -- MIDI monitor and routing: tracks that are no audio tracks
       if id < 128 then
         local okI, audio = callm(mpc.tracks, "IsTrackAudio", raw)
-        local t = {}
-        for i, n in ipairs(okI and audio == false and ROUTE or {}) do
-          local okR, v = callm(mpc.tracks, "GetTrack" .. n, raw)
-          t[i] = okR and math.type(v) == "integer" and v or "null"
-        end
-        if math.type(t[1]) == "integer" then c.midi = t end
+        if okI and audio == false then c.midi = {}; X.route(c, raw) end
       end
       if #name > 40 then name = name:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
       c.name, c.head = trim(get(o, "Name")), id .. "," .. str(name) .. "," .. c.colour .. "," .. str(c.type:sub(1, 12))
@@ -3347,7 +3349,7 @@ do
   end
   function X.step()
     if tick % 5 == 0 then X.playing() end
-    if tick % 25 == 1 or X.pop == nil then
+    if tick % (X.pop and 5 or 25) == 1 or X.pop == nil then
       X.pop = popupOpen()
       X.sel = X.current()
     end
@@ -3368,6 +3370,11 @@ do
       X.near = (X.near + 1) % math.max(1, X.count)
       local id = o[X.first + X.near]
       if id then look(id) end
+    end
+    for _ = 1, 40 do                                       -- MIDI monitor and routing of what is on the screen, one a time
+      X.mid = ((X.mid or 0) + 1) % math.max(1, X.count)
+      local id = o[X.first + X.mid]
+      if id and X.ch[id].midi then X.route(X.ch[id], X.ch[id].raw); look(id) break end
     end
     X.slow = X.slow % #o + 1
     look(o[X.slow], true)
@@ -3409,6 +3416,21 @@ do
       callm(mpc.tracks, "SetAutomationFilterType", X.ch[id].raw, AUTO[x + 1])
     elseif op == 13 and X.ch[id].midi and x < 4 then       -- 0 off, 1 in, 2 auto, 3 merge
       callm(mpc.tracks, "SetTrackMonitorState", X.ch[id].raw, x)
+    elseif op > 14 and X.ch[id].midi then                  -- 15, 16 channel in, out; 17-19 a port number in three parts, the last one says which
+      local n = op == 15 and "InputChannel" or op == 16 and "OutputChannel" or op == 19 and (x & 16 ~= 0 and "OutputPort" or "InputPort")
+      if op < 17 and x > 16 then return end
+      if op == 17 or op == 18 then
+        if X.pid ~= id then X.pid, X.part = id, {} end
+        X.part[op] = x
+      elseif op == 19 then
+        local p = X.pid == id and X.part or {}
+        if not (p[17] and p[18]) then return end
+        x = string.unpack("<i4", string.pack("<I4", p[17] | p[18] << 14 | (x & 15) << 28))
+      end
+      if n then
+        local ok, why = callm(mpc.tracks, "SetTrack" .. n, X.ch[id].raw, x)
+        if not ok then log("mixer: SetTrack" .. n .. " " .. x .. ": " .. tostring(why)) end
+      end
     end
     look(id, op > 11)
   end

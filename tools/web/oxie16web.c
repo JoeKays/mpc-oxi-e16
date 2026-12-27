@@ -15,6 +15,7 @@
 //                     "p <encoder>" press, "h <encoder>" hold, "g <page 1-16>"; goes to OXIE16.lua as <dir>/do.
 //                     The mixer: "m <what> <channel> <value>", see "Mixer" in docs/PROTOCOL.md
 //   GET, PUT /api/qlinks  the same for qlinks.json, the Q-Link layouts
+//   GET /api/ports   the MIDI ports of the connected devices, by the number the MPC uses for them
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
 // The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
@@ -23,9 +24,10 @@
 // Web pages may use the API only if this server sent them or if they come from the
 // reader's own computer (http://localhost).
 //
-//   oxie16web [-p port] [-d dir] [-m folder] [-w webroot] [-f]
+//   oxie16web [-p port] [-d dir] [-m folder] [-w webroot] [-s file] [-f]
 //     -m  the folder of mapping.json
 //     -w  serve files from a folder instead of the built-in ones (development)
+//     -s  the list of MIDI ports (tests)
 //     -f  stay in the foreground
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -331,7 +333,7 @@ static int todo(void) {                 // 1 = something waits
 }
 static void mixer(int op, int ch, int x) {
 	int i = 0;
-	if (op < 1 || op > 14 || ch < 0 || ch > 155 || x < 0 || x > 16383) return;
+	if (op < 1 || op > 19 || ch < 0 || ch > 155 || x < 0 || x > 16383) return;
 	while (i < mixn && (mix[i].op != op || (op != 1 && mix[i].ch != ch))) i++;
 	if (i == 64) return;
 	if (i == mixn) mixn++;
@@ -350,6 +352,49 @@ static void act(struct client *c) {
 	}
 	todo();
 	reply(c, "200 OK", "text/plain", "", 0, 0);
+}
+
+// The MPC app calls a MIDI port std::hash(name + "Input" or "Output"), cut to 32 bits; this is that hash (libstdc++, 64 bit).
+static int portid(const char *name, const char *way) {
+	const unsigned long long mul = 0xc6a4a7935bd1e995ULL;
+	char s[200] = "";
+	size_t n = (size_t)snprintf(s, sizeof s, "%s%s", name, way);
+	if (n >= sizeof s) n = sizeof s - 1;
+	unsigned long long h = 0xc70f6907ULL ^ (n * mul), w;
+	for (size_t i = 0; i < n; i += 8) {
+		size_t k = n - i < 8 ? n - i : 8;
+		w = 0;
+		memcpy(&w, s + i, k);
+		if (k == 8) { w *= mul; w ^= w >> 47; w *= mul; }
+		h = (h ^ w) * mul;
+	}
+	h = (h ^ h >> 47) * mul;
+	return (int)(unsigned)(h ^ h >> 47);
+}
+static const char *seq = "/proc/asound/seq/clients";
+static void ports(struct client *c, int head) {
+	static char b[16384];
+	int n = snprintf(b, sizeof b, "{\"in\":{");
+	for (int out = 0; out < 2; out++) {
+		FILE *f = fopen(seq, "r");
+		char line[300], name[160];
+		int use = 0, first = 1;
+		if (out) { n += snprintf(b + n, sizeof b - (size_t)n, "},\"out\":{\"%d\":\"DIN\"", portid("DIN", "Output")); first = 0; }
+		while (f && fgets(line, sizeof line, f) && n < (int)sizeof b - 400) {
+			char *a = strchr(line, '"'), *z = strrchr(line, '"');
+			if (!a || z <= a) continue;
+			if (!strncmp(line, "Client", 6)) { use = strstr(z, "[Kernel") && strncmp(a, "\"System\"", 8) && strncmp(a, "\"Midi Through\"", 14); continue; }
+			char *caps = strchr(z, '(');
+			if (!use || !caps || !memchr(caps, out ? 'W' : 'R', strcspn(caps, ")"))) continue;
+			snprintf(name, sizeof name, "%.*s", (int)(z - a - 1), a + 1);
+			if (!name[0] || strpbrk(name, "\"\\\t")) continue;
+			n += snprintf(b + n, sizeof b - (size_t)n, "%s\"%d\":\"%s\"", first ? "" : ",", portid(name, out ? "Output" : "Input"), name);
+			first = 0;
+		}
+		if (f) fclose(f);
+	}
+	n += snprintf(b + n, sizeof b - (size_t)n, "}}");
+	reply(c, "200 OK", "application/json", b, (size_t)n, head);
 }
 
 static void request(struct client *c) {
@@ -394,7 +439,8 @@ static void request(struct client *c) {
 	} else if (!strcmp(path, "/api/live")) {
 		readlive();
 		if (livelen) reply(c, "200 OK", "application/json", live, (size_t)livelen, head); else fail(c, "404 Not Found");
-	} else if (!strcmp(path, "/api/events") && !head) {
+	} else if (!strcmp(path, "/api/ports")) ports(c, head);
+	else if (!strcmp(path, "/api/events") && !head) {
 		char h[500], cors[200] = "";
 		if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);
 		int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n%sConnection: close\r\n\r\nretry: 1000\n\n", cors);
@@ -432,11 +478,12 @@ static void closefds(void) {    // the MPC app's audio and MIDI devices came alo
 
 int main(int argc, char **argv) {
 	int port = 8616, fg = 0;
-	for (int o; (o = getopt(argc, argv, "p:d:m:w:f")) != -1;) {
+	for (int o; (o = getopt(argc, argv, "p:d:m:w:s:f")) != -1;) {
 		if (o == 'p') port = atoi(optarg);
 		else if (o == 'd') dir = optarg;
 		else if (o == 'm') data = optarg;
 		else if (o == 'w') root = optarg;
+		else if (o == 's') seq = optarg;
 		else if (o == 'f') fg = 1;
 		else return 2;
 	}
