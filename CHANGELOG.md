@@ -1,18 +1,35 @@
 # Changelog
 
-## Unreleased
+## v1.8.0
+
+*(Released 27.12.2026)*
+
+**The mixer in the browser.** All channels of the MPC on a tablet, with faders, stereo meters and the recorders. Guide:
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+
+> **Updating from v1.7.0:** only the MPC side changed, the E16 keeps its scene.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. Open `http://<address of the MPC>:8616/#mixer` in a browser in the same network.
+>
+> Coming from an older version, copy `e16mixer.lua` to `/scripts` on the E16 too.
+>
+> **There is no password.** Everybody in the same network can move the faders. Use it only in a network you trust.
 
 ### Added
-- **Mixer in the browser:** `http://<address of the MPC>:8616/#mixer`, made for tablets. Faders, stereo meters, pan, sends
-  1-4, mute, solo, record arm, automation, MIDI monitor and MIDI ports for all tracks, submixes, returns and outputs, all on one page, with the transport buttons. A tap on the
-  head of a track makes it the active one. Works with several fingers and without an E16. Guide: [docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
-- **Choose the stems:** the OXIE16 Meter insert has a page with `Arm Track` (on for new inserts) and `Record Stems`, which starts and stops the
-  stem recorder and shows that it runs. Only armed channels are recorded. The mixer has the same buttons, and one for the
-  recorder of the outputs. Needs the new plugin.
+- **Mixer in the browser:** faders, stereo meters, pan, sends 1-4, mute, solo, record arm and automation for all tracks,
+  submixes, returns and outputs on one page, with the transport buttons. A tap on the head of a track makes it the active
+  one. Works with several fingers and without an E16.
+- **MIDI routing in the mixer:** monitor, input and channel of every track that is not an audio track, on MIDI tracks the
+  output too. The connected devices are listed by name.
+- **Choose the stems:** the OXIE16 Meter insert has a page with `Arm Track` (on for new inserts) and `Record Stems`, which
+  starts and stops the stem recorder and shows that it runs. Only armed channels are recorded.
+- **Recorders in the mixer:** a stem button on every channel, and `Stems` and `Master` in the top bar with the time they run.
 
 ### Changed
-- **OXIE16 Meter insert and meter add-in:** measure left and right separately. Copy the new plugin folder over the old one for stereo
-  meters in the mixer. Everything else works with the old one too.
+- **OXIE16 Meter insert and meter add-in:** measure left and right separately. The installer copies both.
+- The recorders start and stop with a window open on the MPC too.
 
 ### Fixed
 - The live view stayed empty until an E16 had been connected once.

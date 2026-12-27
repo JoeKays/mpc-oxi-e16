@@ -124,13 +124,13 @@
     marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
   }
   // the MPC's fixed numbers for its own ports; every other number is made from the name of a connected device
-  const NONE = 0x7ffffff4, PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All Ports', 0x7ffffffc: '<none>', 0x7ffffffb: 'DAW', 0x7ffffffa: 'Pads', 0x7ffffff9: 'Keyboard', 0x7ffffff6: 'DIN', 0x7ffffff5: '<none>', [NONE]: '<none>' };
+  const NONE = 0x7ffffff4, PITCH = 0x7ffffff5, PORTS = { 0x7ffffffe: 'Global', 0x7ffffffd: 'All Ports', 0x7ffffffc: '<none>', 0x7ffffffb: 'DAW', 0x7ffffffa: 'Pads', 0x7ffffff9: 'Keyboard', 0x7ffffff6: 'DIN', 0x7ffffff5: '<none>', [NONE]: '<none>' };
   let known = { in: {}, out: {} }, asked = -1e9;                 // the ports of the connected devices, from the server
   const short = (t) => t.replace(/ MIDI 1$/, '').replace(/^USB MIDI Port/, 'USB Port');
   const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const devices = (o) => Object.entries(o).map(([k, t]) => [+k, short(t)]).sort((a, b) => a[1].localeCompare(b[1]));
   const LIST = {
-    ip: () => [[0x7ffffffd, 'All Ports'], [0x7ffffffc, '<none>'], [0x7ffffff9, 'Keyboard'], [0x7ffffffa, 'Pads'], ...devices(known.in)],
+    ip: () => [[0x7ffffffd, 'All Ports'], [0x7ffffffc, '<none>'], [0x7ffffff9, 'Keyboard'], [0x7ffffffa, 'Pads'], [PITCH, 'Pitch to MIDI'], ...devices(known.in)],
     ic: () => range(17, (i) => [i, i ? 'Ch ' + i : 'All']),
     op: () => [[NONE, '<none>'], ...devices(known.out)],
     oc: () => range(16, (i) => [i, 'Ch ' + (i + 1)]),
@@ -153,7 +153,7 @@
     s.f[key] = { e, at, was: '' };
     return e;
   }
-  const portName = (key, x) => (key === 'ip' && (x === 0x7ffffff5 || x === NONE) ? '' : PORTS[x]) || (x > 0x7fffff00 ? 'port ' : '? ') + (x >>> 0).toString(16);   // those two mean none only for an output
+  const portName = (key, x) => (key === 'ip' && x === PITCH ? 'Pitch to MIDI' : key === 'ip' && x === NONE ? '' : PORTS[x]) || (x > 0x7fffff00 ? 'port ' : '? ') + (x >>> 0).toString(16);   // these two mean none only for an output
   function choices(s) {
     for (const [key, f] of Object.entries(s.f)) {
       const x = s.midi[f.at], list = LIST[key]();

@@ -20,6 +20,10 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   `http://<address of the MPC>:8616`: any channel, parameter or Q-Link on any
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
   mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
+- **Mixer in the browser** - since v1.8.0 at
+  `http://<address of the MPC>:8616/#mixer`, made for tablets: faders, stereo
+  meters, pan, sends, MIDI routing, transport and the recorders for all
+  channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
 - **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
   MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 
