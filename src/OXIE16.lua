@@ -3348,36 +3348,66 @@ do
     end
   end
   -- A track as a template: the file of a track holds its output and its inserts, which no script function can set.
-  local TPL = "/nvme/MPC Documents/Devices/OXIE16/track-template.xtk"
+  -- One per kind of track, because the MPC tells the kind from the ending (field log: a plugin track as .xtk = "Track load failed").
+  local TPL = "/nvme/MPC Documents/Devices/OXIE16/track-template."
+  local KINDS = { { "Drum", "xtd" }, { "Keygroup", "xty" }, { "Plugin", "xtp" }, { "MIDI", "xtm" }, { "CV", "xtc" }, { "Audio", "xta" } }
   local function tell(s) X.said, X.says = (X.said or 0) + 1, s; log("mixer: " .. s) end
-  local function count()
-    local ok, n = callm(mpc.tracks, "SizeNormalTracks")
-    return ok and type(n) == "number" and n or -1
-  end
-  function X.template(save)
-    if popupOpen() then tell("Close the window on the MPC first.") return end
-    if X.made then return end                              -- still loading the last one
-    if save then
-      local id = X.current()
-      local raw = get(strip(id) or {}, "Name")
-      if id < 0 or trim(raw) == "" then tell("Select a track first.") return end
-      local ok, why = pcall(function() return mpc.project.SaveTrack(raw, TPL) end)
-      log("template: SaveTrack -> " .. tostring(ok) .. " " .. tostring(why))
-      tell(ok and "Saved as template: " .. trim(raw) or "The template could not be saved: " .. tostring(why))
-    else
-      local before = count()
-      local ok, why = pcall(function() return mpc.project.LoadTrack(TPL, false, false) end)
-      log("template: LoadTrack -> " .. tostring(ok) .. " " .. tostring(why) .. ", tracks before " .. before)
-      if ok then X.made = { at = tick + 150, before = before } else tell("No track from the template: " .. tostring(why)) end
+  local function names()                                   -- the counts of the API stay 0 on the device, so look
+    local t, n, gap = {}, {}, 0
+    for id = 0, 127 do
+      local s = trim(get(strip(id) or {}, "Name"))
+      gap = s == "" and gap + 1 or 0
+      if gap > 2 then break end
+      if s ~= "" then t[#t + 1] = { id, s }; n[s] = (n[s] or 0) + 1 end
     end
+    return t, n
+  end
+  function X.template(k)                                   -- 0 = save the selected track, else a new one of KINDS[k]
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    if X.made then return end                              -- still busy with the last one
+    if k == 0 then
+      local id = X.current()
+      local o = strip(id)
+      local raw, kind = o and get(o, "Name"), o and tostring(get(o, "Type") or ""):lower() or ""
+      if id < 0 or trim(raw) == "" then tell("Select a track first.") return end
+      for _, x in ipairs(KINDS) do
+        if kind:find(x[1]:lower(), 1, true) then
+          local ok, r = pcall(function() return mpc.project.SaveTrack(raw, TPL .. x[2]) end)
+          log("template: SaveTrack " .. x[2] .. " -> " .. tostring(ok) .. " " .. tostring(r))
+          tell(ok and r ~= false and x[1] .. " template saved: " .. trim(raw) or "The template could not be saved.")
+          return
+        end
+      end
+      tell("No template from this kind of track (" .. kind .. ").")
+    elseif KINDS[k] then
+      local _, before = names()
+      local ok, r = pcall(function() return mpc.project.LoadTrack(TPL .. KINDS[k][2], false, false) end)
+      log("template: LoadTrack " .. KINDS[k][2] .. " -> " .. tostring(ok) .. " " .. tostring(r))
+      if ok and r ~= false then X.made = { at = tick + 50, before = before }
+      else tell("The MPC could not load the " .. KINDS[k][1] .. " template.") end
+    end
+  end
+  local function made()                                    -- the new track is there; two of one name would confuse the meter insert
+    local t, n = names()
+    local new
+    for i = #t, 1, -1 do
+      local s = t[i][2]
+      if n[s] > (X.made.before[s] or 0) then new = t[i] break end
+    end
+    X.made, X.find, X.done = nil, 0, false
+    if not new then tell("The MPC loaded the template, but no new track is there.") return end
+    local s = new[2]
+    if n[s] > 1 then
+      local base, i = s:gsub(" %d+$", ""), 2
+      while n[base .. " " .. i] do i = i + 1 end
+      s = base .. " " .. i
+      local ok, why = callm(strip(new[1]), "SetName", s)
+      log("template: track " .. (new[1] + 1) .. " " .. new[2] .. " -> " .. s .. " " .. tostring(ok) .. " " .. tostring(why))
+    end
+    tell("New track " .. (new[1] + 1) .. ": " .. s)
   end
   function X.step()
-    if X.made and (count() > X.made.before or tick >= X.made.at) then
-      local n = count()
-      if n > X.made.before then tell("New track from the template.") else tell("No new track appeared. Is there a template? Save one first.") end
-      log("template: tracks " .. X.made.before .. " -> " .. n)
-      X.made, X.find, X.done = nil, 0, false
-    end
+    if X.made and tick >= X.made.at then made() end
     if tick % 5 == 0 then X.playing() end
     if tick % (X.pop and 5 or 25) == 1 or X.pop == nil then
       X.pop = popupOpen()
@@ -3423,7 +3453,7 @@ do
       elseif x == 4 then callm(mpc.sequencer, "Overdub")
       elseif x == 5 then S.stemToggle()
       elseif x == 6 then S.recToggle()
-      elseif x == 7 or x == 8 then X.template(x == 7) end
+      elseif x >= 7 then X.template(x - 7) end
       X.playing()
       return
     end

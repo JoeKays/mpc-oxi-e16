@@ -79,8 +79,10 @@ cat > "$T/h.cpp" <<'EOF'
 int main(int, char **a) { printf("%d", (int)std::hash<std::string>()(a[1])); }
 EOF
 g++ -o "$T/h" "$T/h.cpp"
-"$T/oxie16web" -f -p 8627 -d "$T/s" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
-PORTS=$(curl -s http://127.0.0.1:8627/api/ports); kill $SP; wait $SP 2>/dev/null
+mkdir -p "$T/tpl"; touch "$T/tpl/track-template.xtp" "$T/tpl/track-template.xtd" "$T/tpl/track-template.xtk"
+"$T/oxie16web" -f -p 8627 -d "$T/s" -m "$T/tpl" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
+PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/api/templates); kill $SP; wait $SP 2>/dev/null
+check "the track templates" is "$TPLS" '["Drum","Plugin"]'
 w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "${3:-$1}"; }
 D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"; U1="USB MIDI Port 1"; U2="USB MIDI Port 2"; J="JUCE Virtual MIDI"
 check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input "MPC 1"),$(w "$U1" Input),$(w "$U2" Input),$(w "$E1" Input),$(w Keys Input),$(w "$J Input 2" Input Remote),$(w "$B1" Input)},\"out\":{$(w "$D1" Output "MPC A"),$(w "$U1" Output),$(w "$U2" Output),$(w "$E1" Output),$(w "$J Output 2" Output Remote),$(w "$B1" Output)}}"

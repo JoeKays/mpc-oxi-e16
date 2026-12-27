@@ -402,15 +402,16 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     E.sequencer = E.sequencer or {}
     E.sequencer.IsPlaying = function() return went ~= nil and went ~= "Stop" end
     E.sequencer.RecordState, E.sequencer.OverdubState = { value = 0 }, { value = 0 }
-    local nt, saved, loaded = 20, nil, nil
-    E.tracks.SizeNormalTracks = function() return nt end
+    local saved, loaded
+    m.tracks[2].Type = { value = "Plugin" }
     E.project = E.project or {}
-    E.project.SaveTrack = function(n, p) assert(type(n) == "string" and type(p) == "string"); saved = n .. "|" .. p end
-    E.project.LoadTrack = function(p, c, a) assert(type(p) == "string"); if not saved then error("no file") end loaded = { p, c, a }; nt = nt + 1 end
+    E.project.SaveTrack = function(n, p) assert(type(n) == "string" and type(p) == "string"); saved = n .. "|" .. p return true end
+    E.project.LoadTrack = function(p, c, a) assert(type(p) == "string"); if not p:find("xtp") then return false end loaded = { p, c, a }; m.tracks[20] = MM.track("Track 3", 0.5, 1); m.tracks[20].SetName = function(n) m.tracks[20].Name.value = n end return true end
     tpl = function(run)
-      run(8, { 14, 0, 8 }); H.eq(pic.mix.say[2]:match("^No track from the template") ~= nil, true, "nothing saved yet")
-      run(8, { 14, 0, 7 }); H.eq(saved, "Track 3|/nvme/MPC Documents/Devices/OXIE16/track-template.xtk", "the selected track"); H.eq(pic.mix.say[2], "Saved as template: Track 3")
-      run(20, { 14, 0, 8 }); H.eq(loaded[2] or loaded[3], false, "without clips"); H.eq(pic.mix.say[2], "New track from the template."); H.eq(pic.mix.say[1], 3)
+      run(8, { 14, 0, 7 }); H.eq(saved, "Track 3|/nvme/MPC Documents/Devices/OXIE16/track-template.xtp", "the selected track, the ending says its kind"); H.eq(pic.mix.say[2], "Plugin template saved: Track 3")
+      run(8, { 14, 0, 8 }); H.eq(pic.mix.say[2], "The MPC could not load the Drum template.")
+      run(80, { 14, 0, 10 }); H.eq(loaded[2] or loaded[3], false, "without clips"); H.eq(pic.mix.say[2], "New track 21: Track 21", "a name of its own"); H.eq(pic.mix.say[1], 3)
+      m.tracks[20].Name.value = ""; run(140); m.tracks[20] = nil
     end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
     E.controlSurface.record = { Press = function() held = held + 1; E.sequencer.RecordState.value = 1 - E.sequencer.RecordState.value end, Release = function() held = held - 1 end }

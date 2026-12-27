@@ -135,10 +135,17 @@
     op: () => [[NONE, '<none>'], ...devices(known.out)],
     oc: () => range(16, (i) => [i, 'Ch ' + (i + 1)]),
   };
+  let tpls = '';
+  const KINDS = ['Drum', 'Keygroup', 'Plugin', 'MIDI', 'CV', 'Audio'];   // as in OXIE16.lua
+  function menu(have) {                                       // new tracks: from the templates there are
+    const o = (value, text) => h('option', { value: String(value) }, text);
+    $('mx-add').replaceChildren(o('', '+ Track'), ...KINDS.map((k, i) => have.includes(k) && o(8 + i, `New ${k} track from the template`)).filter(Boolean), o(7, 'Save the selected track as template'));
+  }
   async function askPorts() {
     if (performance.now() - asked < 5000) return;
     asked = performance.now();
-    const p = await Live.ports();
+    const p = await Live.ports(), t = await Live.templates(), sig = JSON.stringify(t);
+    if (Array.isArray(t) && sig !== tpls) { tpls = sig; menu(t); }
     if (p && p.in && p.out && JSON.stringify(p) !== JSON.stringify(known)) { known = p; for (const s of strips.values()) if (s.title) marks(s); }
   }
   function field(s, key, at, name) {                          // one choice of the routing, a list of the browser
@@ -204,7 +211,7 @@
       b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); b.setAttribute('aria-pressed', String(!!on));
     }
     if (mix.say) {
-      if (said !== null && mix.say[0] !== said) { failed = mix.say[1]; failedAt = performance.now(); }
+      if (said !== null && mix.say[0] !== said) { asked = -1e9; failed = mix.say[1]; failedAt = performance.now(); }
       said = mix.say[0];
     }
     $('mx-add').hidden = !mix.say;
@@ -322,6 +329,7 @@
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
       for (const b of $('mx-go').children) b.addEventListener('click', () => Live.mix(OP.go, 0, +b.dataset.go));
       $('mx-add').addEventListener('change', (ev) => { if (ev.target.value) Live.mix(OP.go, 0, +ev.target.value); ev.target.value = ''; ev.target.blur(); });
+      menu([]);
       let due = null;
       $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }

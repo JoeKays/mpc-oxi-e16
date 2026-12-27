@@ -80,9 +80,10 @@
 
   function mix(op, id, x) { mixes.set(op === 1 ? 1 : op * 1000 + id, `m ${op} ${id} ${x}`); send(); }   // the mixer: only the newest of each counts
 
-  async function ports() { try { return await (await fetch(base + '/api/ports')).json(); } catch (e) { return null; } }
+  async function list(what) { try { return await (await fetch(base + '/api/' + what)).json(); } catch (e) { return null; } }
+  const ports = () => list('ports'), templates = () => list('templates');
 
-  window.Live = Object.assign(L, { ports, connect, close, turn, act, mix, cell, title, url, listen: (f) => { onchange = f; },
+  window.Live = Object.assign(L, { ports, templates, connect, close, turn, act, mix, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
     qlinks: () => (L.status === 'on' ? L.data.q : []),
     recognized: () => (L.status === 'on' && L.data.lay) || '', number: () => (L.data && L.data.mode) || 15,

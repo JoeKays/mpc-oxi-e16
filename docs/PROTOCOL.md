@@ -140,7 +140,7 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 15, 16 | MIDI input channel (0 = all, 1-16), MIDI output channel (0-15, 16 = off) |
 | 17, 18, 19 | a MIDI port: bits 0-13, bits 14-27, then bits 28-31 plus 16 for the output port; 19 sets it |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
-| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs. Works with a window open too |
+| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `/api/templates` lists what is there). Works with a window open too |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
 
@@ -154,6 +154,7 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | `st` | one character per channel in the order of `ch`: `1` armed for stem recording, `0` not, `-` no insert with that switch |
 | `stems` | the stem recorder: seconds, channels, last error (`S.stem.errs`), count of errors. Whether it runs says `rec` of the picture |
 | `master` | the same for the recorder of the outputs, without channels (`S.rec.errs`) |
+| `say` | a count and a text for the user, new when the count changes |
 
 Reading is spread out: per tick at most a few channels, those on the screen first.
 

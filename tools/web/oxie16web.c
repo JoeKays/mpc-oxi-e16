@@ -16,6 +16,7 @@
 //                     The mixer: "m <what> <channel> <value>", see "Mixer" in docs/PROTOCOL.md
 //   GET, PUT /api/qlinks  the same for qlinks.json, the Q-Link layouts
 //   GET /api/ports   the MIDI ports of the connected devices, by the number the MPC uses for them
+//   GET /api/templates  the kinds of tracks there is a template of: ["Drum",...]
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
 // The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
@@ -417,6 +418,18 @@ static void ports(struct client *c, int head) {
 	reply(c, "200 OK", "application/json", b, (size_t)n, head);
 }
 
+static void templates(struct client *c, int head) {            // written by OXIE16.lua, KINDS there
+	static const char *kind[][2] = { { "Drum", "xtd" }, { "Keygroup", "xty" }, { "Plugin", "xtp" }, { "MIDI", "xtm" }, { "CV", "xtc" }, { "Audio", "xta" } };
+	char b[120] = "[", p[512];
+	size_t n = 1;
+	for (int i = 0; i < 6; i++) {
+		snprintf(p, sizeof p, "%s/track-template.%s", data, kind[i][1]);
+		if (!access(p, R_OK)) n += (size_t)snprintf(b + n, sizeof b - n, "%s\"%s\"", n > 1 ? "," : "", kind[i][0]);
+	}
+	b[n++] = ']';
+	reply(c, "200 OK", "application/json", b, n, head);
+}
+
 static void request(struct client *c) {
 	char method[8] = "", path[256] = "", host[128], origin[128];
 	if (sscanf(c->req, "%7s %255s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
@@ -460,6 +473,7 @@ static void request(struct client *c) {
 		readlive();
 		if (livelen) reply(c, "200 OK", "application/json", live, (size_t)livelen, head); else fail(c, "404 Not Found");
 	} else if (!strcmp(path, "/api/ports")) ports(c, head);
+	else if (!strcmp(path, "/api/templates")) templates(c, head);
 	else if (!strcmp(path, "/api/events") && !head) {
 		char h[500], cors[200] = "";
 		if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);

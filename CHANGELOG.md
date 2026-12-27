@@ -26,6 +26,7 @@
 - **Choose the stems:** the OXIE16 Meter insert has a page with `Arm Track` (on for new inserts) and `Record Stems`, which
   starts and stops the stem recorder and shows that it runs. Only armed channels are recorded.
 - **Recorders in the mixer:** a stem button on every channel, and `Stems` and `Master` in the top bar with the time they run.
+- **Track templates:** save a track with its output and inserts, and make new tracks from it with `+ Track` in the mixer.
 
 ### Changed
 - **OXIE16 Meter insert and meter add-in:** measure left and right separately. The installer copies both.

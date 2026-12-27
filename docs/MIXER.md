@@ -16,6 +16,9 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **Stems** and **Master** in the same bar start and stop the two recorders and show how long they run. Stems writes one FLAC
   file per channel, Master one per output pair. They do not start the MPC, press Play too. The files are in
   `MPC Documents/Recordings`.
+- **+ Track:** set up a track the way you like it, for example with its output on a submix and the OXIE16 Meter on insert 4,
+  select it and choose `Save the selected track as template`. From then on the same menu makes new tracks from it, with
+  output, inserts and sound, without clips. There is one template for each kind of track.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
