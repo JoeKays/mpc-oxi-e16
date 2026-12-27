@@ -448,9 +448,10 @@
     const v = same(list, (s) => C.resolve(map, p, s)[k]), a = v === MIX ? same(list, (s) => C.resolve(map, p, s)[k].action) : v.action;
     const extra = a === 'setValue' ? h('input', { type: 'number', min: 0, max: 100, ariaLabel: name + ': value in percent', title: 'Value in percent, 50 = center', value: v === MIX ? '' : Math.round(v.value * 100),
       onchange: (ev) => { const n = parseFloat(ev.target.value); if (n >= 0 && n <= 100) each((s) => { s[k] = { action: 'setValue', value: n / 100 }; }); else render(); } })
-      : a === 'gotoPage' ? select(name + ': page', map.pages.map((x) => [x.id, x.title]), v === MIX ? MIX : v.page, (id) => each((s) => { s[k] = { action: 'gotoPage', page: id }; })) : null;
+      : a === 'gotoPage' ? select(name + ': page', map.pages.map((x) => [x.id, x.title]), v === MIX ? MIX : v.page, (id) => each((s) => { s[k] = { action: 'gotoPage', page: id }; }))
+      : a === 'newTrack' ? select(name + ': kind of track', C.TRACK_KINDS.map((x) => [x, x]), v === MIX ? MIX : v.kind, (x) => each((s) => { s[k] = { action: 'newTrack', kind: x }; })) : null;
     const some = list.some((s) => s.source.type === 'qlink'), choices = some ? C.QLINK_ACTIONS.map((x) => [x, x === 'none' ? (k === 'press' ? 'as on the MPC (on/off)' : 'nothing') : C.ACTIONS[x]]) : entries(C.ACTIONS);
-    return field(name, select(name, choices, a, (x) => each((s) => { s[k] = x === 'setValue' ? { action: x, value: 0.5 } : x === 'gotoPage' ? { action: x, page: map.pages[0].id } : { action: x }; })), extra);
+    return field(name, select(name, choices, a, (x) => each((s) => { s[k] = x === 'setValue' ? { action: x, value: 0.5 } : x === 'gotoPage' ? { action: x, page: map.pages[0].id } : x === 'newTrack' ? { action: x, kind: 'Plugin' } : { action: x }; })), extra);
   }
   const LABELS = [['{name}', 'Name'], ['{name}{param}', 'Name + V/P/S'], ['{name}{send}', 'Name + send no.'], ['{name}S{send}', 'Name + S + no.'], ['T{index}', 'T + track number']];
   function encoderTab(p) {

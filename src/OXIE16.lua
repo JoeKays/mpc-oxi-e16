@@ -2431,7 +2431,7 @@ do
   local ALIGN = { left = 0, center = 1, right = 2 }
   local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
-    cycleSend = true, gotoPage = true, recStems = true, recMaster = true }
+    cycleSend = true, gotoPage = true, recStems = true, recMaster = true, newTrack = true }
   local PATH, QPATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json", 987654321
   local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
 
@@ -2778,6 +2778,7 @@ do
   function mp.act(k, which)                                -- which = "press" | "hold"
     local r, c = mp.cells[k], mp.st[k]
     if not r or not c or popupOpen() then return end
+    if r[which].action == "newTrack" then S.newTrack(r[which].kind) return end   -- on a place without a channel too
     if r.source.type == "qlink" and (r[which].action == "gotoPage" or r[which].action == "recStems") then
       mp.run(k, r[which])
       return
@@ -2874,6 +2875,15 @@ do
   end
 
   -- ---------- the file
+  local function chunk(path, off)                          -- 128 bytes of a file: { path, size, hash, 16 numbers }
+    local ok, r = pcall(function() return { mp.fn(path, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+    if ok and math.type(r[2]) == "integer" and math.type(r[3]) == "integer" and r[3] ~= MARK then return r end
+    return nil
+  end
+  function mp.missing(path)                                -- true only when that is certain; hash 1 = there, but too big to read
+    local r = mp.fn and chunk(path, 0)
+    return r and r[2] < 0 and r[3] ~= 1 or false
+  end
   local function read(path, known)                         -- -> text, signature | nil, signature ("none" = no file) | nil
     if mp.fn == nil then
       local ok, f = pcall(function()
@@ -2883,18 +2893,13 @@ do
       if not mp.fn then log("mapping: oxie16bridge.so has no oxie16_read, mapped pages are off") end
     end
     if not mp.fn then return nil end
-    local function call(off)
-      local ok, r = pcall(function() return { mp.fn(path, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
-      if ok and math.type(r[2]) == "integer" and math.type(r[3]) == "integer" and r[3] ~= MARK then return r end
-      return nil
-    end
-    local r = call(0)
+    local r = chunk(path, 0)
     if not r then return nil end
     if r[2] < 0 then return nil, "none" end
     local size, sig, t = r[2], r[2] .. ":" .. r[3], {}
     if sig == known then return nil, sig end
     for off = 0, size - 1, 128 do
-      if off > 0 then r = call(off) end
+      if off > 0 then r = chunk(path, off) end
       if not r then return nil end
       t[#t + 1] = string.pack("<" .. ("i8"):rep(16), table.unpack(r, 4, 19))
     end
@@ -3056,6 +3061,7 @@ do
       if pgd(cur).map then
         if not S.mp.free(k) then return nil end
         local r = S.mp.cells[k]
+        if r.hold.action == "newTrack" then return nil end
         if r.source.type == "qlink" and (r.hold.action == "gotoPage" or r.hold.action == "recStems") then return nil end
       elseif not hyb[k] and (getv(prop(k, "Name")) or "") ~= "" then return nil end
     end
@@ -3380,6 +3386,7 @@ do
       end
       tell("No template from this kind of track (" .. kind .. ").")
     elseif KINDS[k] then
+      if S.mp.missing(TPL .. KINDS[k][2]) then tell("There is no " .. KINDS[k][1] .. " template yet, save one in the mixer.") return end
       -- LoadTrack replaces the CURRENT track (field log 27.12.), so: make an empty one, select it, look, then load.
       local _, before = names()
       local ok, r = pcall(function() return mpc.tracks.CreateTrack(KINDS[k][1]) end)
@@ -3392,7 +3399,10 @@ do
     local q = X.made
     q.at = tick + 10
     local function over(text) X.made, X.find, X.done = nil, 0, false; tell(text) end
-    if popupOpen() then return over("A window opened on the MPC, nothing was loaded.") end
+    if popupOpen() then                                    -- wait: it may be the window that asks for a name
+      if tick < q.stop then return end
+      return over(q.loaded and "Track " .. (q.id + 1) .. " is there, please check its name." or "A window is open on the MPC, nothing was loaded.")
+    end
     if not q.id then                                       -- 1. which one is new?
       local t, n = names()
       for i = #t, 1, -1 do
@@ -3409,23 +3419,27 @@ do
         local ok, r = pcall(function() return mpc.project.LoadTrack(TPL .. q.kind[2], false, false) end)
         log("template: LoadTrack " .. q.kind[2] .. " into track " .. (q.id + 1) .. " -> " .. tostring(ok) .. " " .. tostring(r))
         if not ok or r == false then return over("The MPC could not load the template, " .. q.name .. " is empty.") end
-        q.loaded, q.at = true, tick + 50
+        q.loaded, q.at, q.wait, q.stop = true, tick + 25, tick + 100, tick + 6000
         return
       end
       if tick >= q.stop then return over("Could not select " .. q.name .. ", it is empty and nothing was loaded.") end
     else                                                   -- 3. it is called like the file now: give it its own name back
       local o = strip(q.id)
       local s = trim(get(o or {}, "Name"))
-      if s ~= q.name then
+      if s == q.name and tick < q.wait then return end     -- the MPC is still loading
+      if s:find("^track%-template") then
         local ok, why = callm(o, "SetName", q.name)
         log("template: name " .. s .. " -> " .. q.name .. " " .. tostring(ok) .. " " .. tostring(why))
-      end
+      elseif s ~= "" then q.name = s end                   -- the user gave it a name in the window of the MPC
       return over("New track " .. (q.id + 1) .. ": " .. q.name)
     end
     if X.current() ~= q.id then callm(mpc.tracks, "SetCurrentTrack", q.raw) end
   end
+  function X.run() if X.made and tick >= X.made.at then made() end end   -- always, an encoder can start it too
+  function S.newTrack(kind)
+    for k, x in ipairs(KINDS) do if x[1] == kind then X.template(k) end end
+  end
   function X.step()
-    if X.made and tick >= X.made.at then made() end
     if tick % 5 == 0 then X.playing() end
     if tick % (X.pop and 5 or 25) == 1 or X.pop == nil then
       X.pop = popupOpen()
@@ -3639,6 +3653,7 @@ do
     for k in pairs(tw) do if tw[k].due ~= 0 then twist(k) end end
   end
   function W.tick()
+    X.run()
     if tick == 150 then W.start() end
     if W.fn == nil then W.fn = lib("oxie16_live") end
     if not W.fn then return end

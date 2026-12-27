@@ -254,11 +254,12 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   local four = {}
   for i = 0, 3 do four[#four + 1] = { e16 = 8 + i, source = { type = "qlink", index = 5 + i } } end
   four[4].hold = { action = "gotoPage", page = "b" }
+  four[3].hold = { action = "newTrack", kind = "Audio" }
   local all = {}
   for i = 0, 15 do all[#all + 1] = { e16 = i, source = { type = "qlink", index = 16 - i } } end
   w.load({ format = "oxie16-mapping", version = 1, pages = {
     { id = "a", e16page = 13, title = "MIXED", qlinkMode = "project1", fallback = { type = "qlink", mode = "project1" }, titleBar = { mixer = "turning", seconds = 1 },
-      slots = join(row(0, "track", 1, "volume", nil, 8), four, row(12, "track", 13, "volume", nil, 4)) },
+      slots = join(row(0, "track", 1, "volume", nil, 8), four, row(12, "track", 13, "volume", { hold = { action = "newTrack", kind = "Plugin" } }, 4)) },
     { id = "b", e16page = 9, title = "PROJECT 2", qlinkMode = "project2", slots = all } } })
   run(560)
   local function label(k) return (w.cell(k):gsub("%s", "")) end
@@ -267,6 +268,8 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   H.eq(w.m.boundat(8), 4, "the turn goes to Q-Link 5"); H.eq(w.m.boundat(13), 13, "the filling to its own"); H.eq(w.m.boundat(0), nil, "a volume is not bound")
   w.turn(8, 3); run(12); H.eq(w.title(), "Eone " .. ql[4].ValueString.value, "title"); H.ne(ql[4].ValueString.value, "4 %", "Q-Link 5 moved"); H.eq(ql[8].ValueString.value, "8 %", "Q-Link 9 did not")
   w.m.tracks[12] = MM.track("Track 13", 0.5, 0xFF0000); run(80); H.eq(label(12), "TR13", "a new track takes its filled encoder back"); H.eq(label(8), "Eone", "a chosen Q-Link stays")
+  local made = {}; w.S.newTrack = function(k) made[#made + 1] = k end
+  w.push(10, 30); run(40); w.push(14, 30); run(40); H.eq(table.concat(made, " "), "Audio Plugin", "a new track, from a Q-Link and from an empty place")
   w.mark(); w.push(11, 30); run(70)
   H.eq(w.e.pg, 9, "hold opens a page"); H.eq(modes[#modes], "qlink mode 12", "its mode"); H.eq(label(0), "Ptwo", "Q-Link 16 on encoder 1"); H.eq(label(15), "Atwo", "Q-Link 1 on encoder 16"); H.eq(w.m.boundat(3), 12, "bound to Q-Link 13")
   only(w, function(k) return { string.char(65 + 15 - k) .. "two" } end, function(s) return w.t > 0 and s:match("^%d+$") or s:match("^%u%l+$") and s:match("one$") or s:match("^TR%d+$") end)
@@ -406,7 +409,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     m.tracks[2].Type = { value = "Plugin" }
     E.project = E.project or {}
     E.project.SaveTrack = function(n, p) assert(type(n) == "string" and type(p) == "string"); saved = n .. "|" .. p return true end
-    local stuck
+    local stuck, asks
     E.tracks.CreateTrack = function(kind)                  -- one argument, the kind; throws like the MPC
       if kind ~= "Plugin" then error("Failed to create Track") end
       local t = MM.track("Plugin 021", 0.5, 1, "Plugin"); t.SetName = function(n) t.Name.value = n end
@@ -415,6 +418,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     E.project.LoadTrack = function(p, c, a)                -- like the MPC: replaces the current track, named after the file
       loaded = { p, c, a, E.tracks.currentTrack.Index.value }
       m.tracks[loaded[4]].Name.value = "track-template"
+      if asks then E.engineMode.CurrentPopup.value = "Rename" end                   -- the name is taken: the MPC asks for another one
       return true
     end
     tpl = function(go)
@@ -429,6 +433,16 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       run(150, { 14, 0, 10 }); H.eq(loaded[4], 20, "into the new track"); H.eq(loaded[2] or loaded[3], false, "without clips")
       H.eq(m.tracks[20].Name.value, "Plugin 021", "its own name, not the one of the file"); H.eq(m.tracks[2].Name.value, "Track 3")
       H.eq(pic.mix.say[2], "New track 21: Plugin 021"); H.eq(pic.mix.say[1], 4)
+      asks = true
+      for _, own in ipairs({ false, "My Synth" }) do       -- started by an encoder; the window stays open for a while
+        cur.value = 2; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
+        w.S.newTrack("Plugin"); run(400); H.eq(w.S.web.mix.made ~= nil, true, "waits for the window")
+        if own then m.tracks[20].Name.value = own end
+        E.engineMode.CurrentPopup.value = nil; run(80)
+        H.eq(m.tracks[20].Name.value, own or "Plugin 021"); H.eq(pic.mix.say[2], "New track 21: " .. (own or "Plugin 021"))
+      end
+      w.S.mp.missing = function(p) return p:find("xtp$") ~= nil end
+      w.S.newTrack("Plugin"); run(40); H.eq(pic.mix.say[2], "There is no Plugin template yet, save one in the mixer."); H.eq(w.S.web.mix.made, nil, "no empty track")
       cur.value = 2; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
     end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end

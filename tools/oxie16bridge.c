@@ -231,6 +231,7 @@ int oxie16_read(void *L) {
 			while (have < (long)sizeof file && (r = read(fd, file + have, sizeof file - (size)have)) > 0) have += r;
 			close(fd);
 			if (have < (long)sizeof file) flen = have;
+			else hash = 1;   // it is there, but too big
 		}
 		for (long i = 0; i < flen; i++) hash = (hash ^ file[i]) * 16777619u;
 	}

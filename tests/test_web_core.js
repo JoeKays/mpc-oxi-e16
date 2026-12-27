@@ -122,6 +122,7 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
   eq(bend((s) => { s.press = { action: 'cycleSend' }; }), 1, 'cycleSend needs a send encoder');
   eq(bend((s) => { s.sendGroup = 'encoder'; s.press = { action: 'cycleSend' }; }, 'send'), 0, 'own group on a send encoder');
   eq(bend((s) => { s.hold = { action: 'gotoPage', page: 'nope' }; }), 1, 'gotoPage target');
+  eq(bend((s) => { s.hold = { action: 'newTrack', kind: 'Plugin' }; }), 0, 'new track');
   eq(bend((s) => { s.label = '{name}{send}'; }), 1, '{send} on a volume encoder');
   eq(bend((s) => { s.label = 'ABCD{name}'; }), 1, 'label too long');
   eq(bend((s) => { s.label = '{foo}'; }), 1, 'unknown placeholder');

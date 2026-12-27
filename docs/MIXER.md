@@ -19,6 +19,7 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **+ Track:** set up a track the way you like it, for example with its output on a submix and the OXIE16 Meter on insert 4,
   select it and choose `Save the selected track as template`. From then on the same menu makes new tracks from it, with
   output, inserts and sound, without clips. There is one template for each kind of track. Your other tracks stay as they are.
+  An encoder of the E16 can do it too: choose `New track from template` for press or hold in the editor.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.

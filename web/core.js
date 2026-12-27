@@ -19,7 +19,7 @@
     output: { name: 'Output', max: 16, sends: false },
     qlink: { name: 'Q-Link', max: 16, sends: false },        // Q-Link n of the page's mode: brings its own name, value and press
   };
-  const QLINK_ACTIONS = ['none', 'gotoPage', 'recStems'];     // what press and hold can do on such an encoder; none = the Q-Link's own press
+  const QLINK_ACTIONS = ['none', 'gotoPage', 'recStems', 'newTrack'];     // what press and hold can do on such an encoder; none = the Q-Link's own press
   const qlinkMode = (page) => page.qlinkMode || (page.fallback && page.fallback.mode) || '';   // the MPC has ONE Q-Link mode at a time
   const ABBR = { track: 'TR', submix: 'Sub', return: 'Ret', output: 'O', record: 'RO' }, ABBR_MAX = 3;   // map.names overrides them
   const PARAM_SHORT = { volume: 'Vol', pan: 'Pan', send: 'Snd', mute: 'Mute', solo: 'Solo' }, PARAM_SHORT_MAX = 6;   // map.params overrides them
@@ -27,10 +27,12 @@
     volume: 'Volume', pan: 'Pan', send1: 'Send 1', send2: 'Send 2', send3: 'Send 3', send4: 'Send 4',
     activeSend: 'Send (switchable)', none: 'nothing',
   };
+  const TRACK_KINDS = ['Drum', 'Keygroup', 'Plugin', 'MIDI', 'CV', 'Audio'];   // one template each, as in OXIE16.lua
   const ACTIONS = {
     none: 'nothing', toggleMute: 'Mute on/off', toggleSolo: 'Solo on/off', toggleMinMax: '0% / 100%',
     setValue: 'Set value', cycleSend: 'Next send', gotoPage: 'Open page',
     recStems: 'Record stems', recMaster: 'Record master',
+    newTrack: 'New track from template',
   };
   const DISPLAYS = { auto: 'automatic', db: 'dB', pan: 'Pan (L/C/R)', pct: 'Percent', none: 'no value' };
   const MODES = { project1: 'Project 1', project2: 'Project 2', track: 'Track', screen: 'Screen', last: 'last opened' };   // last = the page leaves the MPC's mode alone
@@ -318,6 +320,7 @@
   }
   function act(map, page, sim, e16, which) {                // which = 'press' | 'hold'; returns { goto } for gotoPage
     const w = locate(map, page, sim, e16);
+    if (w.r && w.r[which].action === 'newTrack') return {};   // nothing to see in the picture
     if (w.r && w.r.source.type === 'qlink') {
       const a = w.r[which];
       if (a.action === 'gotoPage') return { goto: a.page };
@@ -452,6 +455,7 @@
       const out = { action: one(obj(a, w).action, ACTIONS, w) };
       if (out.action === 'setValue') out.value = typeof a.value === 'number' && a.value >= 0 && a.value <= 1 ? a.value : bad(`${w}: value must be 0..1`);
       if (out.action === 'gotoPage') out.page = str(a.page, w, 40);
+      if (out.action === 'newTrack') out.kind = one(a.kind, TRACK_KINDS, w);
       return out;
     };
     const look = (s, w) => {
@@ -563,7 +567,7 @@
     return out;
   }
 
-  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, QLINK_ACTIONS, qlinkMode, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
+  return { FULL, TITLE_MAX, REC_TEXT_MAX, ABBR, ABBR_MAX, PARAM_SHORT, PARAM_SHORT_MAX, paramShort, abbrOf, fitName, TITLE_BAR, TITLE_CHOICES, titleBar, titleValue, titleFill, titleLine, colorOf, recTag, recLabel, channelNo, channelText, TYPES, QLINK_ACTIONS, TRACK_KINDS, qlinkMode, PARAMS, ACTIONS, DISPLAYS, MODES, GROUPS, PARAM_COLORS, BUILTIN, TEMPLATES, isSend, paramAllowed, clone, resolve,
     shortName, formatLabel, groupKey, sendOf, activeSend, cycleSend, titleText, valueText, ledRing, createSim, step, enterPage, slotAt, cell, title, turn, act,
     order, defaultActions, fill, addPage, duplicate, flipRows, starter, defaultMap, defaultPage, normalize, validate };
 });
