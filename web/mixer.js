@@ -153,10 +153,11 @@
     s.f[key] = { e, at, was: '' };
     return e;
   }
+  const portName = (key, x) => (key === 'ip' && (x === 0x7ffffff5 || x === NONE) ? '' : PORTS[x]) || (x > 0x7fffff00 ? 'port ' : '? ') + (x >>> 0).toString(16);   // those two mean none only for an output
   function choices(s) {
     for (const [key, f] of Object.entries(s.f)) {
       const x = s.midi[f.at], list = LIST[key]();
-      if (x != null && !list.some(([v]) => v === x)) list.push([x, key === 'oc' ? 'off' : key === 'ic' ? '?' : PORTS[x] || (x > 0x7fffff00 ? 'port ' : '? ') + (x >>> 0).toString(16)]);
+      if (x != null && !list.some(([v]) => v === x)) list.push([x, key === 'oc' ? 'off' : key === 'ic' ? '?' : portName(key, x)]);
       const sig = JSON.stringify(list);
       if (document.activeElement === f.e) continue;           // the list is open
       if (sig !== f.was) { f.was = sig; f.e.replaceChildren(...list.map(([v, t]) => h('option', { value: String(v) }, t))); }
