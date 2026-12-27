@@ -3435,6 +3435,26 @@ do
     end
     if X.current() ~= q.id then callm(mpc.tracks, "SetCurrentTrack", q.raw) end
   end
+  function X.remove(id, sum)                               -- sum = of the name the user saw: tracks move up when one goes
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    if X.made then tell("A new track is being made, try again in a moment.") return end
+    if S.stem.active then tell("Stop the stem recorder first.") return end
+    local raw = get(strip(id) or {}, "Name")
+    local name, n, same = trim(raw), 0, 0
+    local shown = name
+    if #shown > 40 then shown = shown:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+    for i = 1, #shown do n = (n * 31 + shown:byte(i)) % 16381 end
+    if name == "" or n ~= sum then tell("The tracks have changed, nothing was deleted. Please try again.") return end
+    for i = 0, 139 do                                      -- Remove() goes by the name, so it has to be the only one
+      if trim(get(strip(i) or {}, "Name")) == name then same = same + 1 end
+    end
+    if same ~= 1 then tell("There are " .. same .. " channels called " .. name .. ". Rename one first, nothing was deleted.") return end
+    local ok, why = pcall(function() return mpc.tracks.Remove(raw) end)
+    log("mixer: Remove track " .. (id + 1) .. " " .. name .. " -> " .. tostring(ok) .. " " .. tostring(why))
+    tell(ok and why ~= false and "Deleted: " .. name or "The MPC could not delete " .. name .. ".")
+    X.find, X.done = 0, false
+    look(id, true)
+  end
   function X.run() if X.made and tick >= X.made.at then made() end end   -- always, an encoder can start it too
   function S.newTrack(kind)
     for k, x in ipairs(KINDS) do if x[1] == kind then X.template(k) end end
@@ -3487,6 +3507,10 @@ do
       elseif x == 6 then S.recToggle()
       elseif x >= 7 then X.template(x - 7) end
       X.playing()
+      return
+    end
+    if op == 21 then
+      if id < 128 then X.remove(id, x) end
       return
     end
     if op == 20 then                                       -- stem recording of this channel: a switch in our own insert

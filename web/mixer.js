@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -91,7 +91,7 @@
     const but = (what, text, name) => { const b = h('button', { type: 'button', className: 'mx-' + what, title: name }, text); b.addEventListener('click', () => flip(s, what)); s.b[what] = b; s.b[what].label = name; return b; };
     s.no = h('small', {}); s.name = h('b', {});
     s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name);
-    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC'; s.head.addEventListener('click', () => { for (const x of strips.values()) x.el.classList.toggle('sel', x === s); chosen = performance.now() + 800; Live.mix(OP.select, id, 0); }); }
+    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: delete it'; hold(s); s.head.addEventListener('click', () => { for (const x of strips.values()) x.el.classList.toggle('sel', x === s); chosen = performance.now() + 800; Live.mix(OP.select, id, 0); }); }
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
     s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Record this channel with the stem recorder (FLAC)' }, '\u25CF Stem'); s.keys.append(s.st); s.stem = '-';
@@ -117,6 +117,27 @@
     sends.append(s.outBox);
     s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol);
     return s;
+  }
+  // Deleting: right click or a long press on the head of a track, then a question. The sum of the name goes along,
+  // so that OXIE16.lua deletes only what was on the screen.
+  function sum(name) { let n = 0; for (const b of new TextEncoder().encode(name)) n = (n * 31 + b) % 16381; return n; }
+  function askDelete(s) {
+    const d = $('mx-del'), name = s.title;
+    if (d.open || !name) return;
+    const no = h('button', { type: 'button' }, 'Cancel'), yes = h('button', { type: 'button', className: 'danger' }, 'Delete track');
+    no.addEventListener('click', () => d.close());
+    yes.addEventListener('click', () => { d.close(); Live.mix(OP.remove, s.id, sum(name)); });
+    d.replaceChildren(h('p', { id: 'mx-del-text' }, `Delete track ${s.id + 1} `, h('b', {}, name), '?'), h('p', {}, 'It is removed from the project on the MPC, with everything recorded on it.'), h('div', {}, no, yes));
+    d.showModal(); no.focus();
+  }
+  function hold(s) {
+    let t = null, at = null, eat = 0;
+    const off = () => { clearTimeout(t); t = null; };
+    s.head.addEventListener('contextmenu', (ev) => { ev.preventDefault(); off(); eat = performance.now(); askDelete(s); });
+    s.head.addEventListener('pointerdown', (ev) => { off(); if (ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); askDelete(s); }, 650); });   // iPads have no contextmenu
+    s.head.addEventListener('pointermove', (ev) => { if (t && Math.hypot(ev.clientX - at.clientX, ev.clientY - at.clientY) > 8) off(); });
+    for (const w of ['pointerup', 'pointercancel', 'pointerleave']) s.head.addEventListener(w, off);
+    s.head.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
   }
   function flip(s, what) {
     const on = !s.on[what];
@@ -338,7 +359,7 @@
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
   }
-  function stop() { open = false; clearInterval(timer); }
+  function stop() { open = false; $('mx-del').close(); clearInterval(timer); }
 
   window.Mixer = { start, stop, update, isOpen: () => open };
 })();

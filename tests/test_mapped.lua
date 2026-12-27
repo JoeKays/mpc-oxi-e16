@@ -441,6 +441,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
         E.engineMode.CurrentPopup.value = nil; run(80)
         H.eq(m.tracks[20].Name.value, own or "Plugin 021"); H.eq(pic.mix.say[2], "New track 21: " .. (own or "Plugin 021"))
       end
+      local gone                                           -- deleting
+      E.tracks.Remove = function(n) assert(type(n) == "string"); for i, t in pairs(m.tracks) do if t.Name.value == n then t.Name.value = ""; gone = i end end end
+      local a, b = 7321, 7138                               -- the sums of "Plugin 021" and "Track 3" as in mixer.js
+      m.tracks[20].Name.value = "Plugin 021"
+      run(8, { 21, 20, b }); H.eq(gone, nil, "not the track the user saw"); H.eq(pic.mix.say[2]:match("nothing was deleted") ~= nil, true)
+      m.tracks[2].Name.value = "Plugin 021"; run(8, { 21, 20, a }); H.eq(gone, nil, "two of one name"); m.tracks[2].Name.value = "Track 3"
+      run(8, { 21, 130, a }); H.eq(gone, nil, "tracks only")
+      run(8, { 21, 20, a }); H.eq(gone, 20); H.eq(pic.mix.say[2], "Deleted: Plugin 021"); H.eq(m.tracks[2].Name.value, "Track 3")
       w.S.mp.missing = function(p) return p:find("xtp$") ~= nil end
       w.S.newTrack("Plugin"); run(40); H.eq(pic.mix.say[2], "There is no Plugin template yet, save one in the mixer."); H.eq(w.S.web.mix.made, nil, "no empty track")
       cur.value = 2; m.tracks[20].Name.value = ""; run(200); m.tracks[20] = nil
