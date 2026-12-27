@@ -611,4 +611,24 @@ H.test("quick learn on mapped pages, in the hybrid filling and with a layout", f
   w.page(11); d.run(160); H.eq(label(w, 0), "F", "swapped by the layout"); d.down(0); d.run(60); d.move("Wet", 11); d.run(10); d.up(0); d.run(160); H.eq(d.is(5), "Wet", "the Q-Link behind the encoder"); H.eq(d.is(0), "Param A"); H.eq(label(w, 0), "Wet"); d.clean("layout")
 end)
 
+H.test("a Q-Link's ring looks the same on every page, built-in or mapped, whatever the page number", function()
+  local function rings(w, k)
+    local t = {}
+    for led = 1, 16 do local c = w.e.ring[FLIP[k + 1]][led]; t[led] = c and table.concat({ c[1], c[2], c[3] }, ",") or "0,0,0" end
+    return table.concat(t, " ")
+  end
+  for _, pos in ipairs({ 0, 30, 64, 127 }) do
+    local ql = {}
+    for i = 0, 15 do ql[i] = MM.qlink({ name = "Reverb Mix", text = "5 %", pos = pos }) end
+    local w = pair({ ntracks = 12, qlinks = ql }); w.ticks(400); w.page(12); w.ticks(150)
+    local want = rings(w, 13)
+    w.page(13); w.ticks(150); H.eq(w.cell(13), w.cell(14)); H.eq(rings(w, 13), want, "built-in VOL A, value " .. pos)
+    local pages = {}
+    for _, p in ipairs({ 13, 14, 9, 10, 5 }) do pages[#pages + 1] = { id = "p" .. p, e16page = p, title = "P", slots = row(0, "track", 1, "volume", nil, 16), fallback = { type = "qlink", mode = "project2" } } end
+    w.load(map({ pages = pages }))
+    for _, p in ipairs({ 13, 14, 9, 10, 5 }) do w.page(p); w.ticks(150); H.eq(rings(w, 13), want, "mapped page " .. p .. ", value " .. pos) end
+    H.eq(w.errors(), nil, "no errors")
+  end
+end)
+
 H.run()

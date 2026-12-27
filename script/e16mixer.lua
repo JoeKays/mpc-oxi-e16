@@ -257,7 +257,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   local mk = false                                  -- the zero/centre marker: arc colour, distinguished by form (2 seam LEDs)
   if f then
     a, z = 1, 16                                  -- overload: the whole ring flashes
-  elseif pg == P_PAN or pg == PPANB then
+  elseif (pg == P_PAN or pg == PPANB) and not qc(i) then
     -- PAN is bipolar: the zero point is the TOP seam (LEDs 8|9), like a pan knob.
     -- The CENTRE MARK follows the label's own rounding (d == 0 is "C"): the
     -- label rounds a whole +-81.9-unit band to C, so the ring must show the
@@ -288,7 +288,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   -- is reading then, and a turned knob must not hide its echo. v1.7.0: VOL A
   -- too (per-track VU via the OXIE16 Meter insert); VOL B cells 12-15 keep
   -- the master pair VU, cells 0-11 the submix/return insert VU.
-  local isVol = (pg == P_VOL or pg == PVOLB)
+  local isVol = (pg == P_VOL or pg == PVOLB) and not qc(i)   -- a Q-Link looks the same on every page: a plain arc
   local mtr = nil
   if isVol and not f and own[i] == 0 and (vu[i] or 0) > 0 then
     mtr = math.max(1, math.min(16, ((vu[i] or 0) * 16 + 126) // 127))
