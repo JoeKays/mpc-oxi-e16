@@ -126,10 +126,12 @@ piece ships prebuilt in the release zip's `mode-sync/` folder — nothing
 to compile; the zip's `mode-sync/README.md` is the step-by-step
 quickstart for both paths. In short:
 
-1. Copy the Sidekick panel add-in (the release zip's `mode-sync/
+1. Skip this step if MPC Sidekick is already installed
+   (`/data/mpc-addins/sidekick/panel.so` exists): our trimmed copy would
+   replace it. Otherwise copy the Sidekick panel add-in (the release zip's `mode-sync/
    sidekick/` folder, or `tools/sidekick-addin/` in a checkout:
    panel.so, sidekick.conf, addin.manifest, mpc-plugin.json plus the
-   shared installer scripts) to `/data/mpc-addins/sidekick/` and run
+   shared installer scripts) to a temporary folder on the MPC and run
    `sh install.sh -y` there; it registers the .so in MPC's LD_PRELOAD
    and restarts MPC (save your project first).
 2. Copy the prebuilt `oxie16bridge.so` from the release zip's

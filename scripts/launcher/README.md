@@ -10,7 +10,7 @@ mode menu (page after the last mode page).
 | Step | What | Where |
 | --- | --- | --- |
 | 1 | Signed controller pair `OXIE16.lua` + `OXIE16.ini` | `/nvme/MPC Documents/Devices/OXIE16/` |
-| 2 | Sidekick panel add-in (mode sync foundation) | `/data/mpc-addins/sidekick/` (LD_PRELOAD drop-in) |
+| 2 | Sidekick panel add-in (mode sync foundation); **skipped if Sidekick is already installed**, its files and settings stay untouched | `/data/mpc-addins/sidekick/` (LD_PRELOAD drop-in) |
 | 3 | OXIE16 Meter add-in (VU rings, dBFS, clip flash) | `/data/mpc-addins/oxie16-meter/` (LD_PRELOAD drop-in) |
 | 4 | OXIE16 Mode Bridge add-in | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
 | 5 | OXIE16 Meter VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/` |

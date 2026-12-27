@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# tests/test_launcher.sh -- runs scripts/launcher/launch.sh with the real
+# add-in installer in a scratch root. No device, no root, no built binaries.
+#   bash tests/test_launcher.sh
+set -u
+cd "$(dirname "$0")/.."
+REPO=$PWD
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+pass=0; bad=0
+check() { local what="$1"; shift; if "$@"; then pass=$((pass+1)); echo "PASS  $what"; else bad=$((bad+1)); echo "FAIL  $what"; fi; }
+SH=sh; command -v busybox >/dev/null 2>&1 && SH="busybox ash"   # the MPC's shell when available
+
+mkdir -p "$T/bin"
+printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$T" > "$T/bin/systemctl"; chmod +x "$T/bin/systemctl"
+
+fake_so() {   # file text: an ELF header check_so accepts (aarch64, little endian), then the text
+    printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\003\000\267\000%s' "$2" > "$1"
+}
+addin_files() { tr -d '\r' < "$REPO/tools/sidekick-addin/$1" > "$2/$1"; }
+
+setup() {   # name
+    W="$T/$1"; D="$W/root"; L="$W/OXIE16Setup"; A="$D/data/mpc-addins"
+    mkdir -p "$L/pkg/meter-insert/JoeKays - VST - OXIE16 Meter/VST" "$D/nvme/MPC Documents/Devices/Addin Restore" \
+             "$D/usr/lib/systemd/system" "$D/run/systemd/system" "$A"
+    printf '[Service]\nExecStart=/bin/true\n' > "$D/usr/lib/systemd/system/acvs.service"
+    tr -d '\r' < scripts/launcher/launch.sh > "$L/launch.sh"
+    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"
+    fake_so "$L/pkg/meter-insert/JoeKays - VST - OXIE16 Meter/VST/x.so" vst
+    touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
+    local a
+    for a in sidekick:sidekick:panel.so:sidekick.conf metering:oxie16-meter:meter.so: oxie16:oxie16:oxie16bridge.so:; do
+        IFS=: read -r dir id so conf <<< "$a"
+        mkdir -p "$L/pkg/$dir"
+        for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
+        printf 'ADDIN_ID=%s\nADDIN_NAME="%s"\nADDIN_SO=%s\nADDIN_CONF=%s\n' "$id" "$id" "$so" "$conf" > "$L/pkg/$dir/addin.manifest"
+        fake_so "$L/pkg/$dir/$so" "new-$id"
+        [ -z "$conf" ] || echo "bind=127.0.0.1" > "$L/pkg/$dir/$conf"
+    done
+}
+run() {
+    : > "$T/systemctl.log"
+    ( cd "$L" && PATH="$T/bin:$PATH" OXIE16_TEST_ROOT="$D" AZ0X_SCRIPT_SRCDIR="$L" ADDIN_INSTALL_TEST=1 \
+      SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" $SH launch.sh )
+    grep -q "INSTALL OK" "$L/STATUS.txt" || { sed 's/^/      | /' "$L/install.log"; }
+}
+sums() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
+status_ok() { grep -q "INSTALL OK" "$L/STATUS.txt"; }
+preloads() { grep -rhs "LD_PRELOAD=.*$1" "$D/etc" "$D/run" "$D/usr" | grep -q .; }
+restarted_once() { [ "$(grep -c '^restart acvs' "$T/systemctl.log")" = 1 ]; }
+
+echo "-- no Sidekick"
+setup fresh; run
+check "fresh: install ok" status_ok
+check "fresh: our panel add-in is installed" cmp -s "$L/pkg/sidekick/panel.so" "$A/sidekick/panel.so"
+for x in sidekick/panel.so oxie16-meter/meter.so oxie16/oxie16bridge.so; do check "fresh: $x registered" preloads "$x"; done
+check "fresh: bridge has its uninstaller" test -f "$A/oxie16/uninstall.sh"
+check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/x.so"
+check "fresh: exactly one MPC restart" restarted_once
+
+echo "-- full Sidekick with user settings"
+setup full; mkdir -p "$A/sidekick"
+for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$A/sidekick"; done
+printf 'ADDIN_ID=sidekick\nADDIN_NAME="MPC Sidekick"\nADDIN_SO=panel.so\nADDIN_CONF=sidekick.conf\nADDIN_FILES="sidekick relay.sh"\n' > "$A/sidekick/addin.manifest"
+fake_so "$A/sidekick/panel.so" upstream; fake_so "$A/sidekick/sidekick" relay
+printf '#!/bin/sh\n' > "$A/sidekick/relay.sh"; echo "bind=0.0.0.0 # mine" > "$A/sidekick/sidekick.conf"
+before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
+check "full: install ok" status_ok
+check "full: every Sidekick file and setting unchanged" test "$before" = "$after"
+for x in sidekick/panel.so oxie16-meter/meter.so oxie16/oxie16bridge.so; do check "full: $x registered" preloads "$x"; done
+
+echo "-- Sidekick without an installer"
+setup bare; mkdir -p "$A/sidekick"; fake_so "$A/sidekick/panel.so" upstream
+before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
+check "bare: our install still succeeds" status_ok
+check "bare: Sidekick unchanged" test "$before" = "$after"
+
+echo "-- update (our trimmed copy, libraries in use)"
+setup update; run
+exec 9< "$A/oxie16-meter/meter.so"; old=$(sha256sum < "$A/oxie16-meter/meter.so")
+fake_so "$L/pkg/metering/meter.so" newer; run
+check "update: install ok" status_ok
+check "update: the new library is in place" cmp -s "$L/pkg/metering/meter.so" "$A/oxie16-meter/meter.so"
+check "update: a library in use keeps its content (renamed, not rewritten)" test "$old" = "$(sha256sum <&9)"
+exec 9<&-
+
+echo "$pass passed, $bad failed"
+[ "$bad" = 0 ]

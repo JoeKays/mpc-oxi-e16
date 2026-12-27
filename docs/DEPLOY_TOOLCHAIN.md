@@ -101,8 +101,9 @@ the release zip's `mode-sync/` folder.
    through the shared Open MPC installer, which registers the .so in
    the acvs service's LD_PRELOAD drop-in and restarts MPC. Ship
    `panel.so sidekick.conf addin.manifest mpc-plugin.json install.sh
-   uninstall.sh addin-lib.sh` to `/data/mpc-addins/sidekick/` and run
-   `sh install.sh -y` there (needs Developer Mode for root SSH; MPC's
+   uninstall.sh addin-lib.sh` to a temporary folder and run
+   `sh install.sh -y` there, but never over an installed Sidekick
+   (`/data/mpc-addins/sidekick/panel.so` exists: skip this step) (needs Developer Mode for root SSH; MPC's
    live III root filesystem is read-only, so the drop-in lands in /run).
 3. **Reboot persistence:** install the community `addin-restore` patch
    (open-mpc/mpc-vst-plugins, Plugin Manager > patches, or its

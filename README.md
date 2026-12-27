@@ -81,7 +81,9 @@ everything from the MPC touchscreen — no SSH, no terminal:
 
 The launcher installs the controller script, all three LD_PRELOAD add-ins
 (Sidekick, Meter, Mode Bridge), the OXIE16 Meter VST2 insert plugin, and
-the addin-restore patch. After every power cycle the MPC **restarts once
+the addin-restore patch. If you already use
+[MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
+its settings are left untouched. After every power cycle the MPC **restarts once
 automatically** (the display goes dark for a few seconds): the addin-restore
 patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.

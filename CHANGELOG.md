@@ -2,7 +2,7 @@
 
 ## v1.6.0
 
-*(Released 26.12.2026. Bundles the internal v1.8.0 line.)*
+*(Released 26.12.2026, installer updated 27.12.2026. Bundles the internal v1.8.0 line.)*
 
 > **MPC 3.11+ one-tap install:** copy the `OXIE16Setup` folder from the
 > release zip to `Launchers/OXIE16Setup/` on a USB drive or the internal
@@ -12,6 +12,12 @@
 > project first (MPC restarts). The E16 scene still needs Disk Mode.
 > After every power cycle the MPC restarts once automatically (the
 > addin-restore patch detects missing add-ins and rewrites them).
+>
+> **Downloaded v1.6.0 before 27.12.2026?** Please download it again: the
+> first zips were incomplete, and their launcher replaced an installed
+> [MPC Sidekick](https://github.com/jhirn/mpc-sidekick/releases) with our
+> trimmed copy. If that happened to you, install Sidekick again; the
+> launcher now leaves it and its settings alone.
 >
 > **Manual install:** deploy ALL THREE sides: the signed MPC pair
 > `OXIE16.lua` + `OXIE16.ini`, the VST2 plugin
@@ -53,6 +59,11 @@
 - Epoch seen-mask uses kMax bits (48 of 64), preventing corruption of
   the cycle counter when more than 16 instances are active.
 - Empty VOL cells (colour 0,0,0) show no LED at all.
+- **The launcher never overwrites an installed MPC Sidekick.** Our trimmed
+  panel add-in is only installed when no Sidekick is there.
+- **Add-in updates no longer write into libraries the running MPC has
+  loaded**, which could crash it. They are staged and renamed.
+- The Mode Bridge add-in ships its `uninstall.sh`.
 
 ## v1.5.0
 

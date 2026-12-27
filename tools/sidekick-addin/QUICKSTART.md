@@ -18,9 +18,13 @@ and unpack everything). Pick one.
 
 ### 1. The panel add-in (the piece that presses the mode buttons)
 
+**Skip this step if MPC Sidekick is already installed**
+(`ls /data/mpc-addins/sidekick/panel.so` finds a file): the full Sidekick
+contains this add-in, and our trimmed copy would replace it.
+
 ```sh
-scp sidekick/* root@<mpc>:/data/mpc-addins/sidekick/
-ssh root@<mpc> "cd /data/mpc-addins/sidekick && sh install.sh -y"
+scp -r sidekick root@<mpc>:/tmp/oxie16-sidekick
+ssh root@<mpc> "cd /tmp/oxie16-sidekick && sh install.sh -y"
 ```
 
 ### 2. Our bridge (the piece the MPC script writes through)
@@ -41,7 +45,7 @@ mkdir /tmp/ms && cd /tmp/ms
 wget -O oxie16-v1.4.0.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v1.4.0/oxie16-v1.4.0.zip
 unzip oxie16-v1.4.0.zip
 sha256sum -c SHA256SUMS.txt
-sh mode-sync/sidekick/install.sh -y
+[ -f /data/mpc-addins/sidekick/panel.so ] || sh mode-sync/sidekick/install.sh -y
 mkdir -p /data/mpc-addins/oxie16
 cp mode-sync/oxie16bridge.so /data/mpc-addins/oxie16/
 ```

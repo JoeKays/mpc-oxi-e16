@@ -99,7 +99,7 @@ fi
 cat > "$PKG/oxie16/mpc-plugin.json" <<'EOF'
 {"type": "bridge", "arch": "aarch64"}
 EOF
-cp tools/sidekick-addin/install.sh "$PKG/oxie16/"
+cp tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh "$PKG/oxie16/"
 cp tools/sidekick-addin/addin-lib.sh "$PKG/oxie16/"
 
 # 5. VST2 meter insert plugin
