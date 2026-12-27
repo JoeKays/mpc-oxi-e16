@@ -387,7 +387,7 @@ static void ports(struct client *c, int head) {
 			a++;
 			if (!strncmp(line, "Client", 6)) {             // not the MPC app itself, nor what is only inside
 				snprintf(who, sizeof who, "%s", a);
-				use = strcmp(a, "System") && strcmp(a, "Midi Through") && strcmp(a, "JUCE") && !(strstr(z, "[User") && !strncmp(a, "MPC", 3));
+				use = strcmp(a, "System") && strcmp(a, "Midi Through") && !(strstr(z, "[User") && !strncmp(a, "MPC", 3));
 				continue;
 			}
 			char *caps = strchr(z, '(');
@@ -395,7 +395,20 @@ static void ports(struct client *c, int head) {
 			if (strncmp(a, who, strlen(who))) snprintf(name, sizeof name, "%s %.110s", who, a);   // the name as the app (JUCE) makes it
 			else snprintf(name, sizeof name, "%.190s", a);
 			if (strpbrk(name, "\"\\\t")) continue;
-			n += snprintf(b + n, sizeof b - (size_t)n, "%s\"%d\":\"%s\"", first ? "" : ",", portid(name, out ? "Output" : "Input"), name);
+			// Names the app changes. The USB ports before it makes the number, the others only on its screen.
+			char shown[200];
+			const char *din = strstr(name, " DIN-");
+			if (!strcmp(name, "f_midi-0")) strcpy(name, "USB MIDI Port 1");
+			else if (!strcmp(name, "f_midi-1")) strcpy(name, "USB MIDI Port 2");
+			else if (!strcmp(name, "f_midi")) strcpy(name, "USB MIDI Port");
+			else if (!strncmp(name, "f_midi", 6)) continue;    // the app does not offer it
+			strcpy(shown, name);
+			if (!strncmp(name, "JUCE Virtual", 12)) {
+				if (strcmp(name, out ? "JUCE Virtual MIDI Output 2" : "JUCE Virtual MIDI Input 2")) continue;
+				strcpy(shown, "Remote");
+			} else if (!strncmp(name, "MPC", 3) && din && din[5] >= 'A' && din[5] <= 'D' && !din[6])
+				snprintf(shown, sizeof shown, "MPC %c", out ? din[5] : din[5] - 'A' + '1');
+			n += snprintf(b + n, sizeof b - (size_t)n, "%s\"%d\":\"%s\"", first ? "" : ",", portid(name, out ? "Output" : "Input"), shown);
 			first = 0;
 		}
 		if (f) fclose(f);

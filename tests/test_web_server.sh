@@ -22,6 +22,10 @@ Client  16 : "MPC LIVE III" [Kernel Legacy]
   Port   1 : "Private" (RWeX) [In/Out]
   Port   2 : "DIN-A" (RWeX) [In/Out]
     Connecting To: 128:0
+Client  20 : "f_midi" [Kernel Legacy]
+  Port   0 : "f_midi-0" (RWeX) [In/Out]
+  Port   1 : "f_midi-1" (RWeX) [In/Out]
+  Port   2 : "f_midi-2" (RWeX) [In/Out]
 Client  24 : "E16 Launcher" [Kernel Legacy]
   Port   0 : "E16 Launcher MIDI 1" (RWeX) [In/Out]
 Client  28 : "Keys" [Kernel Legacy]
@@ -31,7 +35,10 @@ Client 128 : "MPC 3" [User Legacy]
   Output pool :
     Pool size          : 500
 Client 129 : "JUCE" [User Legacy]
+  Port   0 : "Virtual MIDI Output 1" (-We-) [Out]
+  Port   1 : "Virtual MIDI Output 2" (-We-) [Out]
   Port   2 : "Virtual MIDI Input 1" (R-e-) [In]
+  Port   3 : "Virtual MIDI Input 2" (R-e-) [In]
 Client 130 : "Boutons Pistes" [User Legacy]
   Port   0 : "Boutons Pistes" (RWe-) [In/Out]
 EOF
@@ -74,9 +81,9 @@ EOF
 g++ -o "$T/h" "$T/h.cpp"
 "$T/oxie16web" -f -p 8627 -d "$T/s" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
 PORTS=$(curl -s http://127.0.0.1:8627/api/ports); kill $SP; wait $SP 2>/dev/null
-w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "$1"; }
-D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"
-check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input),$(w "$E1" Input),$(w Keys Input),$(w "$B1" Input)},\"out\":{$(w "$D1" Output),$(w "$E1" Output),$(w "$B1" Output)}}"
+w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "${3:-$1}"; }
+D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"; U1="USB MIDI Port 1"; U2="USB MIDI Port 2"; J="JUCE Virtual MIDI"
+check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input "MPC 1"),$(w "$U1" Input),$(w "$U2" Input),$(w "$E1" Input),$(w Keys Input),$(w "$J Input 2" Input Remote),$(w "$B1" Input)},\"out\":{$(w "$D1" Output "MPC A"),$(w "$U1" Output),$(w "$U2" Output),$(w "$E1" Output),$(w "$J Output 2" Output Remote),$(w "$B1" Output)}}"
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
