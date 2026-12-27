@@ -3292,7 +3292,7 @@ do
   end
   -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
   -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
-  X.o = { map = {}, new = {}, page = {}, newPage = {}, set = 0, n = 0, k = 0, last = -1e9 }
+  X.o = { map = {}, new = {}, page = {}, newPage = {}, want = {}, set = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o
     if o.off then return end
@@ -3335,6 +3335,16 @@ do
       if o.k >= o.n then
         for key, x in pairs(o.new) do if x < 0 then o.new[key] = nil end end
         o.map, o.new, o.page, o.newPage, o.k = o.new, {}, o.newPage, {}, 0
+        for key, w in pairs(o.want) do                     -- what was set from here: did the MPC take it?
+          if o.map[key] == w[1] then
+            if tick >= w[2] - 40 then o.want[key] = nil end
+          elseif tick < w[2] then o.map[key] = w[1]        -- the audio thread of the MPC does it a moment later
+          else
+            o.want[key] = nil
+            log("mixer: output of " .. w[3] .. " is " .. tostring(o.map[key]) .. ", not " .. w[1])
+            tell("The MPC did not take the output of " .. w[3] .. ".")
+          end
+        end
         return
       end
     end
@@ -3519,8 +3529,8 @@ do
     local a, b = c.key:match("^(%d+):(%d+)$")
     a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
     local ok, r = pcall(function() return { o.fn(12, page, code, a, b) } end)
-    log("mixer: output of " .. c.name .. " -> " .. code .. ": " .. tostring(ok and r[1]) .. " " .. tostring(ok and r[2] or r))
-    if ok and r[1] == 1 and r[2] == code then o.map[c.key], o.new[c.key] = code, nil; look(id)
+    log("mixer: output of " .. c.name .. " -> " .. code .. ": " .. tostring(ok and r[1] or r))
+    if ok and r[1] == 1 then o.map[c.key], o.want[c.key] = code, { code, tick + 75, c.name }; look(id)
     else tell("The MPC did not take the output of " .. c.name .. "."); o.due = o.due or tick + 25 end
   end
   function X.rename(id, was)                               -- the new name came before, one character a time (22), then its length and sum (24)

@@ -39,7 +39,8 @@ struct InsBase { virtual ~InsBase() {} char pad[0x98] = {}; };
 struct InsSecond { virtual ~InsSecond() {} uint64_t pad[5] = {}; uint64_t plugin = 0; char tail[0x260] = {}; };
 struct InsertEffect : InsBase, InsSecond {};
 struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEffect*> slots; char tail[0x400] = {}; };
-struct Program { virtual ~Program() {} char pad[0x5e8] = {}; uint64_t prop = 0, ring = 0, first = (uint64_t)&ring, busy = 0; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
+#define V(n) virtual void v##n() {}                      // the destructor takes two places, setParameter is at +0x50
+struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
@@ -93,7 +94,12 @@ static bool rowIs(const int64_t* v, const char* name)
 }
 
 static int g_sets = 0;
-static void setStandIn(unsigned char* property, const void* value) { memcpy(property + 0x20, value, 32); ++g_sets; }
+void Program::setParameter(uint32_t component, uint32_t parameter, float value)
+{
+    const int x = (int)value;
+    if (component != 0x101 || parameter != 0x145) { printf("wrong parameter\n"); _exit(1); }
+    dest = x < 9 ? 1 : 2; sub = x < 9 ? x - 1 : x - 9; bits = 3; ++g_sets;
+}
 
 int main()
 {
@@ -142,15 +148,14 @@ int main()
     const int64_t h1 = v[2], h2 = v[3];
     call(page, v, 12, 9, h1, h2);
     if (v[0] != 0) { printf("set without the function: %lld\n", (long long)v[0]); return 1; }
-    trackmap::g_setter.store((uint64_t)(uintptr_t)&setStandIn);
+    trackmap::g_setter = (*(uint64_t**)plain->x->owner)[10];     // as if its code had been checked
+    call(-1, v, 12); if (v[0] != 1) { printf("not possible: %lld\n", (long long)v[0]); return 1; }
     call(page, v, 12, 9, h1 + 1, h2);
     if (v[0] != -2 || g_sets) { printf("set on another track\n"); return 1; }
-    plain->x->owner->busy = 1; call(page, v, 12, 9, h1, h2); plain->x->owner->busy = 0;
-    if (v[0] != -2 || g_sets) { printf("set while the listeners are called\n"); return 1; }
     for (const int64_t code : { 1, 8, 9, 10, 24 })
     {
         call(page, v, 12, code, h1, h2);
-        if (v[0] != 1 || v[1] != code || out("Renamed") != code) { printf("set %lld: status %lld, now %lld\n", (long long)code, (long long)v[0], (long long)v[1]); return 1; }
+        if (v[0] != 1 || out("Renamed") != code) { printf("set %lld: failed\n", (long long)code); return 1; }
     }
     call(page, v, 12, 25, h1, h2);
     if (v[0] != -2 || g_sets != 5) { printf("set out of range\n"); return 1; }

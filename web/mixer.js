@@ -180,7 +180,8 @@
     s.toText.textContent = outText(x); s.toText.title = x == null ? '' : 'Audio output';
     if (!list) return;
     const all = range(24, (i) => i + 1).filter((n) => (n < 9 ? s.id < 128 && names[127 + n] : names[131 + n]));
-    if (!all.includes(x)) all.unshift(x);                   // off, or one side of a pair: to be seen, not to be chosen again
+    const place = (n) => (n > 100 ? 9.5 + ((n - 101) >> 1) : n);
+    if (!all.includes(x)) { all.push(x); all.sort((a, b) => place(a) - place(b)); }   // off, or one side of a pair: right after its pair
     s.toAll = all;
     s.toStep.forEach((b, i) => { const to = all[all.indexOf(x) + (i ? 1 : -1)]; b.disabled = !(to >= 1 && to < 25); b.setAttribute('aria-label', b.title + ' ' + s.title); });
     if (document.activeElement === s.toList) return;
