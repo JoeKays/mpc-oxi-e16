@@ -20,11 +20,12 @@
 > (fourth from top) on every track/submix/return you want metered.
 
 ### Added
-- **Stem recorder:** long-press any VOL B cell to record all metered
+- **Stem recorder:** long-press encoder 12 on VOL B (the cell of
+  return 4, right end of the third row from the bottom) to record all metered
   tracks as individual FLAC files (24-bit, one per instance) to
   `/nvme/MPC Documents/Recordings/`. Filenames include full MPC track
   names (e.g. `trk01_Drums.flac`, `sub1_Main Submix.flac`).
-- **Master recorder:** long-press VOL B output cells (12–15) to record
+- **Master recorder:** long-press a VOL B output cell (encoders 13–16, top row) to record
   all 4 output pairs simultaneously as FLAC.
 - **REC labels:** VOL B output cells show REC1/REC3/REC5/REC7 during
   recording.

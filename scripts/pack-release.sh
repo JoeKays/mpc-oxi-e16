@@ -20,6 +20,8 @@
 #   meter-insert/             the optional prebuilt OXIE16 Meter VST2 insert
 #                             (v1.5.0): per-track/submix/return VU + a README
 #                             quickstart
+#   OXIE16Setup/              the one-tap MPC 3.11 Launcher installer (v1.6.0,
+#                             assembled by scripts/pack-launcher.sh)
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
 #                             RELEASE_NOTES.md, and the readable source as
@@ -97,6 +99,17 @@ if [ -f "tools/meterinsert/build/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-a
   cp tools/meterinsert/QUICKSTART.md "$rel/meter-insert/README.md"
 else
   echo "pack-release: no built OXIE16 Meter in tools/meterinsert/build — packing without the meter-insert folder (optional)" >&2
+fi
+# the one-tap MPC 3.11 Launcher installer (v1.6.0): always re-assembled from
+# the same artifacts as the folders above, so it can never ship a stale pair.
+# CI has no signed pair and packs without it; on the maintainer's machine a
+# failing pack-launcher.sh aborts the release
+if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
+  bash scripts/pack-launcher.sh
+  cp -r release/launcher "$rel/OXIE16Setup"
+  cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
+else
+  echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
 fi
 # the working tree can carry CRLF line endings (Windows checkout); strip
 # a trailing CR before matching so the tag compare and the section guard

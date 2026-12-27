@@ -109,6 +109,10 @@ cp -r "$VSTDIR" "$PKG/meter-insert/"
 # 6. addin-restore patch
 cp tools/sidekick-addin/addin-restore-patch.sh "$PKG/"
 
+# BusyBox ash chokes on CRLF: a Windows checkout must not leak into the package
+find "$LAUNCHER" -type f \( -name '*.sh' -o -name '*.manifest' -o -name '*.conf' -o -name '*.json' \) \
+  -exec sed -i 's/\r$//' {} +
+
 echo "pack-launcher: pkg/ assembled at $PKG"
 echo "  controller pair:  $(sha256sum "$PKG/OXIE16.lua" | cut -c1-16)…"
 echo "  sidekick:         $(sha256sum "$PKG/sidekick/panel.so" | cut -c1-16)…"

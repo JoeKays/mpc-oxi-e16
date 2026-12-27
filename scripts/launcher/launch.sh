@@ -112,7 +112,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     VSTDST="/nvme/VST2 Plugins"
     if [ -d "$VSTPKG" ]; then
         rm -rf "$VSTDST/JoeKays - VST - OXIE16 Meter"
-        if cp -r "$VSTPKG" "$VSTDST/"; then
+        if mkdir -p "$VSTDST" && cp -r "$VSTPKG" "$VSTDST/"; then
             ok "OXIE16 Meter VST2 plugin copied to $VSTDST/"
         else
             fail "could not copy the VST2 plugin to $VSTDST/"

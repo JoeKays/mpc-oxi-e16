@@ -1,0 +1,2 @@
+# shell scripts run under bash / BusyBox ash: always LF, on Windows checkouts too
+*.sh text eol=lf

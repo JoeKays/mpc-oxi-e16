@@ -39,7 +39,9 @@ jobs:
           # the maintainer clobbers the same asset with the complete zip
           # right after: gh release upload vX.Y.Z release/oxie16-vX.Y.Z.zip --clobber
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" "release/oxie16-${GITHUB_REF_NAME}.zip" --clobber
+            # never overwrite: an existing asset may be the maintainer's complete
+            # zip (v1.6.0 lost its signed pair to a CI clobber after a tag move)
+            echo "release exists, its assets stay untouched"
           else
             gh release create "${GITHUB_REF_NAME}" "release/oxie16-${GITHUB_REF_NAME}.zip" \
               --title "${GITHUB_REF_NAME}" \
