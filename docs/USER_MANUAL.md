@@ -69,6 +69,11 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   first. Needs the Sidekick add-in and an MPC OS version it supports (3.11),
   else holding does nothing; `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
+- **Hybrid pages** (volumes, with Q-Links on the free encoders) - the editor's Page
+  tab sets `Q-Links from`: a fixed mode, which the MPC switches to when you open
+  the page, or `last opened`: the Q-Links that were open last, on the E16 or on
+  the MPC, without switching the MPC. Needs a script from this version on; an
+  older one leaves such a page out.
 - **Push (page 4)** — toggles a boolean Q-Link (LOOP, METRONOME, …) or steps
   a multi-value enum (e.g. Off → Follow → Page, push always re-selects Follow).
   Pushing a parameter that is neither is ignored.

@@ -530,7 +530,7 @@ local function learner(o)
     return string.format('{"version":"1","bank":1,"mode":%d,"mode_exact":true,"learn":%s,"learn_add":%s,"learn_range":%s,"learn_behaviour":"%s","learn_clear":%s,"qmode_enum":1,"momentary":[0,0],"assign":%s,"t":%d}\n',
       d.mode, tostring(d.learn), tostring(d.add), tostring(d.range), d.beh, o.old and "null" or "true", d.q and '{"q":' .. d.q .. ',"targets":[' .. table.concat(t, ",") .. "]}" or "null", w.t)
   end
-  names()
+  names(); d.assignNames = names
   local function lib(_, sym)
     if sym == "oxie16_cmd" then return function(_, line) d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end end
     if sym == "oxie16_read" then return function(path, off, ...)
@@ -629,6 +629,26 @@ H.test("a Q-Link's ring looks the same on every page, built-in or mapped, whatev
     for _, p in ipairs({ 13, 14, 9, 10, 5 }) do w.page(p); w.ticks(150); H.eq(rings(w, 13), want, "mapped page " .. p .. ", value " .. pos) end
     H.eq(w.errors(), nil, "no errors")
   end
+end)
+
+H.test("a hybrid page can keep the Q-Links opened last instead of a fixed mode", function()
+  local d, w = learner({ ntracks = 12 })
+  local function hybrid(id, p, mode) return { id = id, e16page = p, title = id, fallback = { type = "qlink", mode = mode }, slots = row(0, "track", 1, "volume", nil, 16) } end
+  w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last"), hybrid("FIXED", 14, "project2"), { id = "s", e16page = 5, title = "PAN", slots = row(0, "track", 1, "pan", nil, 8) } } })
+  d.slots[12] = { { track = "a", name = "Wobble", id = 5 } }; d.assignNames()
+  local function modes() local n, last = 0, nil; for _, c in ipairs(d.cmds) do if c:match("^qlink mode") then n = n + 1; last = c end end return n, last end
+  d.run(300)
+  for _, p in ipairs({ { 15, 5 }, { 11, 4 }, { 14, 12 } }) do                                -- Track, Project 1, another hybrid page
+    w.page(p[1]); d.run(120); local n = modes(); H.eq(d.mode, p[2], "mode of page " .. p[1])
+    w.page(5); d.run(60); w.page(13); d.run(160)
+    H.eq(modes(), n, "opening the page sends no mode"); H.eq(d.mode, p[2], "the MPC stays there"); H.eq(w.title(), "LAST"); H.eq(label(w, 12), "Wobb", "and its Q-Links show"); H.eq(w.m.boundat(12), 12, "and turn"); H.eq(w.S.mp.hybMode(), p[2])
+  end
+  d.mode = 4; d.run(160); H.eq(w.S.mp.hybMode(), 4, "changed on the MPC itself: noticed")
+  d.down(12); d.run(60); d.move("Drive", 7); d.run(10); d.up(12); d.run(200); H.eq(d.is(12), "Drive", "quick learn works there"); d.clean("last")
+  d.mode = 15; d.run(160); d.down(12); d.run(60); H.eq(d.learn, false, "but not in Screen"); d.up(12); d.run(30)
+  w.page(14); d.run(120); H.eq(d.mode, 12, "a fixed page still switches"); w.page(13); w.ticks(5); w.page(11); d.run(5); w.page(13); d.run(160); H.eq(d.mode, 4, "quick page changes"); H.eq(w.S.mp.hybMode(), 4); H.eq(w.errors(), nil, "no errors")
+  d, w = learner({ ntracks = 12, none = true })                                              -- no add-in: the mode is unknown
+  w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last") } }); d.run(400); H.eq(label(w, 11), "TR12"); d.slots[12] = { { track = "a", name = "Wobble", id = 5 } }; d.assignNames(); d.run(120); H.eq(label(w, 12), "Wobb", "the Q-Links show anyway"); H.eq(w.errors(), nil, "no errors")
 end)
 
 H.run()

@@ -169,7 +169,7 @@
   // ---------------------------------------------------------------- page picker: same places as on the E16
   function openPage(n) {
     if (ui.live || ui.order) { ui.picker = false; if (Live.status === 'on') Live.act('g', n); renderKnobs(); return; }   // the E16 opens it and the picture follows
-    ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
+    ui.pos = n; ui.picker = false; editKey = null; C.enterPage(sim, pageAt(n)); if (!pageAt(n) && ui.tab === 'enc') ui.tab = 'page'; render(); }
   function renderPages() {
     $('pages').replaceChildren(h('h2', {}, 'Pages'), h('div', { className: 'picker' }, C.BUILTIN.map((name, i) => {
       const p = pageAt(i + 1), on = ui.pos === i + 1;
@@ -474,7 +474,7 @@
         field('Color', select('Color', [['track', 'from the track'], ['param', 'per parameter'], ['own', 'custom']], mode, (v) => each((s) => { s.color = v === 'own' ? '#00F7FF' : v; })),
           mode === 'own' ? h('input', { type: 'color', ariaLabel: 'Custom color', value: /^#/.test(color) ? color : (map.colors[color] || '#00F7FF'), oninput: (ev) => each((s) => { s.color = ev.target.value; }, 'color' + [...ui.sel]), onchange: () => { editKey = null; } }) : null),
         field('White LED', tri('valueLed', 'White LED')), field('Meter', tri('meter', 'Meter'))),
-      p.fallback && !types.includes('qlink') ? group('Hybrid', h('label', {}, h('input', { type: 'checkbox', checked: R('fallback') === true, onchange: (ev) => each((s) => { if (ev.target.checked) delete s.fallback; else s.fallback = false; }) }), ` Show the ${C.MODES[C.qlinkMode(p)]} Q-Link when the channel is missing`)) : null,
+      p.fallback && !types.includes('qlink') ? group('Hybrid', h('label', {}, h('input', { type: 'checkbox', checked: R('fallback') === true, onchange: (ev) => each((s) => { if (ev.target.checked) delete s.fallback; else s.fallback = false; }) }), ` Show the ${C.qlinkMode(p) === 'last' ? '' : C.MODES[C.qlinkMode(p)] + ' '}Q-Link when the channel is missing`)) : null,
       h('div', { className: 'row' }, btn(n > 1 ? 'Clear selection' : 'Clear encoder', () => edit(() => { p.slots = p.slots.filter((s) => !ui.sel.has(s.e16)); })))];
   }
   const FORMATS = [['{name} {param} {value}', 'Track 1 Volume -3 dB'], ['{name} {short_param} {value}', 'Track 1 Vol -3 dB'], ['{short_name} {param} {value}', 'TR1 Volume -3 dB'],
@@ -509,6 +509,7 @@
       group('Title bar', h('label', {}, h('input', { type: 'checkbox', checked: !!p.titleBar, onchange: (ev) => edit(() => { if (ev.target.checked) p.titleBar = C.titleBar(map, p); else delete p.titleBar; }) }), ' Own settings for this page'),
         p.titleBar ? titleBarFields(C.titleBar(map, p), (k, v, typing) => edit(() => { p.titleBar[k] = v; }, typing), key) : h('div', { className: 'row' }, h('span', { className: 'mut' }, 'Uses the settings for all pages.'), btn('Edit for all pages', () => { ui.tab = 'map'; renderInspector(); }))),
       group('Q-Links', modeField(p), h('label', {}, h('input', { type: 'checkbox', checked: !!p.fallback, onchange: (ev) => edit(() => { if (ev.target.checked) { needMode(p); p.fallback = { type: 'qlink', mode: C.qlinkMode(p) }; } else { p.qlinkMode = C.qlinkMode(p); delete p.fallback; } }) }), ' Hybrid: missing channels show the Q-Link at the same place'),
+        C.qlinkMode(p) === 'last' ? h('p', { className: 'mut' }, 'Shows the Q-Links that were open last, on the E16 or on the MPC. Opening this page does not switch the MPC.') : null,
         h('p', { className: 'mut' }, 'To put a certain Q-Link on an encoder, choose "Q-Link" as its channel.')),
       group('Switchable sends', h('div', { className: 'row' }, [1, 2, 3, 4].map((n) => btn('Send ' + n, () => {
         const next = list.includes(n) ? list.filter((x) => x !== n) : [...list, n].sort();

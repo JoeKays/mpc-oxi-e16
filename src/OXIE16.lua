@@ -729,7 +729,7 @@ local function sendMode(m)
     return
   end
   local ok = S.side("qlink mode " .. m)
-  S.mp.qmode = m
+  S.mp.qmode, S.mp.modeAt = m, tick
   log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok)))
   if ok then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
@@ -2191,7 +2191,10 @@ local function updateHyb()                     -- VOL A and mapped pages with a 
   -- VOL A visit after the project is ready; the demand is idempotent.
   if not CFG.hybFollowActive and not hybDemanded then
     hybDemanded = true
-    if CFG.hybSkipRedundantMode and not own and hybPrevPage == HYBRID.srcPage then
+    if own and S.mp.lastMode() then                        -- "last opened": the MPC stays where it is
+      S.mp.seeMode()
+      if tick - (S.mp.modeAt or -1000) < 40 then S.mp.demanded(nil) end   -- it is still switching to the page before
+    elseif CFG.hybSkipRedundantMode and not own and hybPrevPage == HYBRID.srcPage then
       -- V160: page 12's entry handler ALWAYS sends its mode (HARD RULE), so
       -- entering VOL A straight from it means mode 12 is guaranteed active --
       -- no redundant re-switch onto the page we are already on. This tracks
@@ -2393,7 +2396,7 @@ do
   local PNAME = { volume = "Volume", pan = "Pan", send1 = "Send 1", send2 = "Send 2", send3 = "Send 3", send4 = "Send 4",
     mute = "Mute", solo = "Solo" }
   local SCALE = { pct = 0, db = 1, pan = 2, none = 3 }
-  local QNUM = { project1 = 4, project2 = 12, track = 5, screen = 15 }
+  local QNUM = { project1 = 4, project2 = 12, track = 5, screen = 15, last = 0 }   -- last = whatever the MPC is in
   local ALIGN = { left = 0, center = 1, right = 2 }
   local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
@@ -2515,9 +2518,22 @@ do
     if r == nil then return false end
     return r.source.type == "qlink" or mp.page.fallback ~= nil and r.fallback and trim(getv(prop(k, "Name"))) == ""
   end
+  function mp.lastMode()                                   -- the page takes the Q-Link mode as it finds it
+    local p = mp.pages[cur]
+    return p ~= nil and QNUM[p.qlinkMode or p.fallback and p.fallback.mode] == 0
+  end
+  function mp.seeMode()                                    -- the mode may have been changed on the MPC itself: the add-in knows
+    if tick - (mp.modeAt or -1000) < 100 then return end   -- our own command is still on its way
+    local t = mp.read(SYNC_DIR .. "/panel.json")
+    local m = t and tonumber(t:match('"mode":(%d+)'))
+    if m and m ~= mp.qmode then mp.qmode = m; log("mode sync: the MPC is in qlink mode " .. m) end
+  end
   function mp.hybMode()                                    -- the Q-Link mode of the current page's hybrid cells, nil = none
     local p = mp.pages[cur]
-    if p then return QNUM[p.qlinkMode or p.fallback and p.fallback.mode] end
+    if p then
+      local n = QNUM[p.qlinkMode or p.fallback and p.fallback.mode]
+      return n == 0 and mp.qmode or n                      -- 0 = not known (yet): the Q-Links show anyway, without a layout
+    end
     return cur == HYBRID.page and QMODE[HYBRID.srcPage] or nil
   end
 
@@ -2768,6 +2784,7 @@ do
   -- ---------- 20 ms
   function mp.tick()
     if tick % 25 == 0 then
+      if mp.lastMode() then mp.seeMode() end
       if mp.hybMode() then updateHyb() end
       rescan()
     elseif mp.qdue and tick % 3 == 0 then

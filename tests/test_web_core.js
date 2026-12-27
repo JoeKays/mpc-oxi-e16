@@ -93,6 +93,10 @@ eq(one('volsend', 'down')[1].slots.filter((s) => s.source.index === 1).map((s) =
     eq([C.cell(m, pg, sim, 0).kind, C.cell(m, pg, sim, 8).text, C.cell(m, pg, sim, 15).text], ['channel', 'Cuto', 'Rele'], 'chosen Q-Links in the simulation');
     pg.fallback = { type: 'qlink', mode: 'project1' }; sim.counts.track = 6;
     eq([C.cell(m, pg, sim, 7).text, C.cell(m, pg, sim, 8).text], ['Rele', 'Cuto'], 'the hybrid filling still takes the Q-Link of the same place');
+    pg.fallback.mode = pg.qlinkMode = 'last'; eq(errs(), [], 'last opened is valid'); eq(C.normalize(JSON.parse(JSON.stringify(m))), m, 'and survives saving');
+    C.enterPage(sim, { qlinkMode: 'track', slots: [] }); C.enterPage(sim, pg); eq([C.cell(m, pg, sim, 7).text, C.cell(m, pg, sim, 8).text], ['S2  ', 'Pitc'], 'last opened: the Q-Links of the page before');
+    C.enterPage(sim, { slots: [] }); C.enterPage(sim, pg); eq(C.cell(m, pg, sim, 8).text, 'Pitc', 'a page without Q-Links in between changes nothing');
+    pg.fallback.mode = pg.qlinkMode = 'project1';
     pg.fallback.mode = 'track'; eq(errs().length, 1, 'two Q-Link modes on one page'); pg.fallback.mode = 'project1';
     eq(C.normalize(JSON.parse(JSON.stringify(m))), m, 'Q-Link pages survive saving');
     pg.slots[8].press = { action: 'toggleMute' }; eq(errs().length, 1, 'mute on a Q-Link'); delete pg.slots[8].press;

@@ -33,7 +33,7 @@
     recStems: 'Record stems', recMaster: 'Record master',
   };
   const DISPLAYS = { auto: 'automatic', db: 'dB', pan: 'Pan (L/C/R)', pct: 'Percent', none: 'no value' };
-  const MODES = { project1: 'Project 1', project2: 'Project 2', track: 'Track', screen: 'Screen' };
+  const MODES = { project1: 'Project 1', project2: 'Project 2', track: 'Track', screen: 'Screen', last: 'last opened' };   // last = the page leaves the MPC's mode alone
   const GROUPS = ['page', 'encoder', 'A', 'B', 'C', 'D'];
   const PARAM_COLORS = {
     volume: '#00FF33', pan: '#FFD500', send1: '#00F7FF', send2: '#4D7CFF', send3: '#C05CFF', send4: '#FF4DA6',
@@ -256,7 +256,12 @@
       c.vu = silent ? 0 : Math.round(clamp(Math.max(c.vu * 0.9, 35 + beat * (55 + (i * 17) % 37)), 0, 127));
     });
   }
-  function enterPage(sim) { sim.show.fill(0); sim.own.fill(0); sim.last = null; }
+  function enterPage(sim, page) {
+    sim.show.fill(0); sim.own.fill(0); sim.last = null;
+    const m = page && qlinkMode(page);
+    if (m && m !== 'last') sim.mode = m;
+  }
+  const simLinks = (page, sim) => { const m = qlinkMode(page); return sim.q[m === 'last' ? sim.mode || 'project1' : m]; };
 
   const slotAt = (page, e16) => page.slots.find((s) => s.e16 === e16) || null;
   function locate(map, page, sim, e16) {                    // what encoder e16 drives right now
@@ -264,12 +269,12 @@
     if (!slot) return { kind: 'dark' };
     const r = resolve(map, page, slot);
     if (r.source.type === 'qlink') {
-      const own = qlinkMode(page) && sim.q[qlinkMode(page)][r.source.index - 1];
+      const own = qlinkMode(page) && simLinks(page, sim)[r.source.index - 1];
       return own && own.name ? { kind: 'qlink', r, q: own } : { kind: 'dark', r };
     }
     const ch = channel(sim, r.source);
     if (ch) return { kind: 'channel', r, ch, param: realParam(page, r, sim.sends), send: sendOf(page, r, sim.sends) };
-    const q = page.fallback && r.fallback ? sim.q[qlinkMode(page)][e16] : null;
+    const q = page.fallback && r.fallback ? simLinks(page, sim)[e16] : null;
     return q && q.name ? { kind: 'qlink', r, q } : { kind: 'dark', r };
   }
   const uses = (r, a) => r.press.action === a || r.hold.action === a;
