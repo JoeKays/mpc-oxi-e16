@@ -22,6 +22,7 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   An encoder of the E16 can do it too: choose `New track from template` for press or hold in the editor.
 - **Output:** the list under the fader shows where the audio goes and changes it: `Sub 1`, `Out 1/2` and
   so on, after the pairs the single outputs like `Out 1`. `<none>` are those your MPC does not have.
+  Right after a start it can take some seconds until the outputs are in the list.
   `-` and `+` step through it. It needs the OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no
   function for this, so the plugin uses the one behind the screen of the MPC. If a firmware is different, the line only
   shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)

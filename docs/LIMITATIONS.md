@@ -146,7 +146,10 @@ and outputs 1-4 were missing), and the v1.4.1 fixed indices (0-7 = Submix
 project-dependent: with 27 normal tracks the slots sat elsewhere
 (the last two normal tracks sat where the master outs belonged,
 so no fixed track count can hold). Normal tracks that
-spill into the table are skipped, whatever the track count. The counts
+spill into the table are skipped, whatever the track count. While a project
+loads, the outputs can come later than the submixes: the scan goes on until all
+of them are there or two scans in a row find the same, and starts again when
+the outputs are no longer readable or another project is loaded. The counts
 themselves are fixed on the device (field info: 8 submixes,
 4 return tracks and 16 master/output tracks): the
 scan keeps up to 16 outputs (Out 1/2..31/32); VOL B shows the first four.

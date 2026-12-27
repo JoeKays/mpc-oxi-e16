@@ -43,6 +43,8 @@
 
 ### Fixed
 - The live view stayed empty until an E16 had been connected once.
+- After some starts the outputs were missing until the next restart, in the mixer (only `Sub 1` to `Sub 8` to choose) and on
+  VOL B and PAN B. The script stopped looking before the project was loaded. It also looks again after a project change.
 
 ## v1.7.0
 
