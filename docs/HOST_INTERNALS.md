@@ -34,6 +34,7 @@ The names of the functions are ours, the program has no symbols. The class names
                             +0x178  X*            normal tracks;  X + 0xa0 = Program*
                             +0x3f0  Program*      submixes and returns
 Program                     +0x610  output route, the copy for the screen
+                            +0x770  object with the number of output pairs at +0x1c
                             +0xa30  Inserts*
 5Track, the same base       -0x018  5Track*, the same base of the track in Send To, 0 = none
                             +0x3f8  int type: 0-5 drum, keygroup, plugin, MIDI and so on, 6 audio, 7 and up submixes, returns ...
@@ -62,7 +63,7 @@ secondary base the scan finds.
 | 4 | int | number of the submix or the output pair, from 0 |
 | 8 | uint64 | channels, bit 0 left, bit 1 right (3 = stereo) |
 | 16, 20 | int | seen as 0 and 1 |
-| 24 | float | gain: 1.0 stereo, 0.5 for a single output **[code]** |
+| 24 | float | gain: 1.0 stereo, 0.5 for one output **[code]** |
 
 This is the value of a property at `Program + 0x5f0` (listeners first, the value at `+0x20`).
 
@@ -75,10 +76,11 @@ The value is the index in the list of the MPC (`0x2a7d8c0` index to route, `0x2a
 | 0 | none |
 | 1-8 | submix 1-8, tracks only |
 | 9 ... | output pairs, 9 = Out 1/2 |
-| 9 + number of pairs ... | single outputs, left and right in turn **[code]** |
+| 9 + number of pairs ... | one output, left and right in turn |
 
-The plugin offers 1-24 **[device]**. Cmd 11 reports single outputs with codes of its own, 101-132, because the index
-depends on the number of pairs. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
+The commands of the plugin have codes of their own for one output, 101-132, because the index depends on the number of pairs.
+The MPC takes that number from an object of the program when it turns a route into its index (`0x2b73030`): pointer at
+`Program + 0x770`, int at `+0x1c`. The plugin reads the same place. If it makes no sense there, single outputs are not offered. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
 
 The names on the web page are those of the output channels of the mixer (`masterTracks`). On the Live III outputs 1-6 are the
 jacks, from 7 on they are USB outputs and count from 1 again **[device]**.
@@ -182,7 +184,7 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 |---|---|---|
 | 11 | -1 | scan: rows, or -1 while it runs |
 | 11 | row | rows, output code + (input + 1) << 16 + (monitor + 1) << 24, hash1, hash2, valid |
-| 12 | -1 | status, hardware inputs, USB inputs |
+| 12 | -1 | status, hardware inputs, USB inputs, output pairs |
 | 12 | row | sets the output to `a`: status |
 | 13 | row | sets the input to `a`: status |
 | 14 | row | sets the monitor of an audio track to `a`: status |
@@ -261,4 +263,4 @@ The tests use stand-ins with the same class names and offsets: `tools/meterinser
 
 ## Not done
 
-- **Single outputs** can be shown, not chosen.
+- **Insert effects:** not looked at.

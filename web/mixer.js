@@ -220,7 +220,7 @@
     if (sig !== s.inSig) { s.inSig = sig; s.inList.replaceChildren(...all.map((n) => h('option', { value: String(n) }, inText(n)))); }
     s.inList.value = String(x); s.inList.setAttribute('aria-label', 'Audio input ' + s.title);
   }
-  let names = {}, namesSig = '', canSet = false;              // of the submixes and outputs: from the seventh on the outputs are USB
+  let names = {}, namesSig = '', canSet = false, mono = 0;              // of the submixes and outputs: from the seventh on the outputs are USB
   function outText(x) {
     if (x == null) return '';
     if (x === 0) return 'Off';
@@ -233,11 +233,11 @@
     s.toText.hidden = list; s.toList.hidden = s.toBox.hidden = !list;
     s.toText.textContent = outText(x); s.toText.title = x == null ? '' : 'Audio output';
     if (!list) return;
-    const all = range(24, (i) => i + 1).filter((n) => (n < 9 ? s.id < 128 && names[127 + n] : names[131 + n]));
-    const place = (n) => (n > 100 ? 9.5 + ((n - 101) >> 1) : n);
-    if (!all.includes(x)) { all.push(x); all.sort((a, b) => place(a) - place(b)); }   // off, or one side of a pair: right after its pair
+    const all = [...range(24, (i) => i + 1), ...range(2 * mono, (i) => i + 101)]        // submixes, pairs, then the single outputs, as on the MPC
+      .filter((n) => (n < 9 ? s.id < 128 && names[127 + n] : names[n < 25 ? 131 + n : 140 + ((n - 101) >> 1)]));
+    if (!all.includes(x)) { all.push(x); all.sort((a, b) => a - b); }   // off
     s.toAll = all;
-    s.toStep.forEach((b, i) => { const to = all[all.indexOf(x) + (i ? 1 : -1)]; b.disabled = !(to >= 1 && to < 25); b.setAttribute('aria-label', b.title + ' ' + s.title); });
+    s.toStep.forEach((b, i) => { const to = all[all.indexOf(x) + (i ? 1 : -1)]; b.disabled = !to; b.setAttribute('aria-label', b.title + ' ' + s.title); });
     if (document.activeElement === s.toList) return;
     const sig = all.join() + namesSig;
     if (sig !== s.toSig) { s.toSig = sig; s.toList.replaceChildren(...all.map((n) => h('option', { value: String(n) }, outText(n)))); }
@@ -355,9 +355,9 @@
       }
       groups();
     }
-    canSet = mix.out === 1; inputs = mix.in || [0, 0];
+    canSet = mix.out === 1; mono = mix.mono || 0; inputs = mix.in || [0, 0];
     names = Object.fromEntries(mix.ch.filter((c) => c[0] > 127 && (c[0] < 136 || c[0] > 139)).map((c) => [c[0], c[1].replace(/^Submix (?=\d+$)/, 'Sub ').replace(/^USB\s+Out(put)?s?\s+(?=\d)/i, 'USB ')]));
-    namesSig = JSON.stringify(names) + canSet + inputs;
+    namesSig = JSON.stringify(names) + canSet + inputs + ',' + mono;
     mix.ch.forEach((d, i) => {
       const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });

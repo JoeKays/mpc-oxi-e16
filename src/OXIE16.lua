@@ -3292,7 +3292,7 @@ do
   end
   -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
   -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
-  X.o = { map = {}, new = {}, page = {}, newPage = {}, dest = {}, newDest = {}, want = {}, set = 0, hw = 0, usb = 0, n = 0, k = 0, last = -1e9 }
+  X.o = { map = {}, new = {}, page = {}, newPage = {}, dest = {}, newDest = {}, want = {}, set = 0, hw = 0, usb = 0, pairs = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o
     if o.off then return end
@@ -3318,10 +3318,10 @@ do
         o.n, o.k, o.new, o.page, o.newPage, o.newDest = r[1], 0, {}, {}, {}, {}
         local s = call(-1, 12)                             -- can this firmware set them too?
         if not s then return end
-        o.set, o.hw, o.usb = s[1], s[2], s[3]
+        o.set, o.hw, o.usb, o.pairs = s[1], s[2], s[3], s[4]
         if o.n ~= o.said then
           o.said = o.n
-          log(string.format("mixer: outputs of %d channels found, setting %s, inputs %d+%d", o.n, o.set == 1 and "works" or "is off (" .. o.set .. ")", o.hw, o.usb))
+          log(string.format("mixer: outputs of %d channels found, setting %s, inputs %d+%d, %d output pairs", o.n, o.set == 1 and "works" or "is off (" .. o.set .. ")", o.hw, o.usb, o.pairs))
         end
       end
       return
@@ -3539,7 +3539,7 @@ do
       if X.o.dest[w.key] then X.o.dest[w.key] = w.to end
     elseif now then X.o.map[w.key] = now & ~(w.mask << w.at) | w.x << w.at end
   end
-  function X.output(id, code, cmd)                         -- 12 output: 1-8 submix, 9-24 output pair; 13 input, 14 monitor of an audio track
+  function X.output(id, code, cmd)                         -- 12 output: 1-8 submix, 9-24 output pair, 101-132 one output; 13 input, 14 monitor of an audio track
     local c, o = X.ch[id], X.o
     local page, what = c and c.key and o.page[c.key], cmd == 14 and "monitor" or cmd == 13 and "input" or "output"
     if not c or popupOpen() or o.set ~= 1 or o.scan then return end
@@ -3547,6 +3547,8 @@ do
       if (o.map[c.key] or 0) >> 24 == 0 or code > 3 then return end
     elseif cmd == 13 then
       if (o.map[c.key] or 0) >> 16 & 0xFF == 0 or o.hw * o.usb == 0 then return end
+    elseif code > 100 then
+      if code > 100 + 2 * o.pairs or not X.ch[140 + (code - 101) // 2] then return end
     elseif code < (id < 128 and 1 or 9) or code > 24 or not X.ch[code < 9 and 127 + code or 131 + code] then return end
     if not page or page < 0 then tell("The " .. what .. " of " .. c.name .. " cannot be changed: another channel has the same name.") return end
     local a, b = c.key:match("^(%d+):(%d+)$")
@@ -3731,11 +3733,11 @@ do
       ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
     end
     return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],'
-      .. '"out":%d,"in":[%d,%d]}',
+      .. '"out":%d,"in":[%d,%d],"mono":%d}',
       tostring(X.pop == true), tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true),
       X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
       S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""),
-      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb)
+      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs)
   end
   function W.json()
     local cells, qs = {}, {}

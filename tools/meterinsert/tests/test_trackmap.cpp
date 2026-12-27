@@ -40,7 +40,7 @@ struct InsSecond { virtual ~InsSecond() {} uint64_t pad[5] = {}; uint64_t plugin
 struct InsertEffect : InsBase, InsSecond {};
 struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEffect*> slots; char tail[0x400] = {}; };
 #define V(n) virtual void v##n() {}                      // the destructor takes two places, setParameter is at +0x50
-struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x410] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
+struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x150] = {}; struct Outputs { char pad[0x1c] = {}; int pairs = 15; }* outputs = new Outputs; char pad3[0x2b8] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
 struct AudioProgram : Program { char more[0x3dc8 - sizeof(Program)] = {}; uint32_t monitor = 2; char more2[0x3f0c - 0x3dcc] = {}; uint32_t input = 0; char end[64] = {}; };
 static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
@@ -107,7 +107,8 @@ void Program::setParameter(uint32_t component, uint32_t parameter, float value)
     const int x = (int)value;
     if (parameter == 0x48a) { static_cast<AudioProgram*>(this)->input = (uint32_t)x; ++g_sets; return; }
     if (component != 0x101 || parameter != 0x145) { printf("wrong parameter\n"); _exit(1); }
-    dest = x < 9 ? 1 : 2; sub = x < 9 ? x - 1 : x - 9; bits = 3; ++g_sets;
+    const int pairs = outputs->pairs, one = x - 9 - pairs;   // like 0x2a7d8c0 of the MPC
+    dest = x < 9 ? 1 : 2; sub = x < 9 ? x - 1 : one < 0 ? x - 9 : one / 2; bits = x < 9 || one < 0 ? 3 : 1 + one % 2; ++g_sets;
 }
 
 int main()
@@ -161,13 +162,15 @@ int main()
     call(-1, v, 12); if (v[0] != 1) { printf("not possible: %lld\n", (long long)v[0]); return 1; }
     call(page, v, 12, 9, h1 + 1, h2);
     if (v[0] != -2 || g_sets) { printf("set on another track\n"); return 1; }
-    for (const int64_t code : { 1, 8, 9, 10, 24 })
+    for (const int64_t code : { 1, 8, 9, 23, 101, 102, 129, 130, 10 })
     {
         call(page, v, 12, code, h1, h2);
         if (v[0] != 1 || out("Renamed") != code) { printf("set %lld: failed\n", (long long)code); return 1; }
     }
-    call(page, v, 12, 25, h1, h2);
-    if (v[0] != -2 || g_sets != 5) { printf("set out of range\n"); return 1; }
+    for (const int64_t code : { 0, 24, 25, 100, 131, 133 }) { call(page, v, 12, code, h1, h2); if (v[0] != -2 || g_sets != 9) { printf("set out of range: %lld\n", (long long)code); return 1; } }
+    call(-1, v, 12); if (v[3] != 15) { printf("pairs: %lld\n", (long long)v[3]); return 1; }
+    plain->x->owner->outputs->pairs = 77; call(page, v, 12, 101, h1, h2); if (v[0] != -2 || g_sets != 9) { printf("single output without the number of pairs\n"); return 1; }
+    plain->x->owner->outputs->pairs = 15;
     std::thread([&] { call(-1, v, 12); }).join();
     if (v[0] != -1) { printf("allowed on another thread\n"); return 1; }
     // cmd 13: the input of an audio track

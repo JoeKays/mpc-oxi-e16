@@ -381,7 +381,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local function lib(_, sym)
     if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
       if cmd >= 12 and cmd <= 14 then
-        if page < 0 then return 1, 2, 24, 0, 0 end
+        if page < 0 then return 1, 2, 24, 2, 0 end
         wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
         return 1, x, 0, 0, 0
       end
@@ -535,7 +535,8 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       deaf = true; go(8, { 27, 1, 0 }); run(800); H.eq(ch(1)[13][6], 1, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the Send To of Track 2."); deaf = nil
       go(8, { 27, 1, 0 }); run(400); H.eq(sends["Track 2"], ""); H.eq(ch(1)[13][6], 0, "off"); sends = nil; routes[1][3] = 16; run(400)
       wrote = nil
-      go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); H.eq(wrote, nil, "only what there is")
+      go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); go(8, { 25, 0, 100 }, { 25, 1, 105 }); H.eq(wrote, nil, "only what there is")
+      H.eq(pic.mix.mono, 2); go(8, { 25, 0, 102 }); H.eq(ch(0)[14], 102, "Out 2"); run(400); H.eq(wrote[2], 102); H.eq(ch(0)[14], 102); go(8, { 25, 0, 3 }); run(400); wrote = nil
       routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")
     end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end

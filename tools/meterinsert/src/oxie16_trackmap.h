@@ -25,12 +25,13 @@
 //   shows without a scan; valid = 0: the track is gone, scan again.
 //   Program +0x610: int destination (1 submix, 2 outputs), int number, uint64 channels (1 left, 2 right).
 // Lua: oxie16_meter_vst(12, page, output, nameHash1, nameHash2) -> (status, 0, 0, 0, 0)
-//   Sets the output of the track of that page (output 1-24) with the function of the MPC that its own screen uses.
+//   Sets the output of the track of that page (output 1-24, 101-132 as in cmd 11) with the function of the MPC that its own screen uses.
 //   The audio thread does it a moment later, cmd 11 shows it then. page -1 only asks whether that is possible.
 //   status 1 sent / possible, 0 the function looks different in this firmware, -1 not the main thread, -2 another track.
 // Lua: oxie16_meter_vst(13, page, input, nameHash1, nameHash2): the same for the input of an audio track
 //   Input: first the stereo pairs, then the single channels; hardware inputs first, then USB. cmd 12 with page -1 also
-//   returns the number of hardware and USB input channels (0 = unknown, then inputs cannot be set). cmd 11 returns the
+//   returns the number of hardware and USB input channels (0 = unknown, then inputs cannot be set) and of the output pairs
+//   (0 = unknown, then single outputs cannot be set). cmd 11 returns the
 //   input in bits 16-23 of the output, plus 1; 0 = no audio track.
 // Lua: oxie16_meter_vst(14, page, monitor, nameHash1, nameHash2): the same for the monitor of an audio track, 0 off, 1 in,
 //   2 auto, 3 merge. cmd 11 returns it in bits 24 and up, plus 1; 0 = no audio track, or it cannot be set.
@@ -682,6 +683,17 @@ inline bool isSetter(const uint32_t* v)
 
 inline uint64_t g_setter = 0;                           // the one that was checked; script thread only
 
+// The single outputs follow the pairs in the list of the MPC, so their numbers depend on how many pairs there are. The MPC
+// takes that from here when it turns a route into its number (0x2b73030): an object at +0x770 of the program, int at +0x1c.
+constexpr uint64_t kOutputs = 0x770, kOutputPairs = 0x1c;
+
+inline int64_t outputPairs(uint64_t prog)
+{
+    const uint64_t o = prog ? peek(prog + kOutputs) : 0;
+    int32_t n = 0;
+    return o && vstPeek(&n, (const void*)(uintptr_t)(o + kOutputPairs), 4) && n > 0 && n <= 16 ? n : 0;
+}
+
 inline uint64_t setterOf(uint64_t prog)
 {
     const uint64_t vt = prog ? peek(prog) : 0, fn = vt ? peek(vt + kSetParameterSlot) : 0;
@@ -792,11 +804,11 @@ inline void writeRoute(int page, int cmd, int64_t code, int64_t h1, int64_t h2, 
     if (page < 0)
     {
         for (const RouteTrack& r : g_routes)
-            if (peek(r.track) == r.vt && setterOf(programOf(r.track))) { vals[0] = 1; vals[1] = g_hardware > 0 ? g_hardware : 0; vals[2] = g_usb; return; }
+            if (peek(r.track) == r.vt && setterOf(programOf(r.track))) { vals[0] = 1; vals[1] = g_hardware > 0 ? g_hardware : 0; vals[2] = g_usb; vals[3] = outputPairs(programOf(r.track)); return; }
         return;
     }
     vals[0] = -2;
-    if (cmd == 14 ? code < 0 || code > 3 : input ? !isInput(code) : code < 1 || code > 24) return;
+    if (cmd == 14 ? code < 0 || code > 3 : input ? !isInput(code) : code < 1 || code > 132 || (code > 24 && code < 101)) return;
     readRoutes(page, now);
     if (now[4] != 1 || now[2] != h1 || now[3] != h2) return;
     const uint64_t prog = programOf(g_routes[page].track);
@@ -807,6 +819,12 @@ inline void writeRoute(int page, int cmd, int64_t code, int64_t h1, int64_t h2, 
         vals[0] = g_monitor ? 1 : 0;
         if (g_monitor && x != (uint32_t)code) ((void (*)(void*, int))(uintptr_t)g_monitor)((void*)(uintptr_t)(prog + kAudioMonitor), (int)code);
         return;
+    }
+    if (!input && code > 8)
+    {
+        const int64_t pairs = outputPairs(prog);
+        if (code > 100 ? code - 101 >= 2 * pairs : pairs && code - 9 >= pairs) return;
+        if (code > 100) code += 9 + pairs - 101;        // from here on the number in the list of the MPC
     }
     const uint64_t set = setterOf(prog);
     if (input && !isAudioProgram(prog)) return;
