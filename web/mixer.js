@@ -1,0 +1,236 @@
+// mixer.js -- the mixer page: every channel of the MPC with fader, meter, pan, sends, mute, solo and record arm.
+// The data comes with the live picture (live.js, "mix"), docs/PROTOCOL.md "Mixer" describes it.
+(function () {
+  'use strict';
+  const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383, TKEY = 'oxie16-mixer-tab';
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11 };
+  const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
+  const TABS = { volume: 'Volume', pan: 'Pan & Volume', sends: 'Sends' };
+  const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
+  const TICKS = [6, 0, -6, -12, -24, -40];                    // dB, as on the fader: 40 log10(position) + 6
+  const place = (db) => Math.pow(10, (db - 6) / 40);
+  const strips = new Map();                                   // id -> strip
+  let open = false, tab = 'volume', order = '', timer = null, since = 0, builtAt = 0;
+  try { if (TABS[localStorage.getItem(TKEY)]) tab = localStorage.getItem(TKEY); } catch (e) { /* private mode */ }
+
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) if (k in e) e[k] = v; else e.setAttribute(k, v);
+    e.append(...kids.filter(Boolean));
+    return e;
+  }
+  const number = (id) => (id < 128 ? String(id + 1) : id < 136 ? 'Sub ' + (id - 127) : id < 140 ? 'Ret ' + (id - 135) : 'Out');
+  const midi = (s) => /midi/i.test(s.type);
+  function valueText(s, what, x) {
+    if (what === 'volume') { if (midi(s)) return String(Math.round(x / FULL * 127)); const t = C.valueText('db', x); return x > 0 ? t.replace(/^[+-]0\.0$/, '0.0') + ' dB' : t; }
+    return C.valueText(what === 'pan' ? 'pan' : 'pct', x);
+  }
+
+  // ---------------------------------------------------------------- one control: relative, so a touch never makes it jump
+  function control(s, what, el, opt) {
+    const c = { x: -1, until: 0, el, ptr: null };
+    s.c[what] = c;
+    el.tabIndex = 0;
+    el.setAttribute('role', 'slider');
+    el.setAttribute('aria-valuemin', 0); el.setAttribute('aria-valuemax', 100);
+    if (opt.vertical) el.setAttribute('aria-orientation', 'vertical');
+    const put = (x) => {
+      x = clamp(Math.round(x), 0, FULL);
+      c.until = performance.now() + 600;                      // what the MPC still says from before does not pull it back
+      if (x === c.x) return;
+      show(s, what, x);
+      Live.mix(OP[what], s.id, x);
+    };
+    let from = null, tap = 0;
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.button || c.ptr !== null || c.x < 0) return;
+      c.ptr = ev.pointerId; el.setPointerCapture(ev.pointerId); el.classList.add('held');
+      from = { p: opt.vertical ? -ev.clientY : ev.clientX, x: c.x, size: opt.size(), moved: false };
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== c.ptr) return;
+      const p = opt.vertical ? -ev.clientY : ev.clientX, d = p - from.p;
+      if (!from.moved && Math.abs(d) < 3) return;
+      from.moved = true; from.p = p;
+      from.x = clamp(from.x + d / from.size * FULL * (ev.shiftKey ? 0.2 : 1), 0, FULL);
+      put(from.x);
+    });
+    const end = (ev) => {
+      if (ev.pointerId !== c.ptr) return;
+      c.ptr = null; el.classList.remove('held');
+      if (ev.type !== 'pointerup' || from.moved) { tap = 0; return; }
+      if (opt.home != null && ev.timeStamp - tap < 350) { put(opt.home); tap = 0; } else tap = ev.timeStamp;
+    };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
+    el.addEventListener('wheel', (ev) => {
+      if (c.x < 0 || ev.ctrlKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || !ev.deltaY) return;   // sideways: scroll the mixer
+      ev.preventDefault(); put(c.x - Math.sign(ev.deltaY) * FULL / 100);
+    }, { passive: false });
+    el.addEventListener('keydown', (ev) => {
+      const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[ev.key];
+      if (c.x < 0 || (!step && ev.key !== 'Home' && ev.key !== 'End')) return;
+      ev.preventDefault(); put(ev.key === 'Home' ? 0 : ev.key === 'End' ? FULL : c.x + step * FULL / 100);
+    });
+  }
+  function show(s, what, x) {
+    const c = s.c[what], v = x / FULL;
+    c.x = x;
+    c.el.classList.toggle('none', x < 0);
+    if (x < 0) return;
+    const t = valueText(s, what, x);
+    if (what === 'volume') { s.cap.style.bottom = v * 100 + '%'; s.vol.textContent = t; }
+    else if (what === 'pan') {
+      s.pos.style.left = Math.min(v, 0.5) * 100 + '%'; s.pos.style.width = Math.max(Math.abs(v - 0.5) * 100, 1.5) + '%';
+      s.panText.textContent = t;
+    } else { c.el.style.setProperty('--v', v * 270 + 'deg'); c.el.lastChild.textContent = t; }
+    c.el.setAttribute('aria-valuenow', Math.round(v * 100)); c.el.setAttribute('aria-valuetext', t);
+  }
+
+  function build(id) {
+    const s = { id, c: {}, b: {}, type: '', u: null, level: 0, peak: 0, peakAt: 0, until: {} };
+    const but = (what, text, name) => { const b = h('button', { type: 'button', className: 'mx-' + what, title: name }, text); b.addEventListener('click', () => flip(s, what)); s.b[what] = b; s.b[what].label = name; return b; };
+    s.no = h('small', {}); s.name = h('b', {}); s.marks = h('span', { className: 'marks' });
+    s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name, s.marks);
+    if (id < 128) { s.head.type = 'button'; s.head.addEventListener('click', () => Live.mix(OP.select, id, 0)); }
+    s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'));
+    s.pos = h('i', {}); s.panText = h('span', {});
+    const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
+    s.cap = h('i', { className: 'cap' }); s.lit = h('i', { className: 'lit' }); s.top = h('i', { className: 'top' });
+    s.lane = h('div', { className: 'lane' }, h('div', { className: 'meter' }, s.lit, s.top), s.cap);
+    s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
+    const fader = h('div', { className: 'mx-fader' }, s.lane);
+    s.vol = h('div', { className: 'mx-vol' });
+    const sends = h('div', { className: 'mx-sends' });
+    control(s, 'volume', fader, { vertical: true, size: () => s.lane.clientHeight || 200 });
+    control(s, 'pan', pan, { size: () => pan.clientWidth || 80, home: 8192 });
+    SENDS.forEach((w, i) => { const k = h('div', { className: 'mx-send' }, h('small', {}, String(i + 1)), h('i', {}), h('span', {})); control(s, w, k, { vertical: true, size: () => 160 }); sends.append(k); });
+    s.el = h('section', { className: 'strip' }, s.head, s.keys, pan, fader, s.vol, sends);
+    return s;
+  }
+  function flip(s, what) {
+    const on = !s.on[what];
+    s.on[what] = on; s.until[what] = performance.now() + 600;
+    marks(s); Live.mix(OP[what], s.id, on ? 1 : 0);
+  }
+  function marks(s) {
+    for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
+    s.el.classList.toggle('muted', !!s.on.mute);
+    s.marks.replaceChildren(...[['mute', 'M'], ['solo', 'S'], ['arm', '\u25CF']].filter(([w]) => s.on[w]).map(([w, t]) => h('em', { className: 'mx-' + w }, t)));
+  }
+
+  // ---------------------------------------------------------------- a picture arrived
+  function take(mix) {
+    const now = performance.now(), ids = mix.ch.map((c) => c[0]).join();
+    if (ids !== order) {
+      order = ids; builtAt = now;
+      const keep = new Set(mix.ch.map((c) => c[0]));
+      for (const [id, s] of strips) if (!keep.has(id)) { s.el.remove(); strips.delete(id); }
+      let last = null;
+      for (const [id] of mix.ch) {
+        if (!strips.has(id)) strips.set(id, build(id));
+        const s = strips.get(id), first = GROUPS.some(([, g]) => g === id) && id > 0;
+        s.el.classList.toggle('first', first);
+        if (last ? last.nextSibling !== s.el : $('mx-strips').firstChild !== s.el) { if (last) last.after(s.el); else $('mx-strips').prepend(s.el); }
+        last = s.el;
+      }
+      groups();
+    }
+    mix.ch.forEach((d, i) => {
+      const s = strips.get(d[0]), sig = d.join('|') + (mix.sel === d[0]);
+      const u = mix.u.substr(i * 2, 2);
+      s.u = u === '--' ? null : parseInt(u, 16);
+      const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t);
+      if (sig === s.sig && !s.again) return;
+      s.sig = sig; s.again = wait;                             // look once more when the hand is off
+      const [id, name, color, type] = d, f = d[10];
+      if (name !== s.title || type !== s.type) {
+        s.title = name; s.type = type;
+        s.no.textContent = number(id); s.name.textContent = name; s.el.setAttribute('aria-label', name);
+        s.scale.forEach((e, n) => { e.textContent = midi(s) ? '' : String(TICKS[n]); });
+        for (const w in s.c) s.c[w].el.setAttribute('aria-label', name + ' ' + (w === 'volume' || w === 'pan' ? w : 'send ' + w.slice(4)));
+        for (const w in s.b) s.b[w].setAttribute('aria-label', s.b[w].label + ' ' + name);
+      }
+      const hex = '#' + (color || 0x8b9196).toString(16).padStart(6, '0');
+      if (hex !== s.hex) { s.hex = hex; s.el.style.setProperty('--c', hex); s.el.style.setProperty('--on', bright(color || 0x8b9196) ? '#000' : '#fff'); }
+      s.el.classList.toggle('sel', mix.sel === id && id < 128);
+      for (const w in AT) if (s.c[w].ptr === null && now >= s.c[w].until && s.c[w].x !== d[AT[w]]) show(s, w, d[AT[w]]);
+      s.on = s.on || {};
+      [['mute', 1], ['solo', 2], ['arm', 4]].forEach(([w, bit]) => { if (!(now < s.until[w])) s.on[w] = !!(f & bit); s.b[w].hidden = !(f & bit * 8); });
+      for (const w of SENDS) if (d[AT[w]] < 0) s.c[w].el.classList.add('none');
+      marks(s);
+    });
+  }
+  const bright = (c) => (c >> 16 & 255) * 0.299 + (c >> 8 & 255) * 0.587 + (c & 255) * 0.114 > 140;
+
+  let clock = 0;
+  function frame(now) {                                       // the meters: up at once, down gently, the peak stays a moment
+    if (!open) return;
+    const dt = Math.min(0.1, (now - clock) / 1000); clock = now;
+    const live = Live.status === 'on';
+    for (const s of strips.values()) {
+      const goal = live && s.u ? place(s.u / 127 * 60 - 60) : 0;
+      const level = goal > s.level ? goal : Math.max(goal, s.level - dt * 0.9);
+      if (level >= s.peak) { s.peak = level; s.peakAt = now; } else if (now - s.peakAt > 1200) s.peak = Math.max(level, s.peak - dt * 0.5);
+      if (level !== s.level || s.shownPeak !== s.peak) {
+        s.level = level; s.shownPeak = s.peak;
+        s.lit.style.transform = `scaleY(${level.toFixed(4)})`;
+        s.top.style.bottom = (s.peak * 100).toFixed(2) + '%'; s.top.style.opacity = s.peak > 0.03 ? 1 : 0;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- around it
+  function ask() {                                            // "still here, and this is what I show"
+    const box = $('mx-strips'), all = [...box.children], l = box.scrollLeft, r = l + box.clientWidth;
+    let first = all.findIndex((e) => e.offsetLeft + e.offsetWidth > l), n = 0;
+    if (first < 0) first = 0;
+    while (all[first + n] && all[first + n].offsetLeft < r) n++;
+    if (Live.status === 'on' && !document.hidden) Live.mix(OP.window, clamp(first, 0, 155), clamp(n || 12, 1, 40));
+    groups();
+  }
+  function groups() {
+    const box = $('mx-strips'), l = box.scrollLeft + 20, ids = [...strips.keys()];
+    let now = 0;
+    GROUPS.forEach(([, g], i) => { const id = Math.min(...ids.filter((x) => x >= g)), s = strips.get(id); if (s && s.el.offsetLeft <= l) now = i; });
+    [...$('mx-groups').children].forEach((b, i) => { b.classList.toggle('on', i === now); b.setAttribute('aria-pressed', String(i === now)); });
+  }
+  function jump(g) {
+    const id = Math.min(...[...strips.keys()].filter((x) => x >= g)), s = strips.get(id);
+    if (s) $('mx-strips').scrollTo({ left: s.el.offsetLeft, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  function setTab(t) {
+    tab = t; try { localStorage.setItem(TKEY, t); } catch (e) { /* private mode */ }
+    $('mx-strips').className = 'tab-' + t;
+    [...$('mx-tabs').children].forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  }
+  function note() {
+    const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && !mix && performance.now() - since > 4000;
+    const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
+      : old ? 'The MPC does not send mixer data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. The mixer waits until it is closed.' : mix ? '' : 'Reading the channels...';
+    if ($('mx-note').textContent !== text) $('mx-note').textContent = text;
+    $('mx-note').hidden = !text;
+    $('mixer').classList.toggle('wait', !!text);
+  }
+  function update(what) {
+    if (what === 'status') { since = performance.now(); if (Live.status === 'on') ask(); }
+    if (Live.status === 'on' && Live.data.mix) take(Live.data.mix);
+    note();
+  }
+  function start() {
+    if (!$('mx-tabs').children.length) {
+      $('mx-tabs').append(...Object.entries(TABS).map(([k, t]) => { const b = h('button', { type: 'button' }, t); b.dataset.tab = k; b.addEventListener('click', () => setTab(k)); return b; }));
+      $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
+      let due = null;
+      $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
+    }
+    open = true; since = clock = performance.now();
+    setTab(tab); note();
+    timer = setInterval(() => { ask(); note(); }, 1000);
+    requestAnimationFrame(frame);
+  }
+  function stop() { open = false; clearInterval(timer); }
+
+  window.Mixer = { start, stop, update, isOpen: () => open };
+})();

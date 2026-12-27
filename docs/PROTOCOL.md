@@ -123,6 +123,30 @@ The way back: `/api/do` collects turns, presses and page changes from the live v
 takes it every tick (`oxie16_take`) and passes it to `HandleMIDICC` like messages of the E16; Q-Links get a `Twist`, at
 most every 60 ms, because the native binding only hears real MIDI. What is not taken within a second is dropped.
 
+## Mixer
+
+The mixer of the web page (`web/mixer.js`) uses the same two ways. It sends `m <what> <channel> <value>` lines to `/api/do`;
+the server keeps only the newest of each and hands on four at a time in the last 16 bytes of `do`: what (1 byte), channel
+(1 byte), value (2 bytes, low first). These work without an E16.
+
+| What | Meaning |
+| --- | --- |
+| 1 | "somebody looks", every second; channel = position of the first one on the screen, value = how many. 3 s without it end the mixer data |
+| 2, 3, 4-7 | volume, pan, sends 1-4, 0-16383 |
+| 8, 9, 10 | mute, solo, record arm, 0 or 1 |
+| 11 | select this track on the MPC |
+
+Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
+
+| Field | Meaning |
+| --- | --- |
+| `pop` | a window is open on the MPC: nothing is read or changed |
+| `done`, `sel` | all channels were looked for once; the selected track, -1 = not known |
+| `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags]`, -1 = does not exist. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
+| `u` | the meters in the order of `ch`, two hex digits each, 0-127 for -60 to 0 dBFS after the fader, `--` = none |
+
+Reading is spread out: per tick at most a few channels, those on the screen first.
+
 ## Q-Link identity and order
 
 MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). Since v1.4.6

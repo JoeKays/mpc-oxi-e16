@@ -65,20 +65,22 @@
     return (mark + t).slice(0, 24);
   }
   // hands on the MPC: what is turned here while a request is under way goes with the next one
-  let turns = new Map(), acts = [], busy = false;
+  let turns = new Map(), acts = [], mixes = new Map(), busy = false;
   async function send() {
-    if (busy || L.status !== 'on' || (!turns.size && !acts.length)) return;
+    if (busy || L.status !== 'on' || (!turns.size && !acts.length && !mixes.size)) return;
     busy = true;
-    const body = [...[...turns].map(([k, n]) => `t ${k >> 1} ${n} ${k & 1}`), ...acts.splice(0, 8)].join('\n') + '\n';
-    turns = new Map();
-    try { await fetch(base + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); }
+    const body = [...[...turns].map(([k, n]) => `t ${k >> 1} ${n} ${k & 1}`), ...acts.splice(0, 8), ...[...mixes.values()].slice(0, 60)].join('\n') + '\n';
+    turns = new Map(); [...mixes.keys()].slice(0, 60).forEach((k) => mixes.delete(k));
+    try { await fetch(base + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); mixes = new Map(); }
     busy = false;
     send();
   }
   function turn(e16, n, fine) { const k = e16 * 2 + (fine ? 1 : 0); turns.set(k, (turns.get(k) || 0) + n); send(); }
   function act(what, n) { acts.push(`${what} ${n}`); send(); }
 
-  window.Live = Object.assign(L, { connect, close, turn, act, cell, title, url, listen: (f) => { onchange = f; },
+  function mix(op, id, x) { mixes.set(op === 1 ? 1 : op * 1000 + id, `m ${op} ${id} ${x}`); send(); }   // the mixer: only the newest of each counts
+
+  window.Live = Object.assign(L, { connect, close, turn, act, mix, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
     qlinks: () => (L.status === 'on' ? L.data.q : []),
     recognized: () => (L.status === 'on' && L.data.lay) || '', number: () => (L.data && L.data.mode) || 15,

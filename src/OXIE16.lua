@@ -3210,6 +3210,7 @@ end
 do
   local W = { at = {}, qn = {}, qt = {}, ql = {}, qx = {}, mx = {}, k = 0 }           -- at[ch] = tick of the last turn
   S.web = W
+  for k = 0, 15 do W.qn[k], W.mx[k] = "", 1 end
   local DIR, PROG, SO = "/dev/shm/oxie16", "/data/mpc-addins/oxie16/oxie16web", "/data/mpc-addins/oxie16/oxie16bridge.so"
   local function lib(name)
     local ok, f = pcall(function() return package and package.loadlib and package.loadlib(SO, name) end)
@@ -3248,6 +3249,131 @@ do
     return string.format('{"k":"ch","l":%s,"x":%d,"c":%d,"s":%d,"u":%d%s}', str(vol and (S.recLabel(k) or mutd[k] and "MUTE") or names[k]), last[k] or 0, cols[k] or 0,
       vol and 13 or d.prop == "Pan" and 2 or 0, vu, moved)
   end
+  -- MIXER of the web page: all channels, not only what the E16 shows. The page asks for it every second (op 1 with the
+  -- part it shows); without that nothing here runs. The reads are spread out: what is on the screen first, the rest and
+  -- colours slowly. Channel ids: tracks 0-127, submixes 128-135, returns 136-139, outputs 140-155.
+  local X = { ch = {}, order = {}, at = -1000, first = 1, count = 8, sel = -1, find = 0, slow = 0, near = 0 }
+  W.mix = X
+  local VALS = { "Volume", "Pan", "Send1", "Send2", "Send3", "Send4" }
+  local FLAGS = { [8] = "Mute", [9] = "Solo", [10] = "RecArm" }
+  local function strip(id)
+    if id < 128 then
+      local ok, t = pcall(function() return mpc.tracks.normalTracks[id] end)
+      return ok and t or nil
+    end
+    resolveB()
+    if id < 136 then return SUBS[id - 127] elseif id < 140 then return RETS[id - 135] end
+    return MASTS[id - 139]
+  end
+  local function get(o, name)                              -- false stays false, nil = there is no such thing
+    local ok, p = pcall(function() return o[name] end)
+    if ok then return getv(p) end
+  end
+  function X.on() return tick - X.at < 150 end
+  local function look(id, all)                             -- read one channel; false = there is none
+    local o = strip(id)
+    local name, c = o and trim(get(o, "Name")) or "", X.ch[id]
+    if name == "" then
+      if c then X.ch[id], X.sorted = nil, false end
+      return false
+    end
+    if not c then
+      c, all = { v = {} }, true
+      X.ch[id], X.sorted = c, false
+    end
+    if all or name ~= c.name then
+      local ok, col = callm(mpc.tracks, "GetTrackColour", name)
+      if not ok or type(col) ~= "number" then col = get(o, "Colour") end
+      c.colour = type(col) == "number" and math.floor(col) & 0xFFFFFF or 0
+      c.type = tostring(get(o, "Type") or "")
+      if #name > 40 then name = name:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+      c.name, c.head = trim(get(o, "Name")), id .. "," .. str(name) .. "," .. c.colour .. "," .. str(c.type:sub(1, 12))
+    end
+    for i, n in ipairs(VALS) do
+      local v = get(o, n)
+      c.v[i] = type(v) == "number" and q(v) or -1
+    end
+    local m, s, a = get(o, "Mute"), get(o, "Solo"), get(o, "RecArm")
+    c.mute = m == true or m == 1
+    local f = (c.mute and 1 or 0) + ((s == true or s == 1) and 2 or 0) + ((a == true or a == 1) and 4 or 0)
+      + (m ~= nil and 8 or 0) + (s ~= nil and 16 or 0) + (a ~= nil and 32 or 0)
+    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "]"
+    return true
+  end
+  local function sorted()
+    if not X.sorted then
+      X.order, X.sorted = {}, true
+      for id in pairs(X.ch) do X.order[#X.order + 1] = id end
+      table.sort(X.order)
+    end
+    return X.order
+  end
+  function X.step()
+    if tick % 25 == 1 or X.pop == nil then
+      X.pop = popupOpen()
+      local ok, i = pcall(function() return mpc.tracks.currentTrack.Index.value end)
+      X.sel = ok and type(i) == "number" and math.floor(i) or -1
+    end
+    if X.pop then return end                               -- a window is open on the MPC: hands off (LIMITATIONS L8)
+    if not X.done or tick % 2 == 1 then                    -- are there new ones?
+      for _ = 1, 6 do
+        local id = X.find
+        X.find = id + 1
+        if X.find > 155 then X.find, X.done = 0, true end
+        if not X.ch[id] and look(id, true) then break end
+      end
+      if not X.done then return end
+      if tick % 2 == 1 then return end
+    end
+    local o = sorted()
+    if #o == 0 then return end
+    for _ = 1, 2 do
+      X.near = (X.near + 1) % math.max(1, X.count)
+      local id = o[X.first + X.near]
+      if id then look(id) end
+    end
+    X.slow = X.slow % #o + 1
+    look(o[X.slow], true)
+  end
+  function X.set(op, id, x)
+    if op == 1 then
+      if not X.on() then X.find, X.pop = 0, nil end
+      X.at, X.first, X.count = tick, id + 1, math.max(1, math.min(40, x))
+      return
+    end
+    if not X.ch[id] or popupOpen() then return end
+    local o = strip(id)
+    if not o then return end
+    if VALS[op - 1] then
+      local n = VALS[op - 1]
+      if type(get(o, n)) ~= "number" then return end
+      x = math.min(FULL, x) / FULL
+      if SETTER[n] then callm(o, SETTER[n], x) end         -- as in write()
+      setv(o[n], x)
+    elseif FLAGS[op] then
+      local n = FLAGS[op]
+      if get(o, n) == nil then return end
+      callm(o, "Set" .. n, x ~= 0)
+      setv(o[n], x ~= 0)
+    elseif op == 11 and id < 128 then
+      if callm(mpc.tracks, "SetCurrentTrack", id) then X.sel = id end
+    end
+    look(id)
+  end
+  function X.json()                                        -- u = the meters, two hex digits each, -60..0 dBFS after the fader
+    local ch, u = {}, {}
+    for i, id in ipairs(sorted()) do
+      local c = X.ch[id]
+      local lv
+      if id < 140 then
+        if id < 128 then lv = TVU.tpv[id] else lv = TVU.spv[id - 128] end
+        if lv then lv = c.mute and 0 or lv * faderGain(math.max(0, c.v[1]) / FULL) end
+      else lv = pv[id - 140] end
+      ch[i] = c.json
+      u[i] = lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--"
+    end
+    return string.format(',"mix":{"pop":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s"}', tostring(X.pop == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u))
+  end
   function W.json()
     local cells, qs = {}, {}
     local all = table.concat(W.qn, "|", 0, 15)
@@ -3269,17 +3395,17 @@ do
       qs[k + 1] = "[" .. str(W.qn[k]) .. "," .. str(W.qt[k]) .. "," .. str(W.ql[k]) .. "," .. (W.qx[k] or 0) .. "]"
     end
     local d, t, tk, al = pgd(cur), nil, nil, 0
-    if d.map then t, tk, al = S.mp.shown()
+    if d.map then if S.mp.tb then t, tk, al = S.mp.shown() end   -- nothing before the E16 was there
     elseif lastTurn and (isQ(cur) or hyb[lastTurn]) then
       local o = ql(lastTurn)
       local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
       t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
     end
-    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}',
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]%s}',
       tick // 50, tostring(connected), cur,
       tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page),
       (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
-      table.concat(cells, ","), table.concat(qs, ","))
+      table.concat(cells, ","), table.concat(qs, ","), X.on() and X.json() or "")
   end
   -- A Q-Link turned from here: the MPC's own binding only hears real MIDI, so this is a Twist, on its scale of 0..127.
   -- Twist wraps around at the ends and GetPosition lags a little, so the room is what both of them and our own count leave.
@@ -3332,9 +3458,17 @@ do
   end
   function W.hand()
     if W.take == nil then W.take = lib("oxie16_take") end
-    if not W.take or not connected or S.learn.k then tw = {} return end   -- a touch from here would confuse LEARN
+    if not W.take or S.learn.k then tw = {} return end     -- a touch from here would confuse LEARN
     local ok, r = pcall(function() return { W.take(DIR, 987654321, 0, 0, 0, 0, 0, 0, 0, 0) } end)
-    if ok and r[2] == 1 and #r == 10 then hands({ string.unpack(("i1"):rep(48), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }) end
+    if ok and r[2] == 1 and #r == 10 then
+      local b = string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))
+      if connected then hands({ string.unpack(("i1"):rep(48), b) }) end
+      for i = 49, 61, 4 do                                 -- the mixer works without an E16 too
+        local op, id, x = string.unpack("<BBH", b, i)
+        if op ~= 0 then X.set(op, id, x) end
+      end
+    end
+    if not connected then tw = {} return end
     if W.page ~= cur then W.page, tw = cur, {} end
     for k in pairs(tw) do if tw[k].due ~= 0 then twist(k) end end
   end
@@ -3345,7 +3479,9 @@ do
     if tick % 25 == 3 then W.on = call(W.fn, DIR, "", 0) == 1 end
     if not W.on then return end
     W.hand()
-    for _ = 1, 2 do
+    local mix = X.on()
+    if mix then X.step() end
+    for _ = 1, mix and tick % 2 or 2 do                    -- the mixer needs the time more
       local k = W.k
       W.k = (k + 1) % 16
       local ok, o = pcall(function() return mpc.controlSurface.qlinks[k] end)
@@ -3360,7 +3496,7 @@ do
       if p > 1.5 then W.mx[k] = 127 end                    -- the scale is not documented, see qposition
       W.qx[k] = boolpos(W.qt[k], math.max(0, math.min(FULL, math.floor(p / W.mx[k] * FULL + 0.5))))
     end
-    if tick % (tick - (W.hot or -1000) < 25 and 2 or 5) ~= 0 then return end   -- quicker while somebody turns here; else ten pictures a second; "n" makes one a second a sign of life
+    if tick % (tick - (W.hot or -1000) < 25 and 2 or mix and 3 or 5) ~= 0 then return end   -- quicker while somebody turns here; else ten pictures a second; "n" makes one a second a sign of life
     local s = W.json()
     if s ~= W.sent and #s <= 32000 then W.sent = s; call(W.fn, DIR, s, 0) end
   end

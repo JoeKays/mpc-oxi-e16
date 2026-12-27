@@ -368,6 +368,51 @@ H.test("turning and pressing in the live view reaches the MPC and the E16", func
   w.turn(0, 2); w.ticks(30); H.eq(e16(0) ~= nil, true); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("the mixer of the web page: all channels, with and without an E16", function()
+  local pic, todo
+  local function lib(_, sym)
+    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
+    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+  end
+  for _, gone in ipairs({ false, true }) do
+    local w = pair({ ntracks = 20, lib = lib, default = true })
+    local m, E = w.m, w.m.env.mpc
+    for i = 0, 19 do m.tracks[i].RecArm = { value = false } end
+    E.tracks.currentTrack = { Index = { value = 2 } }
+    E.tracks.SetCurrentTrack = function(i) E.tracks.currentTrack.Index.value = i return true end
+    local function run(n) if gone then for _ = 1, n do w.S.HandleTimer() end else w.ticks(n) end end
+    local function make(...)
+      local b = ("\0"):rep(48)
+      for i = 1, 4 do local o = select(i, ...) or { 0, 0, 0 }; b = b .. string.pack("<BBH", o[1], o[2], o[3]) end
+      todo = b
+    end
+    local function go(n, ...) make({ 1, 0, 8 }, ...); run(n) end
+    local function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(2 * i - 1, 2 * i) end end end
+    run(400); H.eq(w.S.web.mix.done, nil, "nobody asked: nothing is read"); H.eq(pic.mix, nil)
+    go(100); go(60)
+    H.eq(#pic.mix.ch, 20 + 8 + 4 + 16, "every channel once"); H.eq(pic.mix.done, true); H.eq(pic.mix.sel, 2, "the selected one")
+    local ids = {}; for _, c in ipairs(pic.mix.ch) do ids[#ids + 1] = c[1] end
+    H.eq(table.concat(ids, " ", 19, 22), "18 19 128 129", "in order"); H.eq(#pic.mix.u, 96, "a meter each")
+    H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
+    H.eq(ch(136)[7], -1, "a return has no sends"); H.eq(ch(140)[2], "Out 1/2")
+    go(4, { 2, 4, 4000 }, { 3, 4, 0 }, { 6, 4, 16383 })
+    H.almost(m.tracks[4].Volume.value, 4000 / 16383, "volume set", 1e-6); H.eq(m.tracks[4].Pan.value, 0, "pan"); H.eq(m.tracks[4].Send3.value, 1, "send 3"); H.eq(m.tracks[4].lastsend3, 1, "through the setter")
+    run(4); H.eq(ch(4)[5], 4000, "the picture follows at once")
+    go(8, { 8, 4, 1 }, { 9, 4, 1 }, { 10, 4, 1 }); H.eq(m.tracks[4].Mute.value and m.tracks[4].Solo.value and m.tracks[4].RecArm.value, true, "mute, solo, arm"); H.eq(ch(4)[11], 63)
+    go(8, { 8, 4, 0 }, { 9, 4, 0 }, { 10, 4, 0 }); H.eq(ch(4)[11], 56, "and off")
+    go(8, { 11, 7, 0 }, { 2, 155, 0 }, { 2, 130, 16383 }); H.eq(pic.mix.sel, 7, "select a track"); H.eq(m.masters[27].Volume.value, 0, "the last output"); H.eq(m.masters[2].Volume.value, 1, "a submix")
+    go(8, { 4, 136, 5000 }, { 2, 60, 5000 }, { 10, 140, 1 }); H.eq(m.masters[8].Send1, nil, "nothing is invented")
+    m.tracks[3].Volume.value = 0.25; go(20); H.eq(ch(3)[5], 4096, "moved on the MPC, on the screen here: soon")
+    m.tracks[17].Volume.value = 0.25; go(110); H.eq(ch(17)[5], 4096, "elsewhere: a bit later")
+    m.tracks[20] = MM.track("New", 0.5, 1); m.tracks[1].Name.value = "Renamed \"x\""; go(140); H.eq(ch(20)[2], "New", "a new track"); H.eq(ch(1)[2], "Renamed \"x\"", "a new name")
+    m.tracks[20].Name.value = ""; go(140); H.eq(ch(20), nil, "a deleted one")
+    E.engineMode.CurrentPopup.value = "Something"; go(40, { 2, 4, 9000 }); H.eq(pic.mix.pop, true, "a window is open"); H.almost(m.tracks[4].Volume.value, 4000 / 16383, "hands off", 1e-6)
+    E.engineMode.CurrentPopup.value = nil; go(40, { 2, 4, 9000 }); H.eq(pic.mix.pop, false); H.eq(ch(4)[5], 9000, "and on again")
+    if not gone then w.page(13); w.ticks(80); H.eq(w.m.value(4), 9000, "the E16 shows it too") end
+    run(200); H.eq(pic.mix, nil, "nobody looks any more"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
+  end
+end)
+
 H.test("Q-Link layouts: the names tell the screen, order, labels and turns follow", function()
   local ql, pic = {}, nil
   local SCREENS = { a = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" }, b = { "Zoom", "Scroll", "Swing", "Snap" }, c = { "Cutoff", "Width" }, none = {} }

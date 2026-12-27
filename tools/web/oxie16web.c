@@ -12,7 +12,8 @@
 //   PUT /api/mapping  replaces it (the one before stays as mapping.json.bak). If-Match: only if nobody
 //                     else changed it, If-None-Match: * only if there is none; otherwise 412
 //   POST /api/do      what the reader did in the live view, one per line: "t <encoder 0-15> <detents> <1 = fine>",
-//                     "p <encoder>" press, "h <encoder>" hold, "g <page 1-16>"; goes to OXIE16.lua as <dir>/do
+//                     "p <encoder>" press, "h <encoder>" hold, "g <page 1-16>"; goes to OXIE16.lua as <dir>/do.
+//                     The mixer: "m <what> <channel> <value>", see "Mixer" in docs/PROTOCOL.md
 //   GET, PUT /api/qlinks  the same for qlinks.json, the Q-Link layouts
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
@@ -284,18 +285,20 @@ static void store(struct client *c) {
 // ---- hands on the MPC: collected here until OXIE16.lua has taken the last ones
 static int turns[2][16], evn;           // [1] = fine
 static signed char ev[8][2];
+static struct mixop { unsigned char op, ch; unsigned short x; } mix[64];   // the same setting twice: only the newer one counts
+static int mixn;
 static long long left;                  // when <dir>/do was written, 0 = it is taken
 static int clampi(int x, int a, int b) { return x < a ? a : x > b ? b : x; }
 static int todo(void) {                 // 1 = something waits
 	char name[256], tmp[260];
 	signed char r[64] = {0};
-	int any = evn;
+	int any = evn || mixn;
 	snprintf(name, sizeof name, "%s/do", dir);
 	if (left && access(name, F_OK)) left = 0;
 	if (left && now() - left > 1000) {  // nobody takes it (no E16 script running): better lost than late
 		unlink(name);
 		memset(turns, 0, sizeof turns);
-		evn = 0;
+		evn = mixn = 0;
 		left = 0;
 		return 0;
 	}
@@ -309,6 +312,15 @@ static int todo(void) {                 // 1 = something waits
 	memcpy(r + 32, ev, sizeof ev);
 	memset(ev, 0, sizeof ev);
 	evn = 0;
+	int m = mixn < 4 ? mixn : 4;
+	for (int i = 0; i < m; i++) {
+		r[48 + 4 * i] = (signed char)mix[i].op;
+		r[49 + 4 * i] = (signed char)mix[i].ch;
+		r[50 + 4 * i] = (signed char)(mix[i].x & 255);
+		r[51 + 4 * i] = (signed char)(mix[i].x >> 8);
+	}
+	mixn -= m;
+	memmove(mix, mix + m, (size_t)mixn * sizeof *mix);
 	snprintf(tmp, sizeof tmp, "%s.new", name);
 	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0) return 0;
@@ -317,12 +329,21 @@ static int todo(void) {                 // 1 = something waits
 	if (ok && !rename(tmp, name)) left = now();
 	return 1;
 }
+static void mixer(int op, int ch, int x) {
+	int i = 0;
+	if (op < 1 || op > 11 || ch < 0 || ch > 155 || x < 0 || x > 16383) return;
+	while (i < mixn && (mix[i].op != op || (op != 1 && mix[i].ch != ch))) i++;
+	if (i == 64) return;
+	if (i == mixn) mixn++;
+	mix[i] = (struct mixop){(unsigned char)op, (unsigned char)ch, (unsigned short)x};
+}
 static void act(struct client *c) {
 	c->body[c->got] = 0;
 	for (char *p = c->body; p && *p; p = strchr(p, '\n'), p += p != NULL) {
 		int k = 0, n = 0, fine = 0;
 		char what = 0;
 		int f = sscanf(p, "%c %d %d %d", &what, &k, &n, &fine);
+		if (what == 'm' && f == 4) { mixer(k, n, fine); continue; }
 		if (f < 2 || k < 0 || k > 16) continue;
 		if (what == 't' && f == 4 && k < 16) turns[fine == 1][k] = clampi(turns[fine == 1][k] + clampi(n, -500, 500), -500, 500);
 		else if ((((what == 'p' || what == 'h') && k < 16) || (what == 'g' && k > 0)) && evn < 8) { ev[evn][0] = what; ev[evn++][1] = (signed char)k; }
@@ -364,7 +385,7 @@ static void request(struct client *c) {
 	if (strcmp(method, "GET") && !head) { fail(c, "405 Method Not Allowed"); return; }
 	path[strcspn(path, "?#")] = 0;
 	if (!strcmp(path, "/api/info")) {
-		static const char info[] = "{\"app\":\"oxie16\",\"api\":4}";
+		static const char info[] = "{\"app\":\"oxie16\",\"api\":5}";
 		reply(c, "200 OK", "application/json", info, sizeof info - 1, head);
 	} else if (filefor(path)) {
 		static char b[FILEMAX + 1];

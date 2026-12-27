@@ -40,7 +40,7 @@ for f in web/*.*; do check "same $f" cmp -s <(tr -d '\r' < "$f") <(curl -s "$U/$
 check "no other files" is "$(code --path-as-is $U/../../etc/passwd)" 404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
-check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":4}'
+check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":5}'
 check "a public name pointing here is refused" is "$(code -H 'Host: evil.example.com' $U/api/live)" 403
 check "the MPC's address is fine" is "$(code -H 'Host: 192.168.1.20:8616' $U/api/live)" 200
 cors() { curl -s -D - -o /dev/null -H "Origin: $1" $U/api/live | tr -d '\r' | grep -i '^access-control-allow-origin' | cut -d' ' -f2; }
@@ -114,8 +114,8 @@ cat > "$T/t.lua" <<'EOF'
 local f = assert(package.loadlib(arg[1] .. "/bridge.so", "oxie16_take"))
 local r = { f(arg[1] .. "/d2", 987654321, 0, 0, 0, 0, 0, 0, 0, 0) }
 if r[2] ~= 1 then print("none") return end
-local b, o = { string.unpack(("i1"):rep(48), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }, {}
-for i = 1, 48 do local x = b[i] if x ~= 0 then o[#o + 1] = i - 1 .. "=" .. x end end
+local b, o = { string.unpack(("i1"):rep(64), string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))) }, {}
+for i = 1, 64 do local x = b[i] if x ~= 0 then o[#o + 1] = i - 1 .. "=" .. x end end
 print(table.concat(o, " "))
 EOF
 t() { lua5.4 "$T/t.lua" "$T"; }
@@ -131,6 +131,14 @@ check "the others together, big ones in pieces" is "$(t)" "0=127 31=5 32=112 33=
 check "the rest" is "$(t)" "0=75"
 post $'t 16 1 0\nt -1 1 0\nx 1\np 99\ng 0\nt 1\n\n\nt a b c' >/dev/null
 check "nonsense does nothing" is "$(t)" none
+post $'m 2 5 9000\n' >/dev/null
+check "the mixer: a volume" is "$(t)" "48=2 49=5 50=40 51=35"; sleep 0.1
+post $'m 1 0 8\n' >/dev/null; post $'m 2 155 1\nm 2 155 2\nm 8 3 1\nm 1 4 9\nm 9 3 1\nm 10 3 1\nm 11 3 0\n' >/dev/null
+check "first the one that waits" is "$(t)" "48=1 50=8"; sleep 0.1
+check "four at a time, only the newest of each" is "$(t)" "48=2 49=-101 50=2 52=8 53=3 54=1 56=1 57=4 58=9 60=9 61=3 62=1"; sleep 0.1
+check "then the others" is "$(t)" "48=10 49=3 50=1 52=11 53=3"
+post $'m 0 1 1\nm 12 1 1\nm 2 156 1\nm 2 1 16384\nm 2 1 -1\nm 2 1\n' >/dev/null
+check "no nonsense" is "$(t)" none
 check "a foreign page may not turn" is "$(post $'t 3 1 0\n' -H 'Origin: https://example.com')" 403
 post $'t 3 9 0\n' >/dev/null; sleep 1.4
 check "what nobody took in time is not done later" is "$(t)" none

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Mixer in the browser:** `http://<address of the MPC>:8616/#mixer`, made for tablets. Faders with meters, pan, sends 1-4,
+  mute, solo and record arm for all tracks, submixes, returns and outputs. Works with several fingers and without an
+  E16. Guide: [docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+
+### Fixed
+- The live view stayed empty until an E16 had been connected once.
+
 ## v1.7.0
 
 *(Released 27.12.2026)*

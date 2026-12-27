@@ -1,7 +1,7 @@
 // app.js -- the editor page. Rules and simulation live in core.js; this file only draws and edits.
 (function () {
   'use strict';
-  const C = window.Core, Live = window.Live, QL = window.QLay, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping', QKEY = 'oxie16-qlinks';
+  const C = window.Core, Live = window.Live, Mixer = window.Mixer, QL = window.QLay, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping', QKEY = 'oxie16-qlinks';
   const MIX = '\u0001';                                      // "the selected encoders differ"
 
   // ---------------------------------------------------------------- state
@@ -159,6 +159,7 @@
     }
     $('top').replaceChildren(h('h1', {}, 'OXIE16 Editor'),
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
+      location.protocol === 'file:' ? '' : btn('Mixer', () => { location.hash = 'mixer'; }, { title: 'All channels of the MPC: faders, meters, pan and sends' }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
       btn('Save', () => download(), { title: 'Save the mapping as a JSON file on this computer' }),
@@ -377,6 +378,7 @@
   }
   let clock = performance.now();
   function frame(now) {                                       // the E16 ticks every 20 ms
+    if (Mixer.isOpen()) { clock = now; requestAnimationFrame(frame); return; }
     let n = Math.min(10, Math.floor((now - clock) / 20));
     if (now - clock > 1000) clock = now; else clock += n * 20;
     while (n-- > 0) C.step(sim);
@@ -553,7 +555,7 @@
     if (box && !document.contains(a)) { const t = [...box.querySelectorAll('button,select,input')].find((e) => (e.getAttribute('aria-label') || e.textContent) === name); if (t) t.focus({ preventScroll: true }); }
   }
   document.addEventListener('keydown', (ev) => {
-    if (!(ev.ctrlKey || ev.metaKey) || (ev.target.matches && ev.target.matches('input[type=text],input[type=number]'))) return;
+    if (Mixer.isOpen() || !(ev.ctrlKey || ev.metaKey) || (ev.target.matches && ev.target.matches('input[type=text],input[type=number]'))) return;
     const k = ev.key.toLowerCase();
     if (k === 'z' || k === 'y') { ev.preventDefault(); if (k === 'y' || ev.shiftKey) travel(redo, undo); else travel(undo, redo); }
   });
@@ -694,7 +696,21 @@
     if (!knobs.some((k) => k.el.classList.contains('away'))) render();   // not under somebody's finger
   }
 
+  // ---------------------------------------------------------------- the mixer is a page of its own: .../#mixer
+  function route() {
+    const on = location.hash === '#mixer';
+    document.body.classList.toggle('mixing', on);
+    if (on === Mixer.isOpen()) return;
+    if (!on) { Mixer.stop(); Live.close(); render(); return; }
+    mode('edit');
+    Mixer.start();
+    if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address);
+  }
+  $('mx-exit').addEventListener('click', () => { location.hash = ''; });
+  window.addEventListener('hashchange', route);
+
   Live.listen((what) => {
+    if (Mixer.isOpen()) { Mixer.update(what); return; }
     orderData();
     if (!ui.live) return;
     if (what === 'data') { liveList(); return; }
@@ -702,7 +718,7 @@
     if (document.activeElement && document.activeElement.getAttribute('aria-label') === 'Address of the MPC' && what === 'status') { renderKnobs(); return; }
     renderPages(); renderKnobs(); renderInspector();
   });
-  Live.detect().then((yes) => { if (yes) renderTop(); if (Live.where() !== null) fromMpc(false); });
+  Live.detect().then((yes) => { if (yes) renderTop(); if (Live.where() !== null) fromMpc(false); route(); });
 
   buildKnobs();
   buildShift();
