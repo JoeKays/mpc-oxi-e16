@@ -47,7 +47,9 @@ static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
 struct MpcAudioIOChannelTypes { virtual ~MpcAudioIOChannelTypes() {} char pad[0x48] = {}; uint64_t usb = 24, device = 0; bool in = true, out = true; };
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
-struct TrackHead { virtual ~TrackHead() {} char pad[0x810] = {}; };
+struct TrackView;
+struct TrackHead { virtual ~TrackHead() {} char pad[0x7f8] = {}; TrackView* sendTo = nullptr; char pad2[0x10] = {}; };   // the pointer at +0x800
+static_assert(sizeof(TrackHead) == 0x818, "the second base at +0x818");
 struct TrackView
 {
     virtual ~TrackView() {}
@@ -57,7 +59,8 @@ struct TrackView
     TrackX* x = nullptr;                 // +0x178
     char pad2[0x270] = {};
     Program* strip = nullptr;            // +0x3f0
-    char tail[0x80] = {};
+    int type = 0;                        // +0x3f8
+    char tail[0x7c] = {};
 };
 struct Track : TrackHead, TrackView {};
 
@@ -97,6 +100,7 @@ static bool rowIs(const int64_t* v, const char* name)
 }
 
 static int g_sets = 0;
+static void setSend(void* property, void* to) { *(void**)((char*)property + 0x20) = to; ++g_sets; }
 static void setMonitor(void* property, int x) { *(int*)((char*)property + 0x50) = x; ++g_sets; }
 void Program::setParameter(uint32_t component, uint32_t parameter, float value)
 {
@@ -195,6 +199,25 @@ int main()
     audio->monitor = 77; if (out("Renamed") >> 24) { printf("another layout\n"); return 1; }
     const uint32_t there[3] = { 0xd287af02, 0x8b020000, 0x17e16610 }, other[3] = { 0xd287af02, 0x8b020000, 0x97e16610 };
     if (trackmap::monitorCall(there, 0x25ec19c) != 0x1e459e4 - 0 || trackmap::monitorCall(other, 0x25ec19c)) { printf("branch %llx\n", (unsigned long long)trackmap::monitorCall(there, 0x25ec19c)); return 1; }
+    // cmd 15 and 16: Send To
+    submix->type = 8;
+    int64_t dh1 = 0, dh2 = 0; call(drumPage, v, 11); dh1 = v[2]; dh2 = v[3];
+    int subPage = -1; for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Submix 1")) subPage = p; }
+    const int64_t sh1 = (call(subPage, v, 11), v[2]), toDrum = (drumPage + 1) | dh1 << 16, toPlain = (page + 1) | h1 << 16;
+    call(page, v, 16); if (v[1] || v[4]) { printf("send without the function\n"); return 1; }
+    call(page, v, 15, toDrum, h1, h2); if (v[0] != 0 || plain->sendTo) { printf("send set without the function\n"); return 1; }
+    trackmap::g_send = (uint64_t)(uintptr_t)&setSend;
+    call(page, v, 16); if (v[0] != n || v[1] != 1 || v[4] != 1) { printf("send: none is %lld\n", (long long)v[1]); return 1; }
+    call(subPage, v, 16); if (v[1] || v[4]) { printf("a submix sends\n"); return 1; }
+    call(page, v, 15, toDrum, h1, h2); if (v[0] != 1 || plain->sendTo != static_cast<TrackView*>(drum)) { printf("send failed: %lld\n", (long long)v[0]); return 1; }
+    call(page, v, 16); if (v[1] != 2 || !rowIs(v, "Drum Track")) { printf("send is %lld\n", (long long)v[1]); return 1; }
+    const int sent = g_sets;
+    call(drumPage, v, 15, toPlain, dh1, dh2); if (v[0] != -3) { printf("a circle: %lld\n", (long long)v[0]); return 1; }
+    call(page, v, 15, toPlain, h1, h2); if (v[0] != -3) { printf("to itself\n"); return 1; }
+    for (const int64_t bad : { toDrum + ((int64_t)1 << 16), (int64_t)(subPage + 1) | sh1 << 16, (int64_t)500, (int64_t)-1 }) { call(page, v, 15, bad, h1, h2); if (v[0] != -2) { printf("send to nothing: %lld\n", (long long)v[0]); return 1; } }
+    call(page, v, 15, 0, h1, h2 + 1); if (v[0] != -2 || g_sets != sent) { printf("send of another track\n"); return 1; }
+    plain->type = 6; call(page, v, 15, 0, h1, h2); if (v[0] != -2) { printf("an audio track sends\n"); return 1; } plain->type = 3;
+    call(page, v, 15, 0, h1, h2); if (v[0] != 1 || plain->sendTo) { printf("send: not off\n"); return 1; }
     trackmap::g_hardware = 4; if (trackmap::isInput(14) || trackmap::isInput(15) || !trackmap::isInput(13) || !trackmap::isInput(16) || !trackmap::isInput(43) || trackmap::isInput(44)) { printf("14 pairs\n"); return 1; }
     if (trackmap::hardwareInputs("ACVG") != 2 || trackmap::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
     printf("track map: ok\n");

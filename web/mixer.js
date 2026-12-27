@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26, sendTo: 27 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -100,6 +100,7 @@
     s.mon = h('button', { type: 'button' }); s.f = {};
     s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
     s.midiBox = h('div', { className: 'mx-midi' }, h('small', {}, 'Monitor'), s.mon, h('small', {}, 'MIDI In'), field(s, 'ip', 1, 'MIDI input'), field(s, 'ic', 2, 'MIDI input channel'));
+    sendBox(s);
     s.outBox = h('div', { className: 'mx-midi mx-out' }, h('small', {}, 'MIDI Out'), field(s, 'op', 3, 'MIDI output'), field(s, 'oc', 4, 'MIDI output channel'));
     s.pos = h('i', {}); s.panText = h('span', {});
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
@@ -168,6 +169,29 @@
     s.head.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
   }
   // The audio input: first the pairs, then the single channels; the hardware inputs come first, then USB.
+  // Send To: the other tracks. Those that would send back to this one are not in the list, as on the MPC.
+  let sendSig = '';
+  function sendBox(s) {
+    s.send = h('select', { title: 'Send To: the track that gets the MIDI of this one' }); s.sendText = h('small', { className: 'mx-st' }, 'Send To');
+    s.send.addEventListener('change', () => { const x = +s.send.value; s.send.blur(); s.midi = s.midi.slice(); s.midi[5] = x; s.until.monitor = performance.now() + 1500; Live.mix(OP.sendTo, s.id, x); sends(); });
+    s.send.addEventListener('blur', () => { sendSig = ''; });
+    s.midiBox.append(s.sendText, s.send);
+  }
+  function sends() {
+    const all = [...strips.values()].filter((s) => s.id < 128 && s.midi && s.midi[5] != null), sig = JSON.stringify(all.map((s) => [s.id, s.title, s.midi[5]]));
+    if (sig === sendSig) return;
+    sendSig = sig;
+    const to = new Map(all.map((s) => [s.id + 1, s.midi[5]]));
+    const back = (from, me) => { for (let n = 0; from > 0 && n < 130; n++) { if (from === me) return true; from = to.get(from); } return false; };
+    for (const s of strips.values()) for (const e of [s.send, s.sendText]) e.classList.toggle('none', !to.has(s.id + 1));   // the place stays, so all faders are in line
+    for (const s of all) {
+      if (document.activeElement === s.send) continue;        // the list is open
+      const x = s.midi[5], list = [[0, '<none>'], ...all.filter((t) => !back(t.id + 1, s.id + 1)).map((t) => [t.id + 1, `${t.id + 1} ${t.title}`])];
+      if (!list.some(([v]) => v === x)) list.push([x, x > 0 ? 'Track ' + x : '?']);
+      s.send.replaceChildren(...list.map(([v, t]) => h('option', { value: String(v) }, t)));
+      s.send.value = String(x); s.send.classList.toggle('on', x !== 0); s.send.setAttribute('aria-label', 'Send To ' + s.title);
+    }
+  }
   let inputs = [0, 0];
   function inputBox(s) {
     const go = (x) => { s.in = x; s.until.in = performance.now() + 2000; input(s); Live.mix(OP.input, s.id, x); };
@@ -363,6 +387,7 @@
       for (const w of SENDS) if (d[AT[w]] < 0) s.c[w].el.classList.add('none');
       marks(s);
     });
+    sends();
   }
   const bright = (c) => (c >> 16 & 255) * 0.299 + (c >> 8 & 255) * 0.587 + (c & 255) * 0.114 > 140;
 

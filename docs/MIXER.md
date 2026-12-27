@@ -36,8 +36,10 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **Audio in** (audio tracks): the input the track records from, by list or with `-` and `+`: first the stereo pairs, then
   the single channels, `none` are those your MPC does not have. It works like the output, on the MPC Live III (and the
   XL, not tested).
-- **MIDI monitor** (not on audio tracks): every tap goes one further: Off, In, Auto, Merge. Below it you choose
+- **Monitor:** on audio tracks it is the audio monitor, on all others the one for MIDI. Every tap goes one further: Off, In, Auto, Merge. Below it you choose
   the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
+- **Send To** (not on audio tracks): the track that also gets the MIDI of this one. Tracks that would send back to it are not
+  in the list. It needs the OXIE16 Meter plugin on the drive, like the audio output.
 
 ## Good to know
 
@@ -47,5 +49,6 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   The outputs need the meter add-in of the same version.
 - While a window is open on the MPC, the mixer waits until it is closed.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
-- Send To and the insert effects cannot be changed here yet.
+- The insert effects cannot be changed here yet.
+- Changes of audio inputs, outputs, audio monitors and Send To cannot be taken back with Undo on the MPC.
 - There is no password. Everybody in the same network can move the faders.

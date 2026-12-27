@@ -3292,7 +3292,7 @@ do
   end
   -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
   -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
-  X.o = { map = {}, new = {}, page = {}, newPage = {}, want = {}, set = 0, hw = 0, usb = 0, n = 0, k = 0, last = -1e9 }
+  X.o = { map = {}, new = {}, page = {}, newPage = {}, dest = {}, newDest = {}, want = {}, set = 0, hw = 0, usb = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o
     if o.off then return end
@@ -3315,7 +3315,7 @@ do
       if not r then return end
       o.scan = r[1] < 0
       if not o.scan then
-        o.n, o.k, o.new, o.page, o.newPage = r[1], 0, {}, {}, {}
+        o.n, o.k, o.new, o.page, o.newPage, o.newDest = r[1], 0, {}, {}, {}, {}
         local s = call(-1, 12)                             -- can this firmware set them too?
         if not s then return end
         o.set, o.hw, o.usb = s[1], s[2], s[3]
@@ -3333,18 +3333,25 @@ do
         local key = string.format("%d:%d", r[3], r[4])
         if o.new[key] and o.new[key] ~= r[2] then o.new[key] = -1 else o.new[key] = r[2] end   -- two of one name: say nothing
         o.newPage[key] = o.newPage[key] and -1 or o.k
+        if r[2] >> 16 & 0xFF == 0 and not o.noSend then    -- Send To: the name of the other track, "" = none, false = not known
+          local ok, d = pcall(function() return { o.fn(16, o.k, 0, 0, 0) } end)
+          if not ok or #d ~= 5 then o.noSend = true
+          elseif d[2] > 0 then o.newDest[key] = o.newDest[key] == nil and (d[2] == 1 and "" or string.format("%d:%d", d[3], d[4])) end
+        end
       else o.due = o.due or tick + 25 end
       o.k = o.k + 1
       if o.k >= o.n then
         for key, x in pairs(o.new) do if x < 0 then o.new[key] = nil end end
         o.map, o.new, o.page, o.newPage, o.k = o.new, {}, o.newPage, {}, 0
+        o.dest, o.newDest = o.newDest, {}
         for k, w in pairs(o.want) do                       -- what was set from here: did the MPC take it?
           local now = o.map[w.key]
-          if now and now >> w.at & w.mask == w.x then
+          if w.to then now = o.dest[w.key] else now = now and now >> w.at & w.mask end
+          if now == (w.to or w.x) then
             if tick >= w.due - 40 then o.want[k] = nil end
           elseif tick >= w.due then
             o.want[k] = nil
-            log("mixer: " .. w.what .. " of " .. w.name .. " is " .. tostring(now and now >> w.at & w.mask) .. ", not " .. w.x)
+            log("mixer: " .. w.what .. " of " .. w.name .. " is " .. tostring(now) .. ", not " .. (w.to or w.x))
             X.tell("The MPC did not take the " .. w.what .. " of " .. w.name .. ".")
           else o.put(w) end                                -- the audio thread of the MPC does it a moment later
         end
@@ -3395,7 +3402,7 @@ do
     if not c.key and S.tmi and S.tmi.nameHash then c.key = string.format("%d:%d", S.tmi.nameHash(raw)) end
     local out = id < 140 and X.o.map[c.key]
     local mon = out and out >> 24 or 0                     -- of an audio track
-    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "]"
+    c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "," .. X.sendId(X.o.dest[c.key]) .. "]"
         or mon > 0 and ",[" .. mon - 1 .. ",null,null,null,null]" or out and ",null" or "")
       .. (out and "," .. (out & 0xFFFF) or "") .. (out and out >> 16 & 0xFF > 0 and "," .. (out >> 16 & 0xFF) - 1 or "") .. "]"
     return true
@@ -3528,7 +3535,9 @@ do
   end
   function X.o.put(w)
     local now = X.o.map[w.key]
-    if now then X.o.map[w.key] = now & ~(w.mask << w.at) | w.x << w.at end
+    if w.to then
+      if X.o.dest[w.key] then X.o.dest[w.key] = w.to end
+    elseif now then X.o.map[w.key] = now & ~(w.mask << w.at) | w.x << w.at end
   end
   function X.output(id, code, cmd)                         -- 12 output: 1-8 submix, 9-24 output pair; 13 input, 14 monitor of an audio track
     local c, o = X.ch[id], X.o
@@ -3548,6 +3557,28 @@ do
       local w = { key = c.key, at = cmd == 12 and 0 or cmd * 8 - 88, mask = cmd == 12 and 0xFFFF or 0xFF, x = cmd == 12 and code or code + 1, due = tick + 75, name = c.name, what = what }
       o.want[what .. c.key] = w; o.put(w); look(id)
     else tell("The MPC did not take the " .. what .. " of " .. c.name .. "."); o.due = o.due or tick + 25 end
+  end
+  function X.sendId(key)                                   -- for the picture: 0 none, the track + 1, -1 one that is not clear
+    if not key then return "null" end
+    if key == "" then return 0 end
+    for i, c in pairs(X.ch) do if i < 128 and c.key == key and (X.o.page[key] or -1) >= 0 then return i + 1 end end
+    return -1
+  end
+  function X.sendTo(id, x)                                 -- Send To: 0 none, else the track + 1
+    local c, o, t = X.ch[id], X.o, X.ch[x - 1]
+    if not (c and c.midi and o.dest[c.key]) or popupOpen() or o.scan or x > 128 or x > 0 and not (t and t.midi and t.key) then return end
+    local page, to = o.page[c.key] or -1, x > 0 and (o.page[t.key] or -1) or 0
+    if page < 0 or to < 0 then tell("Send To cannot be changed: two channels have the same name.") return end
+    local a, b = c.key:match("^(%d+):(%d+)$")
+    a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
+    local code = x > 0 and to + 1 | math.tointeger(tonumber(t.key:match("^%d+"))) << 16 or 0
+    local ok, r = pcall(function() return { o.fn(15, page, code, a, b) } end)
+    log("mixer: " .. c.name .. " sends to " .. (t and t.name or "none") .. ": " .. tostring(ok and r[1] or r))
+    if ok and r[1] == 1 then
+      local w = { key = c.key, to = x > 0 and t.key or "", due = tick + 75, name = c.name, what = "Send To" }
+      o.want["send" .. c.key] = w; o.put(w); look(id)
+    elseif ok and r[1] == -3 then tell(c.name .. " cannot send to " .. t.name .. ": it would come back to itself.")
+    else tell("The MPC did not take the Send To of " .. c.name .. "."); o.due = o.due or tick + 25 end
   end
   function X.rename(id, was)                               -- the new name came before, one character a time (22), then its length and sum (24)
     local t, q, new = X.text or {}, X.textEnd, ""
@@ -3634,6 +3665,7 @@ do
       elseif op == 23 and id < 128 then X.rename(id, x)
       elseif op == 25 and id < 140 then X.output(id, x, 12)
       elseif op == 26 and id < 128 then X.output(id, x, 13)
+      elseif op == 27 and id < 128 then X.sendTo(id, x)
       elseif op == 24 and id <= 40 then X.textEnd = { id, x } end
       return
     end

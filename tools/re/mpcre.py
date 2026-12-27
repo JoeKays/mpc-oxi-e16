@@ -153,6 +153,16 @@ def check(e):
         same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 68], table("kMonitorSetter"), table("kMonitorSetterMask")))
     good &= same
     print("audio monitor              called at %s: %s" % ([hex(e.base + 4 * int(a)) for a in at], "as expected" if same else "DIFFERENT, the monitor of audio tracks is hidden"))
+    same = False
+    for v, top in e.vtables("23SetTrackMidiSendCommand"):
+        fn = e.pointer.get(v + 0x40)
+        i = (fn - e.base) // 4
+        if all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 23], table("kSendCommand"), table("kSendCommandMask"))):
+            imm = int(c[i + 17]) & 0x3FFFFFF
+            i += 17 + imm - (1 << 26 if imm >> 25 else 0)
+            same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 59], table("kSendSetter"), table("kSendSetterMask")))
+    good &= same
+    print("Send To                    %s" % ("as expected" if same else "DIFFERENT, Send To is hidden"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

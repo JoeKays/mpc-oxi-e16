@@ -1,7 +1,7 @@
-# Host internals: audio inputs and outputs of the MPC
+# Host internals: routing of the MPC
 
-How the mixer reads and sets the audio output of every channel and the audio input of audio tracks. The Lua API of the MPC
-has no function for either. This page has the results, the way there with its wrong turns, and what to do after a
+How the mixer reads and sets the audio output of every channel, the audio input and monitor of audio tracks and Send To. The
+Lua API of the MPC has no function for any of them. This page has the results, the way there with its wrong turns, and what to do after a
 firmware update.
 
 - Code: [`tools/meterinsert/src/oxie16_trackmap.h`](../tools/meterinsert/src/oxie16_trackmap.h) (in the OXIE16 Meter plugin),
@@ -35,6 +35,8 @@ The names of the functions are ours, the program has no symbols. The class names
                             +0x3f0  Program*      submixes and returns
 Program                     +0x610  output route, the copy for the screen
                             +0xa30  Inserts*
+5Track, the same base       -0x018  5Track*, the same base of the track in Send To, 0 = none
+                            +0x3f8  int type: 0-5 drum, keygroup, plugin, MIDI and so on, 6 audio, 7 and up submixes, returns ...
 AudioProgram : Program      +0x3dc8 int monitor
                             +0x3f0c uint32 input
 ```
@@ -133,6 +135,21 @@ do the loading of a project (`0x2025ca4`) and a template (`0x2be9510`).
 screen calls it: `mov x2, #0x3d78; add x0, x0, x2; b set`. It has to be there exactly once, and the function has to look as expected.
 Otherwise the monitor of audio tracks is hidden.
 
+## Send To
+
+The track that gets the MIDI of this one **[code]**. A property of the track, at `+0x7e0` of the whole object with the value at `+0x800`.
+The value is a pointer to the `MidiSendDestination` of the other track. That is a base class of `Track` at `+0x818`, and the one our scan
+finds a track by (name at `+0x58`). So the pointers can be compared with the tracks of the scan, and in our counting the
+property is at `-0x38`, the value at `-0x18`.
+
+- **Setting:** `SetTrackMidiSendCommand` (the undo command of the MPC) looks up both tracks by name and calls
+  `Property::set(this, pointer)` (`0x2028460`). The plugin finds the vtable of the command by its name, takes the address from the
+  call in entry `+0x40` and checks the code of both. The offsets `0x7e0` and `0x818` are in that code, so they are checked, too.
+  It calls the function directly, so the change is not in the undo list.
+- **Who:** the settings of a track show Send To for types 0-5 (`0x358bf74`).
+- **No circles:** the list of the MPC leaves out tracks that would send back to this one (`0x2da8f68` with `0x2ae11e4`). The function
+  that sets it does not check that. The plugin follows the chain itself and refuses (status -3).
+
 ## The function
 
 `Program::setParameter(this, uint32 component, uint32 parameter, float value)`, at `0x2c7a804`:
@@ -169,8 +186,11 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 | 12 | row | sets the output to `a`: status |
 | 13 | row | sets the input to `a`: status |
 | 14 | row | sets the monitor of an audio track to `a`: status |
+| 15 | row | Send To: `a` = 0 none, or the row of the target + 1, with its hash1 from bit 16 up: status |
+| 16 | row | rows, 0 unknown / 1 none / 2 a track, its hash1, its hash2, valid |
 
-Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value.
+Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value, -3 Send To
+would come back to the same track.
 
 ## The way there
 
@@ -226,5 +246,4 @@ The tests use stand-ins with the same class names and offsets: `tools/meterinser
 
 ## Not done
 
-- **Send To** of a track.
 - **Single outputs** can be shown, not chosen.

@@ -376,7 +376,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
-  local wrote, deaf
+  local wrote, deaf, sends, back
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
     if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
@@ -384,6 +384,25 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
         if page < 0 then return 1, 2, 24, 0, 0 end
         wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
         return 1, x, 0, 0, 0
+      end
+      local function sums(s)
+        local a, b = 2166136261, 5381
+        for i = 1, #s do local c = s:byte(i); a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff end
+        return a, b
+      end
+      if cmd == 16 then
+        local to = sends and routes[page + 1] and sends[routes[page + 1][1]]
+        if not to then return #routes, 0, 0, 0, 0 end
+        if to == "" then return #routes, 1, 0, 0, 1 end
+        local a, b = sums(to); return #routes, 2, a, b, 1
+      end
+      if cmd == 15 then
+        wrote = { page, x, h1, h2 }
+        if back then return -3, 0, 0, 0, 0 end
+        local t = routes[x & 0xFFFF]
+        assert(x == 0 or sums(t[1]) == x >> 16, "the target goes along"); assert(sums(routes[page + 1][1]) == h1)
+        if not deaf then sends[routes[page + 1][1]] = t and t[1] or "" end
+        return 1, 0, 0, 0, 0
       end
       if cmd ~= 11 then return 0, 0, 0, 0, 0 end
       if page < 0 then
@@ -507,6 +526,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       for x = 0, 3 do go(8, { 13, 0, x }); H.eq(ch(0)[13][1], x, "at once"); run(400); H.eq(wrote[2], x); H.eq(ch(0)[13][1], x) end
       H.eq(ch(0)[15], 16, "the input is still there"); H.eq(ch(0)[14], 3); wrote = nil; go(8, { 13, 0, 4 }); H.eq(wrote, nil, "nonsense does nothing")
       deaf = true; go(8, { 13, 0, 1 }); run(800); H.eq(ch(0)[13][1], 3, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the monitor of Track 1."); deaf = nil; E.tracks.IsTrackAudio = was; run(2000)
+      H.eq(ch(1)[13][6], nil, "Send To: not known"); wrote = nil; go(8, { 27, 1, 1 }); H.eq(wrote, nil)
+      routes[1][3], routes[1][4] = nil, nil
+      sends = { ["Track 1"] = "", ["Track 2"] = "", ["Track 7"] = "" }; run(800); H.eq(ch(1)[13][6], 0, "Send To: none"); H.eq(ch(0)[13][6], 0)
+      go(8, { 27, 1, 1 }); H.eq(ch(1)[13][6], 1, "at once"); run(400); H.eq(sends["Track 2"], "Track 1"); H.eq(ch(1)[13][6], 1); H.eq(ch(1)[14], 9, "the output is still there")
+      sends["Track 1"] = "Track 7"; run(400); H.eq(ch(0)[13][6], -1, "two of that name"); wrote = nil; go(8, { 27, 1, 7 }, { 27, 0, 200 }, { 27, 1, 128 }); H.eq(wrote, nil, "only one that is clear")
+      sends["Track 1"] = ""; back = true; go(8, { 27, 0, 2 }); H.eq(pic.mix.say[2], "Track 1 cannot send to Track 2: it would come back to itself."); back = nil
+      deaf = true; go(8, { 27, 1, 0 }); run(800); H.eq(ch(1)[13][6], 1, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the Send To of Track 2."); deaf = nil
+      go(8, { 27, 1, 0 }); run(400); H.eq(sends["Track 2"], ""); H.eq(ch(1)[13][6], 0, "off"); sends = nil; routes[1][3] = 16; run(400)
       wrote = nil
       go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); H.eq(wrote, nil, "only what there is")
       routes[2][1] = nil; run(600); H.eq(scans > n, true, "a track is gone: scan again")

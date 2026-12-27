@@ -35,6 +35,10 @@
 // Lua: oxie16_meter_vst(14, page, monitor, nameHash1, nameHash2): the same for the monitor of an audio track, 0 off, 1 in,
 //   2 auto, 3 merge. cmd 11 returns it in bits 24 and up, plus 1; 0 = no audio track, or it cannot be set.
 //   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
+// Lua: oxie16_meter_vst(16, page, 0, 0, 0) -> (rows, state, nameHash1, nameHash2, valid): "Send To", the track this one sends
+//   its MIDI to. state 0 = unknown, or a track that cannot send; 1 = none; 2 = the track with that name
+// Lua: oxie16_meter_vst(15, page, target, nameHash1, nameHash2) -> (status, 0, 0, 0, 0): sets it. target 0 = none, else the
+//   page of that track + 1, with its nameHash1 from bit 16 up. status as above, -3 = it would send to itself in the end
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -540,6 +544,77 @@ inline bool readMonitor(uint64_t prog, uint32_t& x)
     return isAudioProgram(prog) && vstPeek(&x, (const void*)(uintptr_t)(prog + kAudioMonitor + kPropertyValue), 4) && x < 4;
 }
 
+// ---- Send To -------------------------------------------------------------------------------------------
+// The track a track sends its MIDI to: a property of the track that holds a pointer to the other one, and to the very base
+// we know a track by. The command of the MPC for it (SetTrackMidiSendCommand) looks both tracks up by name and calls
+// Property::set(this, pointer) on the main thread. We take the function from there; its code has the offsets in it, too.
+constexpr uint64_t kSendProperty = 0x38, kSendValue = 0x18;     // before our base: Track +0x7e0 and +0x800, the base is at +0x818
+constexpr uint64_t kTrackType = 0x3f8;                  // 0-5 drum, keygroup, plugin, MIDI ..., 6 audio, then submixes and more
+constexpr uint64_t kCommandDo = 0x40;                   // the place in the vtable of the command
+constexpr uint32_t kSendCommand[23] = {
+    0xd503233f, 0xa9be7bfd, 0x91018001, 0x910003fd, 0xa90153f3, 0xaa0003f3, 0xf9402c00, 0x9432dae7,
+    0xaa0003f4, 0xf9402a60, 0x9101a261, 0x9432bc5b, 0xaa0003e1, 0xf100003f, 0x91206022, 0x911f8280,
+    0x9a811041, 0x9400258b, 0xa94153f3, 0x52800000, 0xa8c27bfd, 0xd50323bf, 0xd65f03c0,
+};
+constexpr uint32_t kSendCommandMask[23] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+};
+constexpr uint32_t kSendSetter[59] = {
+    0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4, 0xf002edc0, 0xf9467800,
+    0xa9045bf5, 0xaa0103f6, 0xf9401281, 0xa90563f7, 0x910023f7, 0xf9400002, 0xf9000fe2, 0xd2800002,
+    0x910043f8, 0xa900dff8, 0xeb16003f, 0x54000300, 0xf9400a93, 0x91002295, 0x79c03280, 0xf9001296,
+    0x11000401, 0x79003281, 0xeb15027f, 0x540001a0, 0xb40006f3, 0xf9400e62, 0x927ef440, 0xf240045f,
+    0xfa400804, 0x54000341, 0xf9400673, 0xeb15027f, 0x54ffff01, 0x79403280, 0x51000400, 0x13003c00,
+    0x39406a81, 0x79003280, 0x370002c1, 0xaa1703e0, 0x94193784, 0xf002edc0, 0xf9467800, 0xf9400fe2,
+    0xf9400001, 0xeb010042, 0xd2800001, 0x540003e1, 0xa9427bfd, 0xa94353f3, 0xa9445bf5, 0xa94563f7,
+    0x910183ff, 0xd50323bf, 0xd65f03c0,
+};
+constexpr uint32_t kSendSetterMask[59] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0x9f00001f, 0xffc003ff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff,
+};
+
+inline uint64_t scannedSend = 0, g_send = 0;            // Property::set, 0 = not found
+
+inline bool looksLike(const uint32_t* v, const uint32_t* want, const uint32_t* mask, int n)
+{
+    for (int i = 0; i < n; ++i)
+        if ((v[i] & mask[i]) != (want[i] & mask[i])) return false;
+    return true;
+}
+
+// after readRegions()
+inline uint64_t findSendSetter()
+{
+#if defined(__aarch64__)
+    std::vector<unsigned char> buf(kChunk);
+    for (const uint64_t vt : findVtables("23SetTrackMidiSendCommand", buf.data()))
+    {
+        const uint64_t fn = peek(vt + kCommandDo);
+        uint32_t c[23], v[59];
+        if (!fn || (fn & 3) || !vstPeek(c, (const void*)(uintptr_t)fn, sizeof c) || !looksLike(c, kSendCommand, kSendCommandMask, 23)) continue;
+        const int64_t words = (int64_t)(c[17] & 0x3ffffff) - (c[17] & 0x2000000 ? 0x4000000 : 0);
+        const uint64_t set = fn + 17 * 4 + (uint64_t)(words * 4);
+        if (vstPeek(v, (const void*)(uintptr_t)set, sizeof v) && looksLike(v, kSendSetter, kSendSetterMask, 59)) return set;
+    }
+#endif
+    return 0;
+}
+
+inline bool canSend(const RouteTrack& r)
+{
+    int32_t type = -1;
+    return peek(r.track) == r.vt && vstPeek(&type, (const void*)(uintptr_t)(r.track + kTrackType), 4) && type >= 0 && type < 6;
+}
+
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
     readRegions();
@@ -547,7 +622,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
     findObjects(tracks, inserts, &channels);
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
-    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); }
+    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); }
     if (g_hardware < 0)
     {
         char code[16] = {};
@@ -688,6 +763,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_routes.swap(scannedRoutes);
         g_usb = scannedUsb;
         g_monitor = scannedMonitor;
+        g_send = scannedSend;
         routeState.store(0);
     }
     vals[0] = (int64_t)g_routes.size();
@@ -736,6 +812,59 @@ inline void writeRoute(int page, int cmd, int64_t code, int64_t h1, int64_t h2, 
     if (input && !isAudioProgram(prog)) return;
     vals[0] = set ? 1 : 0;
     if (set) ((void (*)(void*, uint32_t, uint32_t, float))(uintptr_t)set)((void*)(uintptr_t)prog, kMixer, input ? kAudioInput : kAudioRoute, (float)code);
+}
+
+// the hashes of the name of a track into vals[2] and [3]
+inline bool nameHashes(uint64_t track, uint64_t vt, int64_t* vals)
+{
+    char s[129] = {};
+    const uint64_t np = track && peek(track) == vt ? peek(track + kNameOff) : 0;
+    size_t want = 128;
+    while (np && want >= 16 && !vstPeek(s, (const void*)(uintptr_t)np, want)) want /= 2;
+    if (!s[0] || strnlen(s, 128) >= 128) return false;
+    hashes(s, vals);
+    return true;
+}
+
+inline void readSend(int page, int64_t* vals)
+{
+    vals[0] = (int64_t)g_routes.size();
+    vals[1] = vals[2] = vals[3] = vals[4] = 0;
+    if (!g_send || page < 0 || page >= (int)g_routes.size() || !canSend(g_routes[page])) return;
+    const RouteTrack& r = g_routes[page];
+    uint64_t to = 0;
+    if (!vstPeek(&to, (const void*)(uintptr_t)(r.track - kSendValue), 8)) return;
+    vals[4] = 1;
+    vals[1] = !to ? 1 : nameHashes(to, r.vt, vals) ? 2 : 0;
+}
+
+inline void writeSend(int page, int64_t code, int64_t h1, int64_t h2, int64_t* vals)
+{
+    int64_t now[5] = {};
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
+    if (!g_send) return;
+    vals[0] = -2;
+    const int64_t n = (int64_t)g_routes.size(), to = (code & 0xffff) - 1;
+    if (code < 0 || page < 0 || page >= n || to >= n || !canSend(g_routes[page])) return;
+    const RouteTrack& r = g_routes[page];
+    if (!nameHashes(r.track, r.vt, now) || now[2] != h1 || now[3] != h2) return;
+    uint64_t target = 0;
+    if (to >= 0)
+    {
+        const RouteTrack& t = g_routes[to];
+        if (t.vt != r.vt || !canSend(t) || !nameHashes(t.track, t.vt, now) || now[2] != code >> 16) return;
+        target = t.track;
+        uint64_t at = target;
+        for (int i = 0; at && i < 600; ++i)             // no circles, the list of the MPC does not offer them either
+        {
+            if (at == r.track) { vals[0] = -3; return; }
+            if (!vstPeek(&at, (const void*)(uintptr_t)(at - kSendValue), 8)) return;
+        }
+        if (at) return;
+    }
+    vals[0] = 1;
+    ((void (*)(void*, void*))(uintptr_t)g_send)((void*)(uintptr_t)(r.track - kSendProperty), (void*)(uintptr_t)target);
 }
 
 // vals: rows, id, hash1, hash2, valid
@@ -801,12 +930,14 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 14 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd >= 12)
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 16 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd == 16) trackmap::readSend((int)page, vals);
+    else if (cmd >= 12)
     {
         int64_t code = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &code) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        trackmap::writeRoute((int)page, (int)cmd, code, h1, h2, vals);
+        if (cmd == 15) trackmap::writeSend((int)page, code, h1, h2, vals);
+        else trackmap::writeRoute((int)page, (int)cmd, code, h1, h2, vals);
     }
     else if (cmd == 11) trackmap::readRoutes((int)page, vals);
     else trackmap::read((int)page, vals);
