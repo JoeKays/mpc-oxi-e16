@@ -383,12 +383,12 @@ H.test("Q-Link layouts: the names tell the screen, order, labels and turns follo
     { id = "P", mode = "project2", match = { anchors = {} }, slots = { { e16 = 14, from = { index = 0 } }, { e16 = 0, from = { index = 14 } }, { e16 = 15, from = { index = 5 } }, { e16 = 5, from = { index = 15 } } } },
   } }
   screen("a"); w.page(16); w.ticks(330)
-  H.eq(w.cell(0), "Cut ", "without a file: as before")
+  H.eq(w.cell(0), "Cut ", "without a file: as before"); local before = {}; for _, c in ipairs(pic.cells) do before[c.q] = c.c end
   w.S.mp.layouts(require_json(L)); w.ticks(60)
   H.eq(w.cell(0), "DRV ", "moved, own label"); H.eq(w.cell(3), "Cut ", "swapped"); H.eq(w.cell(1), "Reso", "stays"); H.eq(w.cell(4):match("%S"), nil, "left dark"); H.eq(w.cell(5), "Dec ", "the rest stays")
   H.eq(w.m.boundat(0), 3, "turns go there too"); H.eq(w.m.boundat(3), 0); H.eq(w.m.boundat(4), nil, "dark: no turns"); H.eq(w.m.boundat(1), 1)
   w.turn(0, 2); w.ticks(30); H.eq(ql[3].ValueString.value ~= "13 ms", true, "the turned one"); H.eq(w.title(), "DRV " .. ql[3].ValueString.value, "title"); H.eq(ql[0].ValueString.value, "10 ms", "not the other")
-  H.eq(pic.lay, "A", "the editor hears it"); H.eq(pic.cells[1].q, 4, "live picture"); H.eq(pic.cells[1].c, 0xFF0000, "own colour"); H.eq(pic.cells[5].k, "dark"); H.eq(pic.q[4][3], "Driv", "automatic label for the editor"); H.eq(pic.q[4][1], "Drive")
+  H.eq(pic.lay, "A", "the editor hears it"); H.eq(pic.cells[1].q, 4, "live picture"); H.eq(pic.cells[1].c, 0xFF0000, "own colour"); H.eq(pic.cells[5].k, "dark"); for _, c in ipairs(pic.cells) do if c.q and c.q ~= 4 and c.l:match("%S") then H.eq(c.c, before[c.q], "colour of Q-Link " .. c.q .. " moved along") end end; H.eq(pic.q[4][3], "Driv", "automatic label for the editor"); H.eq(pic.q[4][1], "Drive")
   screen("none"); w.ticks(4); screen("b"); w.ticks(24); w.mark(); w.ticks(90)
   H.eq(w.cell(12), "Zoom", "another screen, another layout"); H.eq(w.cell(0):match("%S"), nil); H.eq(w.cell(1), "Scro"); H.eq(w.m.boundat(12), 0); H.eq(w.m.boundat(0), 12); H.eq(w.m.boundat(4), 4, "turns are back"); H.eq(pic.lay, "B")
   for _, x in ipairs(w.texts) do H.eq(x.s:match("DRV"), nil, "no label of the screen before") end

@@ -1170,9 +1170,11 @@ local function qtokens(s)
   return t
 end
 local function qthemeKeys()                        -- recompute the 16 group keys from the raw names
-  local toks, raws = {}, {}
+  -- everything here counts in the MPC's own order, i = Q-Link: a parameter keeps its colour wherever a layout puts it
+  local toks, raws, keys = {}, {}, {}
   for i = 0, 15 do
-    local q = ql(i)
+    local okq, q = pcall(function() return mpc.controlSurface.qlinks[i] end)
+    if not okq then q = nil end
     local nm = getv(q and q.TargetName)
     if nm == nil or nm == "" then nm = select(2, callm(q, "GetTargetName")) end
     nm = qnrm(nm)                                 -- track scope off: "Audio 004 (Model)" -> "Model"
@@ -1181,9 +1183,9 @@ local function qthemeKeys()                        -- recompute the 16 group key
     -- empty-API-name case, see sendFullName's diagnostic): an unassigned
     -- Q-Link is fully ignored, no turns and no pushes. nil
     -- (before the first read) behaves as assigned, no page-entry races
-    Q.qasg[i] = raws[i] ~= "" or (Q.qtxt[i] or ""):match("%S") ~= nil
     toks[i] = qtokens(nm)
   end
+  for k = 0, 15 do Q.qasg[k] = (raws[S.mp.qof[k] or k] or "") ~= "" or (Q.qtxt[k] or ""):match("%S") ~= nil end
   -- the page's context digit: when EVERY digit-bearing name ends on the same
   -- digit, it identifies the page itself (OPX-4 envelope page: every name
   -- ends on the envelope's number) and all of them key it
@@ -1286,7 +1288,7 @@ local function qthemeKeys()                        -- recompute the 16 group key
         if (wcnt[w] or 0) > bn then key, bn = w, wcnt[w] end
       end
     end
-    Q.qkey[i] = key
+    keys[i] = key
   end
   -- one colour per group, POSITIONAL: the groups take the palette STRICTLY
   -- in first-appearance order from slot 2: group 1 LIGHT BLUE, 2 yellow,
@@ -1295,12 +1297,15 @@ local function qthemeKeys()                        -- recompute the 16 group key
   -- page. Unassigned slots keep the plain QPAL[1] fallback.
   local kmap, nextslot = {}, 2
   for i = 0, 15 do
-    local k = Q.qkey[i]
+    local k = keys[i]
     if k and kmap[k] == nil then
       kmap[k] = nextslot
       nextslot = nextslot % #QPAL + 1
     end
-    Q.qcolv[i] = S.mp.look[i] and S.mp.look[i].color or QPAL[kmap[Q.qkey[i]] or 1]
+  end
+  for k = 0, 15 do                                 -- k = encoder
+    Q.qkey[k] = keys[S.mp.qof[k] or k]
+    Q.qcolv[k] = S.mp.look[k] and S.mp.look[k].color or QPAL[kmap[Q.qkey[k]] or 1]
   end
 end
 local function qthemeColor(i)                      -- the slot's colour: qthemeKeys resolves the page
