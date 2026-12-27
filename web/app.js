@@ -6,7 +6,7 @@
 
   // ---------------------------------------------------------------- state
   let map = load(), qmap = loadQ();                          // the mapping and the Q-Link layouts: two files, one history
-  const sim = C.createSim();
+  const sim = C.createSim(); sim.signal = false;               // the meters only move when asked for
   const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, live: false, order: false, qedit: null, qsel: 0, picker: false, tab: 'enc', dir: 'up',
     fill: { type: 'track', start: 1, param: 'volume' }, offset: 4 };
   const undo = [], redo = [];
