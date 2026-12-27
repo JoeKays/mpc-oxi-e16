@@ -127,12 +127,15 @@ input[type=range]{padding:0}
 #mixer .mx-head{display:flex;flex-direction:column;align-items:stretch;gap:0;text-align:left;border:0;border-radius:0;padding:3px 5px;height:46px;min-height:0;min-width:0;flex:none;background:#1b1d20;position:sticky;top:0;z-index:2}
 #mixer div.mx-head{cursor:default}
 #mixer button.mx-head{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-x}
-#mx-del{max-width:340px;margin:auto;padding:18px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
-#mx-del::backdrop{background:rgba(0,0,0,.6)}
-#mx-del p{margin:0 0 12px;overflow-wrap:anywhere}
-#mx-del div{display:flex;gap:10px;justify-content:flex-end}
-#mixer #mx-del button{min-height:44px;padding:0 16px}
-#mixer #mx-del .danger{background:#c8372d;border-color:#c8372d;color:#fff}
+#mx-edit{width:340px;max-width:calc(100vw - 24px);box-sizing:border-box;margin:auto;padding:18px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
+#mx-edit::backdrop{background:rgba(0,0,0,.6)}
+#mx-edit p{margin:0 0 12px;overflow-wrap:anywhere}
+#mx-edit div{display:flex;gap:10px;justify-content:flex-end}
+#mixer #mx-edit button{min-height:44px;padding:0 16px}
+#mixer #mx-edit .danger{background:#c8372d;border-color:#c8372d;color:#fff}
+#mx-edit span{flex:1}
+#mixer #mx-edit input{width:100%;box-sizing:border-box;min-height:44px;margin:0 0 14px;padding:0 10px;font-size:16px;border:1px solid #30343a;border-radius:6px;background:#111315;color:#e8ebee}
+#mixer #mx-edit .go{background:#e8ebee;border-color:#e8ebee;color:#17191b}
 .mx-head b{font-weight:600;font-size:11px;line-height:13px;max-height:26px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .mx-head small{color:#a3abb2;font-size:10px;line-height:1.2}
 #mixer .sel .mx-head{background:var(--c);color:var(--on)}

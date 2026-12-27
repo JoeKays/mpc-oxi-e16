@@ -3435,19 +3435,44 @@ do
     end
     if X.current() ~= q.id then callm(mpc.tracks, "SetCurrentTrack", q.raw) end
   end
-  function X.remove(id, sum)                               -- sum = of the name the user saw: tracks move up when one goes
+  local function sum(t)
+    local n = 0
+    for i = 1, #t do n = (n * 31 + t:byte(i)) % 16381 end
+    return n
+  end
+  local function seen(id, was)                             -- -> raw name, name; was = sum of the name the user saw: tracks move up when one goes
     if popupOpen() then tell("Close the window on the MPC first.") return end
     if X.made then tell("A new track is being made, try again in a moment.") return end
     if S.stem.active then tell("Stop the stem recorder first.") return end
     local raw = get(strip(id) or {}, "Name")
-    local name, n, same = trim(raw), 0, 0
+    local name = trim(raw)
     local shown = name
     if #shown > 40 then shown = shown:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
-    for i = 1, #shown do n = (n * 31 + shown:byte(i)) % 16381 end
-    if name == "" or n ~= sum then tell("The tracks have changed, nothing was deleted. Please try again.") return end
-    for i = 0, 139 do                                      -- Remove() goes by the name, so it has to be the only one
-      if trim(get(strip(i) or {}, "Name")) == name then same = same + 1 end
-    end
+    if name == "" or sum(shown) ~= was then tell("The tracks have changed, nothing was done. Please try again.") return end
+    return raw, name
+  end
+  local function called(name)                              -- how many channels have this name
+    local n = 0
+    for i = 0, 139 do if trim(get(strip(i) or {}, "Name")) == name then n = n + 1 end end
+    return n
+  end
+  function X.rename(id, was)                               -- the new name came before, one character a time (22), then its length and sum (24)
+    local t, q, new = X.text or {}, X.textEnd, ""
+    X.text, X.textEnd = nil, nil
+    for i = 0, (q and q[1] or 0) - 1 do new = new .. string.char(t[i] or 0) end
+    if new == "" or sum(new) ~= q[2] or new:find("%c") or trim(new) ~= new then tell("The new name did not arrive, please try again.") return end
+    local raw, name = seen(id, was)
+    if not raw or new == name then return end
+    if called(new) > 0 then tell("There is a channel called " .. new .. " already.") return end   -- names tell the meter inserts apart
+    local ok, why = callm(strip(id), "SetName", new)
+    log("mixer: rename track " .. (id + 1) .. " " .. name .. " -> " .. new .. " " .. tostring(ok) .. " " .. tostring(why))
+    tell(ok and "Renamed: " .. name .. " to " .. new or "The MPC could not rename " .. name .. ".")
+    look(id, true)
+  end
+  function X.remove(id, was)
+    local raw, name = seen(id, was)
+    if not raw then return end
+    local same = called(name)                              -- Remove() goes by the name, so it has to be the only one
     if same ~= 1 then tell("There are " .. same .. " channels called " .. name .. ". Rename one first, nothing was deleted.") return end
     local ok, why = pcall(function() return mpc.tracks.Remove(raw) end)
     log("mixer: Remove track " .. (id + 1) .. " " .. name .. " -> " .. tostring(ok) .. " " .. tostring(why))
@@ -3509,8 +3534,11 @@ do
       X.playing()
       return
     end
-    if op == 21 then
-      if id < 128 then X.remove(id, x) end
+    if op > 20 then                                        -- 22: id = the place in the text, 24: its length
+      if op == 21 and id < 128 then X.remove(id, x)
+      elseif op == 22 and id < 40 and x < 256 then X.text = X.text or {}; X.text[id] = x
+      elseif op == 23 and id < 128 then X.rename(id, x)
+      elseif op == 24 and id <= 40 then X.textEnd = { id, x } end
       return
     end
     if op == 20 then                                       -- stem recording of this channel: a switch in our own insert

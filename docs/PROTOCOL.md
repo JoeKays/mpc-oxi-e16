@@ -140,6 +140,7 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 15, 16 | MIDI input channel (0 = all, 1-16), MIDI output channel (0-15, 16 = off) |
 | 17, 18, 19 | a MIDI port: bits 0-13, bits 14-27, then bits 28-31 plus 16 for the output port; 19 sets it |
 | 21 | delete this track. The value is a sum of the name on the screen (`n = (n * 31 + byte) % 16381`), nothing happens if it does not fit |
+| 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
 | 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `/api/templates` lists what is there). Works with a window open too |
 

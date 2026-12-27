@@ -445,9 +445,24 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       E.tracks.Remove = function(n) assert(type(n) == "string"); for i, t in pairs(m.tracks) do if t.Name.value == n then t.Name.value = ""; gone = i end end end
       local a, b = 7321, 7138                               -- the sums of "Plugin 021" and "Track 3" as in mixer.js
       m.tracks[20].Name.value = "Plugin 021"
-      run(8, { 21, 20, b }); H.eq(gone, nil, "not the track the user saw"); H.eq(pic.mix.say[2]:match("nothing was deleted") ~= nil, true)
+      run(8, { 21, 20, b }); H.eq(gone, nil, "not the track the user saw"); H.eq(pic.mix.say[2]:match("nothing was done") ~= nil, true)
       m.tracks[2].Name.value = "Plugin 021"; run(8, { 21, 20, a }); H.eq(gone, nil, "two of one name"); m.tracks[2].Name.value = "Track 3"
       run(8, { 21, 130, a }); H.eq(gone, nil, "tracks only")
+      local function name(id, was, new, len)               -- as mixer.js sends it
+        local n = 0
+        for i = 1, #new do n = (n * 31 + new:byte(i)) % 16381 end
+        for i = 1, #new, 3 do
+          local o = {}
+          for j = i, math.min(#new, i + 2) do o[#o + 1] = { 22, j - 1, new:byte(j) } end
+          go(2, table.unpack(o))
+        end
+        go(8, { 24, len or #new, n }, { 23, id, was })
+      end
+      name(20, b, "Bass"); H.eq(m.tracks[20].Name.value, "Plugin 021", "not the track the user saw")
+      name(20, a, "Track 3"); H.eq(m.tracks[20].Name.value, "Plugin 021"); H.eq(pic.mix.say[2], "There is a channel called Track 3 already.")
+      name(20, a, "Bass", 5); H.eq(m.tracks[20].Name.value, "Plugin 021", "never half a name")
+      name(20, a, "B\195\164ss 1"); H.eq(m.tracks[20].Name.value, "B\195\164ss 1"); H.eq(pic.mix.say[2], "Renamed: Plugin 021 to B\195\164ss 1")
+      m.tracks[20].Name.value = "Plugin 021"
       run(8, { 21, 20, a }); H.eq(gone, 20); H.eq(pic.mix.say[2], "Deleted: Plugin 021"); H.eq(m.tracks[2].Name.value, "Track 3")
       w.S.mp.missing = function(p) return p:find("xtp$") ~= nil end
       w.S.newTrack("Plugin"); run(40); H.eq(pic.mix.say[2], "There is no Plugin template yet, save one in the mixer."); H.eq(w.S.web.mix.made, nil, "no empty track")
