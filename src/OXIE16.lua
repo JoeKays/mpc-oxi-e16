@@ -2847,7 +2847,8 @@ do
     for k = 0, 15 do
       local r, c = mp.cells[k], mp.st[k]
       if r and r.meter and c.kind == "ch" then
-        local s, lv, clip = r.source, nil, nil
+        local s = r.source
+        local lv, clip
         if s.type == "output" then
           lv, clip = pv[s.index - 1], clipAt[s.index - 1]
         else
@@ -3274,8 +3275,10 @@ do
       local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
       t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
     end
-    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}', tick // 50, tostring(connected), cur,
-      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page), (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}',
+      tick // 50, tostring(connected), cur,
+      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page),
+      (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
       table.concat(cells, ","), table.concat(qs, ","))
   end
   -- A Q-Link turned from here: the MPC's own binding only hears real MIDI, so this is a Twist, on its scale of 0..127.

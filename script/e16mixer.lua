@@ -152,7 +152,8 @@ local SHOW = 50            -- ticks the dB text replaces the track name after a 
 local RED = 60
 local QCOL = { { 0, 255, 255 }, { 0, 255, 0 }, { 255, 255, 0 }, { 255, 0, 255 } }  -- Q-page FALLBACK by row until the MPC's thematic colour arrives
 local DEFCOL = { 0, 255, 51 }       -- RGB when the MPC has not sent one yet
-local PNAME = { "SUBMIX SEND 1","SUBMIX SEND 2","SUBMIX SEND 3","SUBMIX SEND 4","SEND 1","SEND 2","SEND 3","SEND 4","PAN 1-16","PAN MASTER","PROJECT 1","PROJECT 2","VOLUME 1-16","VOLUME MASTER","TRACK","SCREEN" }
+local PNAME = { "SUBMIX SEND 1","SUBMIX SEND 2","SUBMIX SEND 3","SUBMIX SEND 4","SEND 1","SEND 2","SEND 3","SEND 4",
+  "PAN 1-16","PAN MASTER","PROJECT 1","PROJECT 2","VOLUME 1-16","VOLUME MASTER","TRACK","SCREEN" }
 local v = {}
 for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
