@@ -187,7 +187,7 @@
     { key: 'stems', go: 5, bit: 2, name: 'Stems', fails: null, err: { 1: 'no channel with the OXIE16 Meter insert was found.', 2: 'the folder for recordings cannot be written.', 3: 'not enough memory.', 5: FULL_DRIVE, 6: 'the last recording is still being finished.', 8: 'no channel is switched on. Tap Stem on the channels to record.' } },
     { key: 'master', go: 6, bit: 1, name: 'Master', fails: null, err: { 0: 'the meter add-in is missing or too old.', 1: 'no sound was played yet.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
   ];
-  let failed = '', failedAt = 0;
+  let failed = '', failedAt = 0, said = null;
   let rolling = false;                                        // the stem recorder runs: no switching now
   function take(mix) {
     rolling = !!(Live.data.rec & 2);
@@ -203,6 +203,11 @@
       const b = $('mx-go').querySelector(`[data-go="${x}"]`);
       b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); b.setAttribute('aria-pressed', String(!!on));
     }
+    if (mix.say) {
+      if (said !== null && mix.say[0] !== said) { failed = mix.say[1]; failedAt = performance.now(); }
+      said = mix.say[0];
+    }
+    $('mx-add').hidden = !mix.say;
     const now = performance.now(), ids = mix.ch.map((c) => c[0]).join();
     if (ids !== order) {
       order = ids; builtAt = now;
@@ -316,6 +321,7 @@
     if (!$('mx-groups').children.length) {
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
       for (const b of $('mx-go').children) b.addEventListener('click', () => Live.mix(OP.go, 0, +b.dataset.go));
+      $('mx-add').addEventListener('change', (ev) => { if (ev.target.value) Live.mix(OP.go, 0, +ev.target.value); ev.target.value = ''; ev.target.blur(); });
       let due = null;
       $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }

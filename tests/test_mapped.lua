@@ -371,6 +371,7 @@ end)
 H.test("the mixer of the web page: all channels, with and without an E16", function()
   local pic, todo, sides
   local stem, busy, outs, armed = 0, 0, 0, {}
+  local tpl
   local blocks = 0
   local function lib(_, sym)
     if sym == "oxie16_meter_read" then return function()
@@ -401,6 +402,16 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     E.sequencer = E.sequencer or {}
     E.sequencer.IsPlaying = function() return went ~= nil and went ~= "Stop" end
     E.sequencer.RecordState, E.sequencer.OverdubState = { value = 0 }, { value = 0 }
+    local nt, saved, loaded = 20, nil, nil
+    E.tracks.SizeNormalTracks = function() return nt end
+    E.project = E.project or {}
+    E.project.SaveTrack = function(n, p) assert(type(n) == "string" and type(p) == "string"); saved = n .. "|" .. p end
+    E.project.LoadTrack = function(p, c, a) assert(type(p) == "string"); if not saved then error("no file") end loaded = { p, c, a }; nt = nt + 1 end
+    tpl = function(run)
+      run(8, { 14, 0, 8 }); H.eq(pic.mix.say[2]:match("^No track from the template") ~= nil, true, "nothing saved yet")
+      run(8, { 14, 0, 7 }); H.eq(saved, "Track 3|/nvme/MPC Documents/Devices/OXIE16/track-template.xtk", "the selected track"); H.eq(pic.mix.say[2], "Saved as template: Track 3")
+      run(20, { 14, 0, 8 }); H.eq(loaded[2] or loaded[3], false, "without clips"); H.eq(pic.mix.say[2], "New track from the template."); H.eq(pic.mix.say[1], 3)
+    end
     E.sequencer.Overdub = function() E.sequencer.OverdubState.value = 1 - E.sequencer.OverdubState.value end
     E.controlSurface.record = { Press = function() held = held + 1; E.sequencer.RecordState.value = 1 - E.sequencer.RecordState.value end, Release = function() held = held - 1 end }
     for _, n in ipairs({ "Play", "PlayStart", "Stop" }) do E.sequencer[n] = function(...) assert(select("#", ...) == 0); went = n end end
@@ -423,7 +434,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     H.eq(#pic.mix.ch, 20 + 8 + 4 + 16, "every channel once"); H.eq(pic.mix.done, true); H.eq(pic.mix.sel, 2, "the selected one")
     local ids = {}; for _, c in ipairs(pic.mix.ch) do ids[#ids + 1] = c[1] end
     H.eq(table.concat(ids, " ", 19, 22), "18 19 128 129", "in order"); H.eq(#pic.mix.u, 192, "two meters each"); H.eq(select(2, ch(4)), "----", "no insert, no meter")
-    H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
+    tpl(go); H.eq(ch(4)[2], "Track 5"); H.eq(ch(4)[3], 0x40E080, "colour"); H.eq(ch(4)[5], 8192, "volume"); H.eq(ch(4)[11], 56, "mute, solo and arm are there, all off")
     H.eq(ch(136)[7], -1, "a return has no sends"); H.eq(ch(140)[2], "Out 1/2")
     go(4, { 2, 4, 4000 }, { 3, 4, 0 }, { 6, 4, 16383 })
     H.almost(m.tracks[4].Volume.value, 4000 / 16383, "volume set", 1e-6); H.eq(m.tracks[4].Pan.value, 0, "pan"); H.eq(m.tracks[4].Send3.value, 1, "send 3"); H.eq(m.tracks[4].lastsend3, 1, "through the setter")

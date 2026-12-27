@@ -3347,7 +3347,37 @@ do
       X[n] = v == true or type(v) == "number" and v ~= 0
     end
   end
+  -- A track as a template: the file of a track holds its output and its inserts, which no script function can set.
+  local TPL = "/nvme/MPC Documents/Devices/OXIE16/track-template.xtk"
+  local function tell(s) X.said, X.says = (X.said or 0) + 1, s; log("mixer: " .. s) end
+  local function count()
+    local ok, n = callm(mpc.tracks, "SizeNormalTracks")
+    return ok and type(n) == "number" and n or -1
+  end
+  function X.template(save)
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    if X.made then return end                              -- still loading the last one
+    if save then
+      local id = X.current()
+      local raw = get(strip(id) or {}, "Name")
+      if id < 0 or trim(raw) == "" then tell("Select a track first.") return end
+      local ok, why = pcall(function() return mpc.project.SaveTrack(raw, TPL) end)
+      log("template: SaveTrack -> " .. tostring(ok) .. " " .. tostring(why))
+      tell(ok and "Saved as template: " .. trim(raw) or "The template could not be saved: " .. tostring(why))
+    else
+      local before = count()
+      local ok, why = pcall(function() return mpc.project.LoadTrack(TPL, false, false) end)
+      log("template: LoadTrack -> " .. tostring(ok) .. " " .. tostring(why) .. ", tracks before " .. before)
+      if ok then X.made = { at = tick + 150, before = before } else tell("No track from the template: " .. tostring(why)) end
+    end
+  end
   function X.step()
+    if X.made and (count() > X.made.before or tick >= X.made.at) then
+      local n = count()
+      if n > X.made.before then tell("New track from the template.") else tell("No new track appeared. Is there a template? Save one first.") end
+      log("template: tracks " .. X.made.before .. " -> " .. n)
+      X.made, X.find, X.done = nil, 0, false
+    end
     if tick % 5 == 0 then X.playing() end
     if tick % (X.pop and 5 or 25) == 1 or X.pop == nil then
       X.pop = popupOpen()
@@ -3392,7 +3422,8 @@ do
         if ok and callm(b, "Press") then callm(b, "Release") else callm(mpc.sequencer, X.Record and "RecordOff" or "Record") end
       elseif x == 4 then callm(mpc.sequencer, "Overdub")
       elseif x == 5 then S.stemToggle()
-      elseif x == 6 then S.recToggle() end
+      elseif x == 6 then S.recToggle()
+      elseif x == 7 or x == 8 then X.template(x == 7) end
       X.playing()
       return
     end
@@ -3456,9 +3487,9 @@ do
       local sw = TVU.stem and TVU.stem[id]
       ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
     end
-    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d]}', tostring(X.pop == true),
+    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s]}', tostring(X.pop == true),
       tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true), X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
-      S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0)
+      S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""))
   end
   function W.json()
     local cells, qs = {}, {}

@@ -101,6 +101,8 @@ input[type=range]{padding:0}
 #mx-top button{min-height:40px}
 #mx-groups{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0}
 #mx-exit{flex:none}
+#mixer #mx-add{appearance:none;width:74px;min-height:40px;flex:none;padding:0 8px;border:1px solid #30343a;border-radius:6px;background:#1b1d20;color:#e8ebee;text-align:center;text-align-last:center}
+#mixer #mx-add[hidden]{display:none}
 #mx-go{display:flex;gap:6px;flex:none}
 #mx-go button{width:46px;padding:0;display:grid;place-items:center}
 #mixer #mx-go button.on{background:#2fb457;color:#000}
