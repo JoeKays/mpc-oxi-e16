@@ -117,7 +117,8 @@ input[type=range]{padding:0}
 @media(max-width:600px){#mx-top{flex-wrap:wrap}#mx-go{order:3;width:100%}#mx-go button{flex:1}}
 @media(prefers-reduced-motion:reduce){#mixer #mx-go .armed{animation:none}}
 #mixer #mx-groups button.on{border-color:#e8ebee}
-#mx-note{margin:0;padding:8px 12px;background:#f0b83a;color:#17191b;flex:none}
+#mx-note{box-sizing:border-box;margin:0;height:26px;padding:0 12px;font-size:13px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f0b83a;color:#17191b;flex:none}
+@media(max-width:600px){#mx-note{height:34px;padding:2px 8px;font-size:12px;line-height:15px;white-space:normal}}
 #mx-strips{flex:1;min-height:0;display:flex;gap:2px;overflow:auto;position:relative;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a5055 #0b0c0d}
 .wait #mx-strips{opacity:.5}
 .strip{flex:0 0 clamp(64px,5.4vw,80px);min-width:0;height:100%;min-height:474px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}

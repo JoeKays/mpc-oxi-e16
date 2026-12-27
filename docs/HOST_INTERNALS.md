@@ -125,7 +125,7 @@ is not shown there. To add one, compare its list with the raw values (cmd 11, bi
 There are two monitors. `SetTrackMonitorState` of the Lua API is the one for MIDI, in the track. It takes an audio track too and
 even reports the new value, but the switch on the screen and the sound do not change **[device]**. The one of audio tracks is in
 the `AudioProgram`, a property at `+0x3d78` with the value at `+0x50` in it, so `+0x3dc8`: 0 off, 1 in, 2 auto, 3 merge
-**[code]**, the order is that of the screen **[device]**.
+**[device]**.
 
 It is no mixer parameter. The screen sets it directly on the main thread, with `Property::set(this, int)` (`0x1e459e0`): lock, value,
 listeners. This looks like the first, wrong try with the output (see below), but here the screen itself does it (`0x25ec18c`), and so
@@ -137,7 +137,7 @@ Otherwise the monitor of audio tracks is hidden.
 
 ## Send To
 
-The track that gets the MIDI of this one **[code]**. A property of the track, at `+0x7e0` of the whole object with the value at `+0x800`.
+The track that gets the MIDI of this one **[device]**. A property of the track, at `+0x7e0` of the whole object with the value at `+0x800`.
 The value is a pointer to the `MidiSendDestination` of the other track. That is a base class of `Track` at `+0x818`, and the one our scan
 finds a track by (name at `+0x58`). So the pointers can be compared with the tracks of the scan, and in our counting the
 property is at `-0x38`, the value at `-0x18`.
@@ -212,8 +212,16 @@ What did not work is here too, so that nobody has to try it twice.
 6. **The numbers of the input:** 2 + 24 channels make 13 pairs, so the first version started the single channels at 13. The
    comparison with the list on the device showed 28 channels, with `Input 27,28 <none>` as a pair. With 14 pairs
    the gap from `0x2da03f0` made sense.
+7. **The audio monitor:** the Lua API has `SetTrackMonitorState`, so the first try was to call it for audio tracks. **On the device it
+   returned no error and read back the new value, but nothing changed** (`audio monitor 3: true nil, reads 3` in the log). The Lua
+   bindings know `MonitorState` and `AudioMonitorState`, the second one only for reading. Loading a project sets `+0x3d78` right
+   before the input at `+0x3ef0`, and the button on the screen uses the same function. That was it.
+8. **Send To:** `SelectedMidiSendDestinationIndex` looked like something for scripts, but is not in the API. The RTTI name
+   `SetTrackMidiSendCommand` led to the undo command, and its code to the property. The pointer in it is `Track + 0x818`, which
+   turned out to be the base our scan finds, so no new search was needed.
 
-A check on the device is worth more than another hour of disassembly: steps 3 and 6 looked right in the code.
+A check on the device is worth more than another hour of disassembly: steps 3 and 6 looked right in the code, and step 7 even
+reported success.
 
 ## Do it again
 
@@ -226,6 +234,9 @@ python3 tools/re/mpcre.py class 12AudioProgram          # +0x50 is setParameter
 python3 tools/re/mpcre.py callers 0x2c7a804             # 0x2025b2c... is the loading of a project
 python3 tools/re/mpcre.py const 0x48a                   # who uses the parameter of the input
 python3 tools/re/mpcre.py dis 0x2025af0 0x60            # volume, pan and output in a row
+python3 tools/re/mpcre.py dis 0x25ec18c 0x20            # the screen sets the audio monitor
+python3 tools/re/mpcre.py class 23SetTrackMidiSendCommand   # +0x40 does it
+python3 tools/re/mpcre.py dis 0x201edf0 0x60            # Send To: both tracks by name, then the property
 ```
 
 The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
@@ -239,8 +250,12 @@ The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
    `0xfc000000`, `adrp` with `0x9f00001f`, and the `ldr`/`add` that uses the page with `0xffc003ff`).
 3. **Outputs or inputs are missing or wrong in the mixer:** an offset moved. Follow the loading of a project again: it
    reads the output at `+0x610` (`0x2025448`) and the input at `+0x3f0c` (`0x2025868`).
-4. Compare a submix, an output pair, a single output, an input pair and a single input with the screen of the MPC, then set
-   each of them and listen.
+4. **The audio monitor is gone:** its place in the code is different. Look at the end of the loading of an audio program again
+   (`0x2025c98`), it has the offset and the function: `kAudioMonitor`, `kMonitorSetter`.
+5. **Send To is gone:** `mpcre.py class 23SetTrackMidiSendCommand`, entry `+0x40`, has both offsets and the function: `kSendCommand`,
+   `kSendSetter`, `kSendProperty`, `kSendValue`.
+6. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
+   a Send To with the screen of the MPC, then set each of them and listen.
 
 The tests use stand-ins with the same class names and offsets: `tools/meterinsert/tests/test_trackmap.cpp`.
 

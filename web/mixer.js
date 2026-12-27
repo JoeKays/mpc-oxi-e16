@@ -447,8 +447,8 @@
       : old ? 'The MPC does not send mixer data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. The mixer waits until it is closed.' : mix ? '' : 'Reading the channels...';
     if (failed && performance.now() - failedAt > 10000) failed = '';
     const say = text || failed;
-    if ($('mx-note').textContent !== say) $('mx-note').textContent = say;
-    $('mx-note').hidden = !say;
+    if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
+    $('mx-note').classList.toggle('none', !say);              // its place at the bottom stays, nothing moves
     $('mixer').classList.toggle('wait', !!text);
   }
   function update(what) {
