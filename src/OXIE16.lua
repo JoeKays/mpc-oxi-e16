@@ -3842,7 +3842,8 @@ do
     local n = K.set
     return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"no":%d,"q":%s,"set":%s}',
       K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(pos), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
-      K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0), tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0), K.no or 3, K.q or "null",
+      K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0),
+      tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0), K.no or 3, K.q or "null",
       n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null")
   end
   local function act(what, ok, why)
