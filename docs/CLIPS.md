@@ -15,15 +15,15 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
 | full color | stopped, the MPC does not play |
 | dark color | stopped, the MPC plays |
 | white, blinks | prepared to play |
-| gray with a white edge | playing |
+| white on dark gray | playing; the white part is how far the clip is |
 | black, blinks | prepared to stop |
 | red, `PREPARE`, `RECORD`, `OVERDUB`, `EXIT` | recording: about to start, running, overdub, about to end |
 | white frame | the selected slot |
 
 - **Tap a clip** to launch it, the arrow on the right to launch the row, the `Arrange` slot to go back to the arrangement of
   that track. `Stop all` is at the top right.
-- **Tap an empty slot** to select it, twice to create a clip. On a track with record arm on, a tap is passed on to the MPC like a tap
-  on its own screen, so `Record launch` in the settings decides whether it records.
+- **Tap an empty slot** to stop the clip of that track, as on the MPC. On a track with record arm on, `Record launch` in the settings
+  decides whether the tap records. **Tap it twice** to create a clip.
 - **Right click or a long press on a slot:** select, rename, copy, delete, stop the clips of the track. On an empty one: create, paste.
 - **Right click or a long press on a row:** insert a row or 8, insert and capture what plays, copy, paste, clear, delete.
   `+ Row` adds one at the end. You are asked again before something is deleted or cleared.
@@ -48,6 +48,8 @@ launch, record arm or the metronome would jump back. So the plugin tells the MPC
 
 ## Good to know
 
+- How far a clip is, and the blinking while a clip or a row waits, need the OXIE16 Meter plugin in the version of this page on the drive.
+  Without it, the page still shows what plays, records and stops.
 - While a window is open on the MPC, the page waits until it is closed.
 - Submixes, returns and outputs have no clips here.
 - Not there yet: launch quantization, the color, launch mode and legato of a clip, the settings of a row, follow actions

@@ -184,14 +184,16 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | `rows` | rows of the matrix with the arrangement |
 | `x`, `y`, `w`, `h` | the part that follows |
 | `s` | the states, row by row, one hex digit each: 0 no slot, 1 empty, 2 stopped, 3 will play, 4 plays, 5 will stop, 6 will record, 7 records, 8 will stop recording, 9 will overdub, 10 overdubs, 11 will stop overdubbing |
-| `r` | the same for whole rows |
+| `r` | the same for whole rows; all 0 without the plugin |
+| `p` | how far the clip of each column is, two hex digits: 0-250 of its length (of the loop, once it is in it), 255 = nothing plays, or the plugin is missing |
 | `i` | the clips in this part: `[column, row, color, name]` |
 | `sel`, `org` | the selected slot; column and row at the top left of the screen of the MPC |
 | `bpm`, `met`, `cnt` | tempo, metronome, count-in |
 | `set` | `[fixed length, bars, record launch, clip record to, record arm, a tap selects, arrangement in the matrix]`, `null` = the plugin does not know them. Record launch: 0 clip, 1 record or clip, 2 record then clip, 3 record to selection. Clip record to: 0 overdub, 1 play. Record arm: 0 single, 1 multi |
 
-The states come from the clip matrix aperture of this device, a window of 16 x 16 slots. It is never shown on the MPC. A larger part is
-read in several windows, one after the other.
+The states come from the meter plugin (`oxie16_meter_vst`, commands 19 and 20), all in one go. Without the plugin the script asks
+`mpc.clipMatrix` slot by slot; that knows playing, recording and stopped only. The clip matrix aperture of the device is not used: the MPC
+shows that window on its screen, and it has 16 x 16 slots at most.
 
 ## Q-Link identity and order
 

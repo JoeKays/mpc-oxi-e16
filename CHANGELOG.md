@@ -6,7 +6,7 @@
 
 ### Added
 - **Clips in the browser** (`#clips`): launch clips, rows and the arrangement, create, rename, copy and delete clips, insert, capture,
-  copy, clear and delete rows. The slots look like on the MPC.
+  copy, clear and delete rows. The slots look like on the MPC, and a clip that plays shows how far it is.
 - **Clips and mixer on one page** (`#both`): every track is one column. The line between them can be moved, a small mixer keeps
   fader and meters.
 - **Launch and record settings in one window**, with the values the MPC really uses. Changing one of them no longer

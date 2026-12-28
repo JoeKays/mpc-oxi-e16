@@ -240,11 +240,13 @@ input[type=range]{padding:0}
 #mixer .cl.clip.light{color:#000}
 #mixer .cl.clip.idle{background:color-mix(in srgb,var(--k) 32%,#000);color:#e8ebee}
 #mixer .cl.clip.s3{background:#f1f3f2;border-color:#f1f3f2;color:#111;animation:cl-flash .8s steps(2,jump-none) infinite}
-#mixer .cl.clip.s4{background:linear-gradient(90deg,#fff 15px,#4a4a4a 15px);border-color:#8b9399;color:#fff}
-.cl.s4:not(.arr) i{color:#111}
-#mixer .cl.clip.s5{background:#000;border-color:#e8ebee;color:#e8ebee;animation:cl-flash .8s steps(2,jump-none) infinite}
+/* --p = how far the clip is; text and icon turn dark where the white part is behind them */
+@property --p{syntax:"<length-percentage>";inherits:false;initial-value:15px}
+#mixer .cl.clip.s4{background:linear-gradient(90deg,#fff var(--p),#3a3a3a var(--p));border-color:#8b9399;color:#fff;isolation:isolate;transition:--p .12s linear}
+.cl.s4>*{mix-blend-mode:difference}
+#mixer .cl.clip.s5{background:linear-gradient(90deg,#555 var(--p),#000 var(--p));transition:--p .12s linear;border-color:#e8ebee;color:#e8ebee;animation:cl-flash .8s steps(2,jump-none) infinite}
 #mixer .cl.rec{background:#cf1f4b;border-color:#e8ebee;color:#fff;font-weight:600;font-size:9px;gap:3px}
-#mixer .cl.s8,#mixer .cl.s10,#mixer .cl.s11{background:linear-gradient(90deg,#cf1f4b 16px,#5e0a2c 16px)}
+#mixer .cl.s8,#mixer .cl.s10,#mixer .cl.s11{background:linear-gradient(90deg,#cf1f4b var(--p),#5e0a2c var(--p));transition:--p .12s linear}
 .cl.rec i{width:9px;height:9px;border:0;border-radius:50%;background:currentColor}
 .cl.s9 i,.cl.s10 i,.cl.s11 i{background:radial-gradient(currentColor 25%,#0000 30%);box-shadow:inset 0 0 0 1px}
 #mixer .cl.s6,#mixer .cl.s8,#mixer .cl.s9,#mixer .cl.s11{animation:cl-flash .8s steps(2,jump-none) infinite}

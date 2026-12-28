@@ -3625,9 +3625,9 @@ do
     look(id, true)
   end
   -- CLIP MATRIX of the web page: only while it asks (op 28 with the rows it shows, op 1 has the columns). A column is a
-  -- track (0-127), row 0 the arrangement. The state of a slot is only in the aperture of this device, a window of up to
-  -- 16 x 16 slots that nobody sees on the MPC (it is never shown); a bigger page is read in several windows, one after the other.
-  local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, rows = 0, win = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 } }
+  -- track (0-127), row 0 the arrangement. The states come from the meter plugin (oxie16_trackmap.h, cmd 19 and 20), all at once.
+  -- Without it the matrix itself is asked, slot by slot. Not the aperture: the MPC shows that window on its screen.
+  local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, pos = {}, rows = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 } }
   X.clip = K
   local function cm(name, ...)
     local ok, v = callm(mpc.clipMatrix, name, ...)
@@ -3635,18 +3635,6 @@ do
   end
   local function int(v) return type(v) == "number" and math.floor(v) or nil end
   function K.on() return tick - K.at < 150 and X.on() end
-  function K.start()
-    local ok, a = pcall(function() return S.clipMatrixAperture end)
-    K.ap, K.cw, K.rh = ok and a or false, 16, 16
-    if K.ap then
-      callm(a, "SetColumns", 16); callm(a, "SetRows", 16)
-      callm(a, "SetFollowsTUI", false); callm(a, "SetFollowsTUIActiveMatrix", false)
-      local _, c = callm(a, "GetColumns")
-      local _, r = callm(a, "GetRows")
-      K.cw, K.rh = math.max(1, math.min(16, int(c) or 16)), math.max(1, math.min(16, int(r) or 16))
-    end
-    log(string.format("clips: %s, %s rows", K.ap and "window of " .. K.cw .. " x " .. K.rh or "no window, slots one by one", tostring(cm("GetRows"))))
-  end
   function K.view()                                        -- first column and how many
     local o, a, b = sorted(), nil, nil
     for i = X.first, X.first + X.count - 1 do
@@ -3657,7 +3645,13 @@ do
   end
   function K.settings()                                    -- no script function knows them: from the meter plugin (oxie16_trackmap.h, cmd 17)
     local ok, r = pcall(function() return { X.o.fn(17, 0, 0, 0, 0) } end)
-    if not ok or #r ~= 5 or r[1] ~= 1 then K.set = nil return end
+    if not ok or #r ~= 5 or r[1] ~= 1 then
+      local why = ok and "reason " .. tostring(r[2]) .. ", engines " .. tostring(r[3]) or "no plugin"
+      if why ~= K.why then K.why = why; log("clips: the settings are not known: " .. why) end
+      K.set = nil
+      return
+    end
+    K.why = nil
     local v = r[2]
     K.set = { [0] = v & 15, r[3], v >> 4 & 15, v >> 8 & 15, v >> 12 & 15, v >> 16 & 15, v >> 20 & 15 }   -- in the order of KEYS
   end
@@ -3677,7 +3671,7 @@ do
       K.met, K.cnt = okM and m, okC and c
     else K.settings() end
   end
-  local function slot(c, r)                                -- without a window: what the matrix itself tells
+  local function slot(c, r)                                -- without the plugin: what the matrix itself tells
     if not cm("HasClip", c, r) then return r < K.rows and 1 or 0 end
     return cm("ClipIsRecording", c, r) and 7 or cm("ClipIsPlaying", c, r) and 4 or cm("ClipIsStopped", c, r) and 2 or 3
   end
@@ -3696,67 +3690,52 @@ do
     if v < 2 then K.info[k] = nil
     elseif not K.info[k] and K.new > 0 then K.new = K.new - 1; tag(c, r) end
   end
-  function K.look(x, w)
-    local n = 64
-    if not K.ap then
+  function K.all(x, w)                                     -- everything on the page at once
+    local fn = X.o.fn
+    if not fn then return end
+    local st, row, pos = {}, {}, {}
+    for r = K.y, K.y + K.h - 1, 4 do
+      for c = x, x + w - 1, 16 do
+        local ok, on, a, b, d, e = pcall(fn, 19, c, r, 0, 0)
+        if not ok or on ~= 1 then return end
+        for i, v in ipairs({ a, b, d, e }) do
+          for k = 0, 15 do st[c + k << 8 | r + i - 1] = v >> 4 * k & 15 end
+        end
+      end
+    end
+    for i = 0, math.max((w - 1) // 24, (K.h - 1) // 16) do
+      local ok, on, v, a, b, d = pcall(fn, 20, x + 24 * i, K.y + 16 * i, 0, 0)
+      if not ok or on ~= 1 then return end
+      for k = 0, 15 do row[K.y + 16 * i + k] = v >> 4 * k & 15 end
+      for n, p in ipairs({ a, b, d }) do
+        for k = 0, 7 do pos[x + 24 * i + 8 * (n - 1) + k] = p >> 8 * k & 255 end
+      end
+    end
+    K.row, K.pos = row, pos
+    for r = K.y, K.y + K.h - 1 do
+      for c = x, x + w - 1 do put(c, r, st[c << 8 | r]) end
+    end
+    return true
+  end
+  function K.step()
+    if not K.on() then return end
+    if tick % 5 == 0 or not K.first then K.head(); K.first = K.turn == 4 or K.first end
+    local x, w = K.view()
+    if w == 0 then return end
+    K.new = 4
+    local all = K.all(x, w)
+    if all ~= K.had then
+      K.had = all
+      log("clips: " .. (all and "all states at once" or "without the plugin, slot by slot") .. ", " .. tostring(cm("GetRows")) .. " rows")
+    end
+    if not all then
+      K.row, K.pos = {}, {}
       for _ = 1, 24 do
         K.i = K.i % (w * K.h) + 1
         local c, r = x + (K.i - 1) % w, K.y + (K.i - 1) // w
         put(c, r, slot(c, r))
       end
-      return
     end
-    local nx, ny = (w + K.cw - 1) // K.cw, (K.h + K.rh - 1) // K.rh
-    if K.i == 0 then
-      K.win = (K.win + 1) % (nx * ny)
-      local gx, gy = x + K.win % nx * K.cw, K.y + K.win // nx * K.rh
-      if nx * ny > 1 or K.px ~= gx or K.py ~= gy or int(get(K.ap, "OriginX")) ~= K.ox or int(get(K.ap, "OriginY")) ~= K.oy then
-        callm(K.ap, "MoveToColumn", gx); callm(K.ap, "MoveToRow", gy)
-        K.px, K.py, K.i, K.seen = gx, gy, 1, 0
-        K.ox, K.oy = int(get(K.ap, "OriginX")), int(get(K.ap, "OriginY"))   -- at the end of the matrix it may not go that far
-        return
-      end
-      K.i, K.seen = 1, 0
-    end
-    local ox, oy = K.ox or K.px, K.oy or K.py
-    local ok, props = pcall(function() return K.ap.clipProperties end)
-    local okS, scenes = pcall(function() return K.ap.sceneProperties end)
-    for i = K.i - 1, math.min(K.cw * K.rh, K.i - 1 + n) - 1 do
-      local lc, lr = i % K.cw, i // K.cw
-      local c, r = ox + lc, oy + lr
-      if lc == 0 then
-        local okR, line = pcall(function() return okS and scenes[lr] end)
-        K.row[r] = okR and line and int(get(line, "State")) or 0
-      end
-      if c >= x and c < x + w and r >= K.y and r < K.y + K.h then
-        local okP, p = pcall(function() return ok and props[lc][lr] end)
-        local v = okP and p and int(get(p, "State"))
-        if v and v > 0 then K.seen = K.seen + 1 end
-        put(c, r, v or slot(c, r))
-      end
-    end
-    K.i = K.i + n
-    if K.i <= K.cw * K.rh then return end
-    K.i = 0
-    if K.seen == 0 and not K.shown and K.rows > 0 then     -- does the window live only when it is shown? Then show it
-      for i = 0, n - 1 do
-        if cm("HasClip", x + i % w, K.y + i // w) then
-          K.shown = true
-          callm(K.ap, "SetLabel", "Web"); callm(K.ap, "Show")
-          log("clips: the hidden window tells no states, so it is shown on the MPC")
-          break
-        end
-      end
-    end
-  end
-  function K.step()
-    if not K.on() then return end
-    if K.ap == nil then K.start() end
-    if tick % 5 == 0 or not K.first then K.head(); K.first = K.turn == 4 or K.first end
-    local x, w = K.view()
-    if w == 0 then return end
-    K.new = 4
-    K.look(x, w)
     for _ = 1, 64 do                                       -- names and colours again, slowly
       K.near = K.near % (w * K.h) + 1
       local c, r = x + (K.near - 1) % w, K.y + (K.near - 1) // w
@@ -3766,7 +3745,8 @@ do
   function K.json()
     if not K.on() then return "" end
     local x, w = K.view()
-    local s, info, rows = {}, {}, {}
+    local s, info, rows, pos = {}, {}, {}, {}
+    for c = x, x + w - 1 do pos[#pos + 1] = string.format("%02x", K.pos[c] or 255) end
     for r = K.y, K.y + K.h - 1 do
       rows[#rows + 1] = string.format("%x", math.min(15, K.row[r] or 0))
       for c = x, x + w - 1 do
@@ -3776,8 +3756,8 @@ do
       end
     end
     local n = K.set
-    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"set":%s}',
-      K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
+    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"set":%s}',
+      K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(pos), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
       K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0), tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0),
       n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null")
   end

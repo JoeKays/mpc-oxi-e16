@@ -49,6 +49,10 @@ struct Block { char b[4096] = {}; template <class T> void put(size_t at, T v) { 
 static int g_saves = 0;
 struct MpcEngine { virtual ~MpcEngine() {} V(0) V(1) V(2) V(3) V(4) virtual void load() {} virtual void save() { ++g_saves; } Block at; };   // load at +0x38, save at +0x40
 static_assert(offsetof(MpcEngine, at) == 8, "the data right behind the vtable pointer");
+// the clip matrix: the state of a slot at +0x20, that of a row at +0x170
+#define V8(n) V(n##0) V(n##1) V(n##2) V(n##3) V(n##4) V(n##5) V(n##6) V(n##7)
+struct MpcClipLanes { virtual ~MpcClipLanes() {} V(0) V(1) virtual int slot(uint64_t c, uint64_t r) const { return c < 3 && r < 9 ? (int)(c + r + 1) : 0; }
+    V8(1) V8(2) V8(3) V8(4) V8(5) V(2) virtual int row(uint64_t r) const { return r < 9 ? 4 : 0; } Block at; };
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackView;
@@ -139,9 +143,9 @@ int main()
     }
     fx[2]->dispatcher(fx[2], 1, 0, 0, nullptr, 0.0f);    // effClose removes the instance
     if (snapshot(v) != 2) { printf("rows=%lld after effClose, expected 2\n", (long long)v[0]); return 1; }
-    Block* seq = new Block; Block* rec = new Block; Block* metro = new Block; Block* clip = new Block; Block* matrix = new Block;
+    Block* seq = new Block; Block* rec = new Block; Block* recorder = new Block; Block* head = new Block; Block* metro = new Block; Block* clip = new Block; Block* matrix = new Block;
     static MpcEngine* volatile engine; engine = new MpcEngine; static MpcEngine* volatile empty; empty = new MpcEngine;
-    engine->at.put(0x5f8 - 8, seq); engine->at.put(0x4b8 - 8, clip); engine->at.put(0xa80 - 8, matrix); seq->put(0x698, rec); seq->put(0x690, metro);
+    engine->at.put(0x5f8 - 8, seq); engine->at.put(0x4b8 - 8, clip); engine->at.put(0xa80 - 8, matrix); seq->put(0x698, recorder); recorder->put(0x778, head); head->put(0x130, rec); seq->put(0x690, metro);
     rec->put<uint8_t>(603, 1); rec->put<int>(1636, 3); rec->put<int>(780, 1); rec->put<int>(2452, 1); clip->put<int>(104, 7); matrix->put<uint8_t>(168, 1); metro->put<int>(280, 2);
     call(0, v, 17); if (v[0]) { printf("settings before the scan\n"); return 1; }
     // cmd 11: the outputs, also of a track without a meter, and live
@@ -239,6 +243,27 @@ int main()
     call(0, v, 18); if (v[0] != 1 || g_saves != 1) { printf("not saved: %lld\n", (long long)v[0]); return 1; }
     std::thread([&] { call(0, v, 18); }).join(); if (v[0] != -1 || g_saves != 1) { printf("saved on another thread\n"); return 1; }
     rec->put<int>(1636, 77); call(0, v, 18); if (v[0] || g_saves != 1) { printf("another layout\n"); return 1; }
+    call(0, v, 17); if (v[0] || v[1] != 2) { printf("no reason\n"); return 1; } rec->put<int>(1636, 0);
+    // cmd 19 and 20: the clip matrix
+    call(0, v, 19, 0); if (v[0]) { printf("no matrix there\n"); return 1; }
+    MpcClipLanes* lanes = new MpcClipLanes; Block* tracks = new Block; Block* players = new Block; Block* n1 = new Block; Block* n2 = new Block; Block* player = new Block;
+    static uint64_t columns[3] = { 0x1111111, 0x2222222, 0x3333333 }; char* table = new char[0xe0 * 3](); table[0xe0 * 2] = 1;
+    engine->at.put(0xdc8 - 8, lanes); lanes->at.put(0x348 - 8, recorder); lanes->at.put(0x370 - 8, tracks); recorder->put(0x788, players);
+    tracks->put(8, columns); tracks->put(16, columns + 3); players->put(0x140, n1); players->put(0x158, n2); n1->put(0, players->b + 0x140); n2->put(0, players->b + 0x158);
+    n1->put(272, columns[0]); n2->put(272, columns[2]); n2->put(176, 2); n2->put(496, table); n2->put(504, table + 0xe0 * 3); n2->put(544, player);
+    n1->put(176, 1); n1->put(496, table); n1->put(504, table + 0xe0 * 3); n1->put(544, player);      // slot 1 has no clip
+    player->put<int64_t>(184, 960); player->put<int64_t>(296, 3840); player->put<int64_t>(304, 1920); player->put<int64_t>(392, 2880);
+    call(0, v, 19, 0); if (v[0]) { printf("a function nobody checked\n"); return 1; }
+    uint64_t* vt = *(uint64_t**)lanes; trackmap::g_slotState = vt[4]; trackmap::g_rowState = vt[46];
+    call(1, v, 19, 2); if (v[0] != 1 || v[1] != 0x54 || v[2] != 0x65 || v[4] != 0x87) { printf("states: %llx %llx\n", (long long)v[1], (long long)v[2]); return 1; }
+    auto at = [&](int c) { call(0, v, 20, 0); return (int)((const unsigned char*)(v + 2))[c]; };
+    if (at(2) != 62 || at(0) != 255 || at(1) != 255 || at(3) != 255 || v[1] != 0x444444444) { printf("progress: %d, rows %llx\n", at(2), (long long)v[1]); return 1; }
+    player->put<char>(480, 1); if (at(2) != 83) { printf("before the loop: %d\n", at(2)); return 1; }
+    player->put<char>(136, 1); player->put<char>(176, 1); player->put<int64_t>(184, 2400); if (at(2) != 125) { printf("in the loop: %d\n", at(2)); return 1; }
+    player->put<int64_t>(184, 9999); if (at(2) != 250) { printf("past the end\n"); return 1; }
+    n2->put(0, n2->b); at(2);                              // a list that never ends
+    n2->put(0, (uint64_t)0x4242424242); if (at(2) != 250) { printf("a broken list\n"); return 1; }
+    std::thread([&] { call(0, v, 20, 0); }).join(); if (v[0]) { printf("the matrix on another thread\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

@@ -607,10 +607,19 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   local pic, todo
   -- the settings of the MPC: `now` is what counts, `disk` what was saved last. SetUserSetting loads everything from there.
   local KEYS = { "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix", "metronomePlay" }
-  local now, disk, saves, plugin = {}, {}, 0, true
+  local now, disk, saves, plugin, states = {}, {}, 0, true, nil
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return function(cmd)
-      if cmd == 17 and plugin then
+    if sym == "oxie16_meter_vst" then return function(cmd, c, r)
+      if cmd == 19 and states then
+        local v = { 0, 0, 0, 0 }
+        for i = 0, 3 do for k = 0, 15 do v[i + 1] = v[i + 1] | states.slot(c + k, r + i) << 4 * k end end
+        return 1, table.unpack(v)
+      elseif cmd == 20 and states then
+        local v = { 0, 0, 0, 0 }
+        for k = 0, 15 do v[1] = v[1] | states.row(r + k) << 4 * k end
+        for k = 0, 23 do v[k // 8 + 2] = v[k // 8 + 2] | (states.pos[c + k] or 255) << 8 * (k % 8) end
+        return 1, table.unpack(v)
+      elseif cmd == 17 and plugin then
         return 1, now[KEYS[1]] | now[KEYS[3]] << 4 | now[KEYS[4]] << 8 | now[KEYS[5]] << 12 | now[KEYS[6]] << 16 | now[KEYS[7]] << 20, now[KEYS[2]], now.metronomePlay, 0
       elseif cmd == 18 and plugin == true then saves = saves + 1; for _, k in ipairs(KEYS) do disk[k] = now[k] end return 1, 0, 0, 0, 0 end
       return 0, 0, 0, 0, 0
@@ -618,7 +627,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
     if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
   end
-  for _, kind in ipairs({ "window", "small window", "none", "hidden" }) do
+  for _, kind in ipairs({ "plugin", "no plugin" }) do
     for i, k in ipairs(KEYS) do now[k], disk[k] = i == 2 and 4 or 0, i == 2 and 4 or 0 end
     now.clipRecordLaunch, now.metronomePlay, saves, plugin = 3, 1, 0, true     -- changed on the MPC, not saved yet
     local w = pair({ ntracks = 24, lib = lib, default = true })
@@ -646,18 +655,8 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     E.sequencer.GetMetronomeEnabled = function() return now.metronomePlay ~= 0 end; E.sequencer.SetMetronomeEnabled = function(x) now.metronomePlay = x and 1 or 0 end
     E.sequencer.GetCountInEnable = function() return cnt end; E.sequencer.SetCountInEnable = function(x) assert(type(x) == "boolean"); cnt = x end
     E.engine = { SetUserSetting = function(k, x) assert(math.type(x) == "integer" and disk[k], "a key the MPC knows"); disk[k] = x; for _, n in ipairs(KEYS) do now[n] = disk[n] end end }
-    local ox, oy, cols, shown, size = 0, 0, 1, false, kind == "small window" and 8 or 16
-    if kind ~= "none" then
-      local props, scenes = {}, {}
-      for c = 0, size - 1 do props[c] = {}; for r = 0, size - 1 do props[c][r] = { State = setmetatable({}, { __index = function(_, k)
-        if k ~= "value" or kind == "hidden" and not shown then return k == "value" and 0 or nil end
-        local x = clips[(ox + c) * 1000 + oy + r]; return x and x[3] or oy + r < rows and 1 or 0 end }) } end end
-      for r = 0, size - 1 do scenes[r] = { State = setmetatable({}, { __index = function(_, k) if k == "value" then return oy + r < rows and 2 or 0 end end }) } end
-      w.S.clipMatrixAperture = { clipProperties = props, sceneProperties = scenes, SetColumns = function(n) cols = n end, SetRows = function() end, GetColumns = function() return math.min(cols, size) end, GetRows = function() return size end,
-        SetFollowsTUI = function(x) assert(x == false) end, SetFollowsTUIActiveMatrix = function() end, SetLabel = function() end, Show = function() shown = true end,
-        MoveToColumn = function(c) ox = math.max(0, math.min(24 - 3, c)) end, MoveToRow = function(r) oy = math.max(0, r) end,
-        OriginX = setmetatable({}, { __index = function(_, k) if k == "value" then return ox end end }), OriginY = setmetatable({}, { __index = function(_, k) if k == "value" then return oy end end }) }
-    end
+    w.S.clipMatrixAperture = setmetatable({}, { __index = function(_, k) error("the window on the MPC is not touched: " .. tostring(k)) end })
+    states = kind == "plugin" and { slot = function(c, r) local x = clips[c * 1000 + r]; return x and x[3] or c < 24 and r < rows and 1 or 0 end, row = function(r) return r == 3 and 4 or r < rows and 2 or 0 end, pos = { [2] = 125, [20] = 0, [23] = 250 } } or nil
     local function run(n) if w.e then w.ticks(n) end end
     local first, count, top, high = 0, 24, 0, 21
     local function go(n, ...)
@@ -672,15 +671,15 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     local function slot(c, r) local k = pic.mix.clip; return tonumber(k.s:sub((r - k.y) * k.w + c - k.x + 1, (r - k.y) * k.w + c - k.x + 1), 16) end
     local function info(c, r) for _, x in ipairs(pic.mix.clip.i) do if x[1] == c and x[2] == r then return x end end end
     local function last() local x = log[#log]; return x end
-    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks"); H.eq(cols, 1, "nothing is set up before")
+    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks")
     go(100); go(100); go(100)
     local k = pic.mix.clip
     H.eq(k.w .. "x" .. k.h .. " " .. #k.s .. " " .. #k.r, "24x21 504 21", kind .. ": every slot"); H.eq(k.rows, 21)
-    H.eq(slot(2, 1), 2, kind .. ": stopped"); H.eq(slot(2, 3), 4, "playing"); H.eq(slot(20, 18), 7, "recording, in another window"); H.eq(slot(2, 2), 1, "empty"); H.eq(slot(0, 0), 4, "the arrangement")
-    H.eq(shown, kind == "hidden", "the MPC shows nothing of it, unless it has to")
+    H.eq(slot(2, 1), 2, kind .. ": stopped"); H.eq(slot(2, 3), 4, "playing"); H.eq(slot(20, 18), 7, "recording, far away"); H.eq(slot(2, 2), 1, "empty"); H.eq(slot(0, 0), 4, "the arrangement")
+    H.eq(k.p, kind == "plugin" and "ffff7d" .. ("ff"):rep(17) .. "00ffff" .. "fa" or ("ff"):rep(24), "how far they are")
     H.eq(info(2, 1)[4], "Beat"); H.eq(info(2, 1)[3], 0x2038FF); H.eq(info(2, 3)[4], 'Say "hi"'); H.eq(info(20, 18)[4], "Far"); H.eq(info(2, 2), nil)
     H.eq(k.sel[1] .. " " .. k.sel[2] .. " " .. k.org[1] .. " " .. k.org[2], "0 1 5 1", "the selection and what the MPC shows"); H.eq(k.bpm, 128); H.eq(k.met, true); H.eq(k.cnt, false)
-    if kind ~= "none" then H.eq(k.r:sub(1, 3), "222", "the rows") end
+    H.eq(k.r:sub(1, 4), kind == "plugin" and "2224" or "0000", "the rows")
     H.eq(table.concat(k.set, " "), "0 4 3 0 0 0 0", "the settings as they are, not as they were saved")
     first, count, top, high = 16, 8, 16, 6; go(100); H.eq(pic.mix.clip.x .. " " .. pic.mix.clip.y .. " " .. #pic.mix.clip.s, "16 16 48", "scrolled"); H.eq(slot(20, 18), 7); H.eq(slot(20, 21), 0, "below the last row")
     first, count, top, high = 0, 8, 0, 8; go(100)

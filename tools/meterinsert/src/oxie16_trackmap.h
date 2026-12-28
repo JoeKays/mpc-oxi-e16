@@ -42,7 +42,12 @@
 //   page of that track + 1, with its nameHash1 from bit 16 up. status as above, -3 = it would send to itself in the end
 // Lua: oxie16_meter_vst(17, 0, 0, 0, 0) -> (status, settings, bars, metronome mode, 0): settings of the MPC no script function can read.
 //   settings: fixed length recording, record launch << 4, clip record to << 8, record arm << 12, a tap selects << 16,
-//   arrangement in the matrix << 20. status 1 = found (by the scan of cmd 11), 0 = not
+//   arrangement in the matrix << 20. status 1 = found (by the scan of cmd 11), 0 = not; then the second value says why
+//   (1 no engine, 2 a value out of range, 3 the function that saves looks different) and the third how many engines there were
+// Lua: oxie16_meter_vst(19, column, row, 0, 0) -> (status, s0, s1, s2, s3): the states of 16 columns (4 bits each) in 4 rows of the
+//   clip matrix, with the numbers of the MPC (docs/PROTOCOL.md). status 1 = there, 0 = not
+// Lua: oxie16_meter_vst(20, column, row, 0, 0) -> (status, r, p0, p1, p2): r = the states of 16 rows; p = where the clip that
+//   plays is, 8 columns in each, 8 bits per column: 0-250 of its length, 255 = nothing plays there
 // Lua: oxie16_meter_vst(18, 0, 0, 0, 0) -> (status, 0, 0, 0, 0): the MPC writes all its settings into its store. Do this before
 //   engine.SetUserSetting: that loads ALL settings from the store again, and what was changed since would be lost.
 #ifndef OXIE16_TRACKMAP_EXPORT
@@ -633,6 +638,7 @@ inline bool canSend(const RouteTrack& r)
 // MpcEngine). The store has what the MPC saved last, so everything changed since jumps back: record launch, metronome...
 // The function next to it (+0x40) saves them all. Called right before, nothing is lost. Both have only `this`.
 constexpr uint64_t kEngineSave = 0x40;
+constexpr uint64_t kRecorderHead = 0x778, kRecorderSettings = 0x130;     // the settings are not in the recorder itself
 constexpr uint64_t kEngineSequencer = 0x5f8, kRecorder = 0x698, kMetronome = 0x690, kEngineNewClip = 0x4b8, kEngineMatrix = 0xa80;
 constexpr uint32_t kSaveSettings[32] = {
     0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f3, 0xd0033de0, 0xf9467800,
@@ -648,13 +654,15 @@ constexpr uint32_t kSaveSettingsMask[32] = {
 };
 
 inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
+inline int64_t scannedEngines = 0, g_engines = 0;       // how many were found, for the log
 
 struct Settings { uint8_t fixed = 9, tap = 9, arrange = 9; int32_t launch = -1, to = -1, arm = -1, bars = -1, metronome = -1; };
 
 inline bool readSettings(uint64_t engine, Settings& s)
 {
     auto get = [](uint64_t at, auto& v) { return at >= 0x10000 && vstPeek(&v, (const void*)(uintptr_t)at, sizeof v); };
-    const uint64_t seq = engine ? peek(engine + kEngineSequencer) : 0, rec = seq ? peek(seq + kRecorder) : 0, metro = seq ? peek(seq + kMetronome) : 0;
+    const uint64_t seq = engine ? peek(engine + kEngineSequencer) : 0, all = seq ? peek(seq + kRecorder) : 0, head = all ? peek(all + kRecorderHead) : 0;
+    const uint64_t rec = head ? peek(head + kRecorderSettings) : 0, metro = seq ? peek(seq + kMetronome) : 0;
     const uint64_t clip = engine ? peek(engine + kEngineNewClip) : 0, matrix = engine ? peek(engine + kEngineMatrix) : 0;
     if (!rec || !metro || !clip || !matrix) return false;
     return get(rec + 603, s.fixed) && get(rec + 1636, s.launch) && get(rec + 780, s.to) && get(rec + 2452, s.arm)
@@ -663,13 +671,133 @@ inline bool readSettings(uint64_t engine, Settings& s)
         && s.arm >= 0 && s.arm < 2 && s.bars > 0 && s.bars < 1000 && s.metronome >= 0 && s.metronome < 8;
 }
 
+// ---- the clip matrix -----------------------------------------------------------------------------------
+// MpcClipLanes is what clipMatrix.ClipIsPlaying and the others of the script API ask: a virtual function tells the state of
+// any slot, another one that of a row. Both only look it up. The API gives three of the twelve states away, and the
+// aperture has them all but is a window of 16 x 16 the MPC shows on its screen.
+constexpr uint64_t kEngineLanes = 0xdc8, kSlotState = 0x20, kRowState = 0x170;
+constexpr uint64_t kLanesColumns = 0x68, kLanesRecorder = 0x348, kLanesTracks = 0x370, kRecorderPlayers = 0x788;
+constexpr uint32_t kSlotCode[11] = {
+    0xd503245f, 0xf9403404, 0xeb01009f, 0x54000089, 0xf9404804, 0xeb04005f, 0x54000063, 0x52800000,
+    0xd65f03c0, 0x910e0000, 0x14000000,
+};
+constexpr uint32_t kSlotCodeMask[11] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xfc000000,
+};
+constexpr uint32_t kRowCode[8] = { 0xd503245f, 0xf9404802, 0xeb01005f, 0x54000068, 0x52800000, 0xd65f03c0, 0x910e0000, 0x14000000 };
+constexpr uint32_t kRowCodeMask[8] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000 };
+
+inline uint64_t g_slotState = 0, g_rowState = 0;        // the functions that were checked
+
+inline uint64_t lanesOf(uint64_t engine)
+{
+    const uint64_t l = engine ? peek(engine + kEngineLanes) : 0, vt = l ? peek(l) : 0, ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
+    char name[15] = {};
+    return np && vstPeek(name, (const void*)(uintptr_t)np, sizeof name) && !memcmp(name, "12MpcClipLanes", 15) ? l : 0;
+}
+
+inline bool checked(uint64_t fn, uint64_t& known, const uint32_t* want, const uint32_t* mask, int n)
+{
+    if (!fn || fn == known) return fn != 0;
+#if defined(__aarch64__)
+    uint32_t v[16];
+    if ((fn & 3) || n > 16 || !vstPeek(v, (const void*)(uintptr_t)fn, (size_t)n * 4) || !looksLike(v, want, mask, n)) return false;
+    known = fn;
+    return true;
+#else
+    (void)want; (void)mask; (void)n;
+    return false;
+#endif
+}
+
+// How far a player is, 0-250. The same sum as the MPC (0x243d840); without a loop it runs from 0 to the end of the clip.
+inline int progressOf(uint64_t player)
+{
+    unsigned char b[488];
+    if (!player || !vstPeek(b, (const void*)(uintptr_t)player, sizeof b)) return 255;
+    auto at = [&](size_t o) { int64_t v; memcpy(&v, b + o, 8); return v; };
+    int64_t pos = at(184), from = 0, to = at(296);
+    if (b[480])
+    {
+        const int64_t loop = at(304);
+        to = at(392);
+        from = b[136] && b[176] && pos >= loop ? loop : std::min(loop, at(288));
+    }
+    if (to <= from) return 0;
+    pos = std::max<int64_t>(0, std::min(pos - from, to - from));
+    return (int)((double)pos / (double)(to - from) * 250.0);
+}
+
+// The players are in two lists of the recorder, one node per track. Another thread changes them: only peek, and never endlessly.
+inline void progress(uint64_t lanes, int64_t first, unsigned char* out, int n)
+{
+    uint64_t track[32] = {};
+    const uint64_t rec = peek(lanes + kLanesRecorder), players = rec ? peek(rec + kRecorderPlayers) : 0, list = peek(lanes + kLanesTracks);
+    const uint64_t a = list ? peek(list + 8) : 0, b = list ? peek(list + 16) : 0;
+    memset(out, 255, (size_t)n);
+    if (!players || !a || b <= a || b - a > 8 * 1024) return;
+    for (int i = 0; i < n && i < 32 && a + 8 * (uint64_t)(first + i) < b; ++i) track[i] = peek(a + 8 * (uint64_t)(first + i));
+    for (const uint64_t head : { players + 0x140, players + 0x158 })
+    {
+        uint64_t node = peek(head);
+        for (int k = 0; node && node != head && k < 300; ++k)
+        {
+            unsigned char d[560];
+            if (!vstPeek(d, (const void*)(uintptr_t)node, sizeof d)) return;
+            auto at = [&](size_t o) { uint64_t v; memcpy(&v, d + o, 8); return v; };
+            uint32_t slot;
+            memcpy(&slot, d + 176, 4);
+            const uint64_t slots = at(496), end = at(504);
+            for (int i = 0; i < n && i < 32; ++i)
+                if (track[i] && track[i] == at(272) && slots && end > slots && slot < (end - slots) / 0xe0 && peek(slots + 0xe0 * (uint64_t)slot))
+                    out[i] = (unsigned char)progressOf(at(slot ? 544 : 552));
+            node = at(0);
+        }
+    }
+}
+
+inline bool engineThere()
+{
+    return g_engine && !vtEngine.empty() && std::find(vtEngine.begin(), vtEngine.end(), peek(g_engine)) != vtEngine.end();
+}
+
+// cmd 19 and 20. The functions of the MPC run on its main thread, as the script does.
+inline void clips(int cmd, int64_t col, int64_t row, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    if (col < 0 || row < 0 || col > 4096 || row > 4096 || (pid_t)syscall(SYS_gettid) != getpid() || !engineThere()) return;
+    const uint64_t lanes = lanesOf(g_engine), vt = lanes ? peek(lanes) : 0;
+    if (!vt) return;
+    void* self = (void*)(uintptr_t)lanes;
+    if (cmd == 19)
+    {
+        const uint64_t fn = peek(vt + kSlotState);
+        if (!checked(fn, g_slotState, kSlotCode, kSlotCodeMask, 11)) return;
+        for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 16; ++c)
+                vals[r + 1] |= (int64_t)((uint64_t)(((int (*)(const void*, uint64_t, uint64_t))(uintptr_t)fn)(self, (uint64_t)(col + c), (uint64_t)(row + r)) & 15) << (4 * c));
+    }
+    else
+    {
+        const uint64_t fn = peek(vt + kRowState);
+        if (!checked(fn, g_rowState, kRowCode, kRowCodeMask, 8)) return;
+        for (int r = 0; r < 16; ++r)
+            vals[1] |= (int64_t)((uint64_t)(((int (*)(const void*, uint64_t))(uintptr_t)fn)(self, (uint64_t)(row + r)) & 15) << (4 * r));
+        unsigned char p[24];
+        progress(lanes, col, p, 24);
+        memcpy(vals + 2, p, 24);
+    }
+    vals[0] = 1;
+}
+
 inline uint64_t theEngine(const std::vector<uint64_t>& found)
 {
     uint64_t one = 0;
     for (const uint64_t e : found)
     {
         Settings s;
-        if (!readSettings(e, s)) continue;              // an old copy of the pointer somewhere
+        if (!lanesOf(e) && !readSettings(e, s)) continue;       // an old copy of the pointer somewhere
         if (one && one != e) return 0;
         one = e;
     }
@@ -680,7 +808,11 @@ inline void settings(int cmd, int64_t* vals)
 {
     for (int i = 0; i < 5; ++i) vals[i] = 0;
     Settings s;
-    if (!g_engine || vtEngine.empty() || std::find(vtEngine.begin(), vtEngine.end(), peek(g_engine)) == vtEngine.end() || !readSettings(g_engine, s)) return;
+    vals[1] = 1; vals[2] = g_engines;
+    if (!engineThere()) return;
+    vals[1] = 2;
+    if (!readSettings(g_engine, s)) return;
+    vals[1] = 3;
     const uint64_t fn = peek(peek(g_engine) + kEngineSave);
     if (!fn) return;
     if (fn != g_save)
@@ -693,6 +825,7 @@ inline void settings(int cmd, int64_t* vals)
         return;
 #endif
     }
+    vals[1] = vals[2] = 0;
     if (cmd == 18)
     {
         if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
@@ -712,6 +845,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
     std::vector<uint64_t> tracks, inserts, channels, engines;
     findObjects(tracks, inserts, &channels, &engines);
     scannedEngine = theEngine(engines);
+    scannedEngines = (int64_t)engines.size();
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
     if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); }
@@ -868,6 +1002,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_monitor = scannedMonitor;
         g_send = scannedSend;
         g_engine = scannedEngine;
+        g_engines = scannedEngines;
         routeState.store(0);
     }
     vals[0] = (int64_t)g_routes.size();
@@ -1040,8 +1175,14 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 18 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd > 16) trackmap::settings((int)cmd, vals);
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 20 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd > 18)
+    {
+        int64_t row = 0;
+        if (!lxReadInt(func, 2, &row)) return 0;
+        trackmap::clips((int)cmd, page, row, vals);
+    }
+    else if (cmd > 16) trackmap::settings((int)cmd, vals);
     else if (cmd == 16) trackmap::readSend((int)page, vals);
     else if (cmd >= 12)
     {

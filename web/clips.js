@@ -53,6 +53,16 @@
     x.el.title = st > 1 && r ? name : '';
     x.el.setAttribute('aria-label', `${s.title}, ${label(r)}${name ? ', ' + name : ''}: ${TELL[st] || ''}`);
   }
+  const RUNS = new Set([4, 5, 8, 10, 11]);
+  function run(c, p) {                                        // how far the clip that plays is: p = 0-250 of its length, 255 = nothing
+    for (const x of c.cells) {
+      const now = p < 255 && RUNS.has(x.st) && x !== c.cells[0] ? p : null;
+      if (now === x.p) continue;
+      x.el.style.transition = now === null || x.p == null || now < x.p ? 'none' : '';   // back at the start: a jump, no sweep
+      x.p = now;
+      if (now === null) x.el.style.removeProperty('--p'); else x.el.style.setProperty('--p', now / 2.5 + '%');
+    }
+  }
   function take(mix, all) {
     strips = all;
     if (M.view() === 'mixer') return;
@@ -84,6 +94,7 @@
         if (c && c.id < 128) draw(c, r, parseInt(clip.s[y * clip.w + i], 16), info.get(c.id * 256 + r));
       }
     }
+    for (const c of cols.values()) { const i = c.id - clip.x; run(c, clip.p && i >= 0 && i < clip.w ? parseInt(clip.p.substr(i * 2, 2), 16) : 255); }
     bar();
   }
   function ask() {                                            // "these rows are on the screen"
@@ -100,7 +111,7 @@
     if (x.st > 1 || r === 0) { send('launch', id, r); return; }
     if (picked === key && now - pickedAt < 400) { picked = ''; send('create', id, r); return; }
     picked = key; pickedAt = now;
-    send(strips.get(id).on.arm ? 'launch' : 'select', id, r);   // an armed track records, if "Record launch" is set to that
+    send('launch', id, r);                                    // the MPC stops the track, or records if it is armed and "Record launch" says so
   }
   function hands() {
     const grid = $('cl-grid'), hit = (ev) => ev.target.closest('.cl,.cl-row');
@@ -209,11 +220,13 @@
   function bar() {
     if (!clip) return;
     const now = performance.now(), t = $('cl-bpm');
-    if (document.activeElement !== t && !(now < until.bpm)) t.value = clip.bpm == null ? '' : clip.bpm.toFixed(2);
-    if (!(now < until[7])) { $('cl-met').classList.toggle('on', !!clip.met); $('cl-met').setAttribute('aria-pressed', String(!!clip.met)); }
+    const bpm = clip.bpm == null ? '' : clip.bpm.toFixed(2);   // only what changed is written, this runs with every picture
+    if (document.activeElement !== t && !(now < until.bpm) && t.value !== bpm) t.value = bpm;
+    if (!(now < until[7]) && $('cl-met').getAttribute('aria-pressed') !== String(!!clip.met)) { $('cl-met').classList.toggle('on', !!clip.met); $('cl-met').setAttribute('aria-pressed', String(!!clip.met)); }
     if (!$('cl-set').children.length) return;
-    for (const f of FIELDS) if (!(now < until[f.key])) { const x = f.key === 7 ? +!!clip.met : f.key === 8 ? +!!clip.cnt : clip.set ? clip.set[f.key] : null; if (x !== f.x || x == null) { f.x = x; show(f); } }
-    $('cl-set-why').textContent = clip.set ? '' : 'The greyed out ones need the OXIE16 Meter plugin on a track of the MPC, in the version of this page.';
+    for (const f of FIELDS) if (!(now < until[f.key])) { const x = f.key === 7 ? +!!clip.met : f.key === 8 ? +!!clip.cnt : clip.set ? clip.set[f.key] : null; if (x !== f.x) { f.x = x; show(f); } }
+    const why = clip.set ? '' : 'The greyed out ones need the OXIE16 Meter plugin on the drive of the MPC, in the version of this page.', e = $('cl-set-why');
+    if (e.textContent !== why) e.textContent = why;
   }
   function tempo(x) {
     if (!(x > 0) || !clip) { bar(); return; }

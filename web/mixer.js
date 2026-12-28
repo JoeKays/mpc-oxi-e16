@@ -326,19 +326,21 @@
   ];
   let failed = '', failedAt = 0, said = null;
   let rolling = false;                                        // the stem recorder runs: no switching now
+  const sets = (e, name, v) => { if (e.getAttribute(name) !== v) e.setAttribute(name, v); };     // this runs with every picture: write only what changed
   function take(mix) {
     rolling = !!(Live.data.rec & 2);
     for (const r of RECS) {
       const t = mix[r.key], b = $('mx-go').querySelector(`[data-go="${r.go}"]`), on = !!(Live.data.rec & r.bit);
-      b.hidden = !t; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Record ' + r.name);
+      b.hidden = !t; b.classList.toggle('on', on); sets(b, 'aria-pressed', String(on)); sets(b, 'aria-label', 'Record ' + r.name);
       if (!t) continue;
-      b.textContent = on ? `\u25CF ${Math.floor(t[0] / 60)}:${String(t[0] % 60).padStart(2, '0')}` : r.name;
+      const text = on ? `\u25CF ${Math.floor(t[0] / 60)}:${String(t[0] % 60).padStart(2, '0')}` : r.name;
+      if (b.textContent !== text) b.textContent = text;
       if (r.fails !== null && t[3] !== r.fails) { failed = r.name + ': ' + (r.err[t[2]] || 'the recorder does not answer (error ' + t[2] + ').'); failedAt = performance.now(); }
       r.fails = t[3];
     }
     for (const [x, on] of [[1, mix.play], [3, mix.rec], [4, mix.dub]]) {
       const b = $('mx-go').querySelector(`[data-go="${x}"]`);
-      b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); b.setAttribute('aria-pressed', String(!!on));
+      b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); sets(b, 'aria-pressed', String(!!on));
     }
     if (mix.say) {
       if (said !== null && mix.say[0] !== said) { asked = -1e9; failed = mix.say[1]; failedAt = performance.now(); }
@@ -407,7 +409,7 @@
     if (!open) return;
     const dt = Math.min(0.1, (now - clock) / 1000); clock = now;
     const live = Live.status === 'on';
-    for (const s of strips.values()) {
+    if (view !== 'clips') for (const s of strips.values()) {
       for (const m of s.side) {
         const goal = live && m.u ? place(m.u / 127 * 60 - 60) : 0;
         const level = goal > m.level ? goal : Math.max(goal, m.level - dt * 0.9);
@@ -442,7 +444,7 @@
     GROUPS.forEach(([, g], i) => { const id = Math.min(...ids.filter((x) => x >= g)), s = strips.get(id); if (s && s.el.offsetLeft <= l) now = i; });
     if (went) now = went.i;                                   // the last ones may not reach the left edge
     if (document.activeElement !== $('mx-jump')) $('mx-jump').value = String(now);
-    [...$('mx-groups').children].forEach((b, i) => { b.classList.toggle('on', i === now); b.setAttribute('aria-pressed', String(i === now)); });
+    [...$('mx-groups').children].forEach((b, i) => { b.classList.toggle('on', i === now); sets(b, 'aria-pressed', String(i === now)); });
   }
   let went = null;                                            // the group asked for, until somebody scrolls
   function jump(g) {

@@ -247,7 +247,8 @@ The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top
 
 | Value | Place | Key |
 | --- | --- | --- |
-| recorder R, metronome M | `[[engine + 0x5f8] + 0x698]`, `[[engine + 0x5f8] + 0x690]` | |
+| R | `[[[[engine + 0x5f8] + 0x698] + 0x778] + 0x130]` | |
+| metronome M | `[[engine + 0x5f8] + 0x690]` | |
 | fixed length recording | R + 603, byte | `fixedLengthRecording` |
 | record launch | R + 1636, int | `clipRecordLaunch` |
 | clip record to | R + 780, int | `clipRecordTo` |
@@ -257,8 +258,30 @@ The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top
 | a tap selects | `[engine + 0xa80]` + 168, byte | `ClipMatrix.tapSlotSelects` |
 | arrangement in the matrix | `[engine + 0xa80]` + 344, byte | `ClipMatrix.showArrangementInMatrix` |
 
-All eight values have to be in their range, else the plugin says nothing and the page greys them out. The names of record launch
+All eight values have to be in their range, else the plugin says nothing, the page greys them out and the log has the reason
+(`clips: the settings are not known: reason 2, engines 1`; 1 no engine, 2 a value out of range, 3 the function that saves differs). The names of record launch
 are in a table at `0x7e15900`, in the order of the numbers.
+
+## Clip matrix
+
+`mpc.clipMatrix` is a thin layer over `12MpcClipLanes` (vtable `0x79f3e88`), at `[engine + 0xdc8]` (`+0xdd0` is the one of the master
+tracks). `ClipIsPlaying`, `ClipIsRecording` and `ClipIsStopped` call its `+0x20` (column, row) and compare the result with 4, 7 and 2.
+Cmd 19 calls the same function for 64 slots at once and gives all twelve states. `+0x170` (row) does it for a row. Both are only
+lookups, are checked by their code, and run on the main thread like the script.
+
+The aperture of the device has the states too, but it is a window of 16 x 16 slots at most and the MPC shows it on its screen: moving it
+back and forth to read more flickers there.
+
+Where a clip is (cmd 20, the MPC does the same at `0x1642f0c`, `0x24361c4`, `0x241fb40` and `0x243d840`):
+
+| What | Place |
+| --- | --- |
+| tracks by column | `[[lanes + 0x370] + 8]`, an array of pointers |
+| players | two lists at `+0x140` and `+0x158` of `[[lanes + 0x348] + 0x788]` |
+| node of a list | next `+0`, row that plays `+176`, track `+272`, slots `+496` to `+504` (0xe0 bytes each), player `+544`, of the arrangement `+552` |
+| player | position `+184`, end `+296`, loops `+480` (byte), loop start `+304`, loop end `+392`, start `+288` (all int64) |
+
+Another thread changes these lists. They are only read, with checked reads and a limit, never called.
 
 ## Do it again
 
