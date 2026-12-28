@@ -231,6 +231,35 @@ What did not work is here too, so that nobody has to try it twice.
 A check on the device is worth more than another hour of disassembly: steps 3 and 6 looked right in the code, and step 7 even
 reported success.
 
+## Settings
+
+`mpc.engine.SetUserSetting(key, value)` is the only script function for the record and launch settings. There is none to read them, and
+**it changes more than its key**: the lambda at `0x2f8fa80` puts the value into the store and then calls `+0x38` of `MpcEngine`,
+which loads all settings from that store (`0x16256c0`). The store has what the MPC saved last, so everything that was changed on
+the screen since then jumps back: record launch, clip record to, record arm, the metronome.
+
+The entry next to it, `+0x40` (`0x1625b2c`), is the way back: it writes all current settings into the store. Both take only
+`this`. Called right before `SetUserSetting`, there is nothing old left in the store (cmd 18 of the plugin, checked by its code
+like the other functions).
+
+The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top 0) in the same scan as the tracks. From there
+(cmd 17):
+
+| Value | Place | Key |
+| --- | --- | --- |
+| recorder R, metronome M | `[[engine + 0x5f8] + 0x698]`, `[[engine + 0x5f8] + 0x690]` | |
+| fixed length recording | R + 603, byte | `fixedLengthRecording` |
+| record launch | R + 1636, int | `clipRecordLaunch` |
+| clip record to | R + 780, int | `clipRecordTo` |
+| record arm | R + 2452, int | `recArmMode` |
+| metronome | M + 280, int | `metronomePlay` |
+| length of new clips, bars | `[engine + 0x4b8]` + 104, int | `NewClip.DefaultLengthBars` |
+| a tap selects | `[engine + 0xa80]` + 168, byte | `ClipMatrix.tapSlotSelects` |
+| arrangement in the matrix | `[engine + 0xa80]` + 344, byte | `ClipMatrix.showArrangementInMatrix` |
+
+All eight values have to be in their range, else the plugin says nothing and the page greys them out. The names of record launch
+are in a table at `0x7e15900`, in the order of the numbers.
+
 ## Do it again
 
 ```sh

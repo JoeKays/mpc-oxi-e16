@@ -40,6 +40,11 @@
 //   its MIDI to. state 0 = unknown, or a track that cannot send; 1 = none; 2 = the track with that name
 // Lua: oxie16_meter_vst(15, page, target, nameHash1, nameHash2) -> (status, 0, 0, 0, 0): sets it. target 0 = none, else the
 //   page of that track + 1, with its nameHash1 from bit 16 up. status as above, -3 = it would send to itself in the end
+// Lua: oxie16_meter_vst(17, 0, 0, 0, 0) -> (status, settings, bars, metronome mode, 0): settings of the MPC no script function can read.
+//   settings: fixed length recording, record launch << 4, clip record to << 8, record arm << 12, a tap selects << 16,
+//   arrangement in the matrix << 20. status 1 = found (by the scan of cmd 11), 0 = not
+// Lua: oxie16_meter_vst(18, 0, 0, 0, 0) -> (status, 0, 0, 0, 0): the MPC writes all its settings into its store. Do this before
+//   engine.SetUserSetting: that loads ALL settings from the store again, and what was changed since would be lost.
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -255,10 +260,11 @@ inline uint64_t allocSize(uint64_t obj)
 }
 
 // Track: name and pointers sit in a secondary base, so all its vtables count (readName filters)
-inline std::vector<uint64_t> vtTrack, vtInserts, vtChannels;
+inline std::vector<uint64_t> vtTrack, vtInserts, vtChannels, vtEngine;
 
 // one pass over the heap collects all Track and Inserts objects; after readRegions()
-inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& inserts, std::vector<uint64_t>* channels = nullptr)
+inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& inserts, std::vector<uint64_t>* channels = nullptr,
+                        std::vector<uint64_t>* engines = nullptr)
 {
     void* mem = mmap(nullptr, kChunk, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem != MAP_FAILED)
@@ -267,6 +273,9 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
         if (vtTrack.empty()) vtTrack = findVtables("5Track", buf);
         if (vtInserts.empty()) vtInserts = findVtables("7Inserts", buf);
         if (channels && vtChannels.empty()) vtChannels = findVtables("22MpcAudioIOChannelTypes", buf);
+        if (engines && vtEngine.empty())
+            for (const uint64_t v : findVtables("9MpcEngine", buf))
+                if (peek(v - 16) == 0) vtEngine.push_back(v);       // the main one only: offset to top 0
         const uint64_t own = (uint64_t)(uintptr_t)mem;
         if (!vtTrack.empty() && !vtInserts.empty())
             for (const Region& r : regions())
@@ -283,6 +292,7 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
                         const uint64_t at = base + o;   // not our own copies of the vtable values
                         if (at - (uint64_t)(uintptr_t)vtTrack.data() < vtTrack.size() * 8
                             || at - (uint64_t)(uintptr_t)vtInserts.data() < vtInserts.size() * 8
+                            || at - (uint64_t)(uintptr_t)vtEngine.data() < vtEngine.size() * 8
                             || at - (uint64_t)(uintptr_t)vtChannels.data() < vtChannels.size() * 8) continue;
                         if (std::find(vtTrack.begin(), vtTrack.end(), w) != vtTrack.end())
                         { if (tracks.size() < 4096) tracks.push_back(at); }
@@ -290,6 +300,8 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
                         { if (inserts.size() < 4096) inserts.push_back(at); }
                         else if (channels && std::find(vtChannels.begin(), vtChannels.end(), w) != vtChannels.end())
                         { if (channels->size() < 16) channels->push_back(at); }
+                        else if (engines && std::find(vtEngine.begin(), vtEngine.end(), w) != vtEngine.end())
+                        { if (engines->size() < 64) engines->push_back(at); }
                     }
                 });
             }
@@ -616,11 +628,90 @@ inline bool canSend(const RouteTrack& r)
     return peek(r.track) == r.vt && vstPeek(&type, (const void*)(uintptr_t)(r.track + kTrackType), 4) && type >= 0 && type < 6;
 }
 
+// ---- settings ------------------------------------------------------------------------------------------
+// engine.SetUserSetting(key, value) puts one value into the store and then loads all settings from it (vtable +0x38 of
+// MpcEngine). The store has what the MPC saved last, so everything changed since jumps back: record launch, metronome...
+// The function next to it (+0x40) saves them all. Called right before, nothing is lost. Both have only `this`.
+constexpr uint64_t kEngineSave = 0x40;
+constexpr uint64_t kEngineSequencer = 0x5f8, kRecorder = 0x698, kMetronome = 0x690, kEngineNewClip = 0x4b8, kEngineMatrix = 0xa80;
+constexpr uint32_t kSaveSettings[32] = {
+    0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f3, 0xd0033de0, 0xf9467800,
+    0xa9045bf5, 0x910003f5, 0xa90563f7, 0xf940da61, 0xf9400002, 0xf9000fe2, 0xd2800002, 0xf9424e60,
+    0x945a99a7, 0xaa1303e0, 0x941335b6, 0xf940da60, 0x97eaf193, 0xaa0003f4, 0xf9438676, 0xaa1503e0,
+    0x97e86810, 0xaa1503e2, 0xaa1403e1, 0xaa1603e0, 0x941d1f59, 0xaa1503e0, 0x97e81f6f, 0xf944b677,
+};
+constexpr uint32_t kSaveSettingsMask[32] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff,
+};
+
+inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
+
+struct Settings { uint8_t fixed = 9, tap = 9, arrange = 9; int32_t launch = -1, to = -1, arm = -1, bars = -1, metronome = -1; };
+
+inline bool readSettings(uint64_t engine, Settings& s)
+{
+    auto get = [](uint64_t at, auto& v) { return at >= 0x10000 && vstPeek(&v, (const void*)(uintptr_t)at, sizeof v); };
+    const uint64_t seq = engine ? peek(engine + kEngineSequencer) : 0, rec = seq ? peek(seq + kRecorder) : 0, metro = seq ? peek(seq + kMetronome) : 0;
+    const uint64_t clip = engine ? peek(engine + kEngineNewClip) : 0, matrix = engine ? peek(engine + kEngineMatrix) : 0;
+    if (!rec || !metro || !clip || !matrix) return false;
+    return get(rec + 603, s.fixed) && get(rec + 1636, s.launch) && get(rec + 780, s.to) && get(rec + 2452, s.arm)
+        && get(clip + 104, s.bars) && get(matrix + 168, s.tap) && get(matrix + 344, s.arrange) && get(metro + 280, s.metronome)
+        && s.fixed < 2 && s.tap < 2 && s.arrange < 2 && s.launch >= 0 && s.launch < 4 && s.to >= 0 && s.to < 2
+        && s.arm >= 0 && s.arm < 2 && s.bars > 0 && s.bars < 1000 && s.metronome >= 0 && s.metronome < 8;
+}
+
+inline uint64_t theEngine(const std::vector<uint64_t>& found)
+{
+    uint64_t one = 0;
+    for (const uint64_t e : found)
+    {
+        Settings s;
+        if (!readSettings(e, s)) continue;              // an old copy of the pointer somewhere
+        if (one && one != e) return 0;
+        one = e;
+    }
+    return one;
+}
+
+inline void settings(int cmd, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    Settings s;
+    if (!g_engine || vtEngine.empty() || std::find(vtEngine.begin(), vtEngine.end(), peek(g_engine)) == vtEngine.end() || !readSettings(g_engine, s)) return;
+    const uint64_t fn = peek(peek(g_engine) + kEngineSave);
+    if (!fn) return;
+    if (fn != g_save)
+    {
+#if defined(__aarch64__)
+        uint32_t v[32];
+        if ((fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) || !looksLike(v, kSaveSettings, kSaveSettingsMask, 32)) return;
+        g_save = fn;
+#else
+        return;
+#endif
+    }
+    if (cmd == 18)
+    {
+        if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
+        ((void (*)(void*))(uintptr_t)fn)((void*)(uintptr_t)g_engine);
+    }
+    else
+    {
+        vals[1] = s.fixed | s.launch << 4 | s.to << 8 | s.arm << 12 | s.tap << 16 | s.arrange << 20;
+        vals[2] = s.bars; vals[3] = s.metronome;
+    }
+    vals[0] = 1;
+}
+
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
     readRegions();
-    std::vector<uint64_t> tracks, inserts, channels;
-    findObjects(tracks, inserts, &channels);
+    std::vector<uint64_t> tracks, inserts, channels, engines;
+    findObjects(tracks, inserts, &channels, &engines);
+    scannedEngine = theEngine(engines);
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
     if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); }
@@ -776,6 +867,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_usb = scannedUsb;
         g_monitor = scannedMonitor;
         g_send = scannedSend;
+        g_engine = scannedEngine;
         routeState.store(0);
     }
     vals[0] = (int64_t)g_routes.size();
@@ -948,8 +1040,9 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 16 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd == 16) trackmap::readSend((int)page, vals);
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 18 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd > 16) trackmap::settings((int)cmd, vals);
+    else if (cmd == 16) trackmap::readSend((int)page, vals);
     else if (cmd >= 12)
     {
         int64_t code = 0, h1 = 0, h2 = 0;

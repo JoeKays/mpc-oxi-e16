@@ -603,6 +603,116 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   end
 end)
 
+H.test("the clip matrix of the web page: slots, launching, rows, settings that stay", function()
+  local pic, todo
+  -- the settings of the MPC: `now` is what counts, `disk` what was saved last. SetUserSetting loads everything from there.
+  local KEYS = { "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix", "metronomePlay" }
+  local now, disk, saves, plugin = {}, {}, 0, true
+  local function lib(_, sym)
+    if sym == "oxie16_meter_vst" then return function(cmd)
+      if cmd == 17 and plugin then
+        return 1, now[KEYS[1]] | now[KEYS[3]] << 4 | now[KEYS[4]] << 8 | now[KEYS[5]] << 12 | now[KEYS[6]] << 16 | now[KEYS[7]] << 20, now[KEYS[2]], now.metronomePlay, 0
+      elseif cmd == 18 and plugin == true then saves = saves + 1; for _, k in ipairs(KEYS) do disk[k] = now[k] end return 1, 0, 0, 0, 0 end
+      return 0, 0, 0, 0, 0
+    end end
+    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
+    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+  end
+  for _, kind in ipairs({ "window", "small window", "none", "hidden" }) do
+    for i, k in ipairs(KEYS) do now[k], disk[k] = i == 2 and 4 or 0, i == 2 and 4 or 0 end
+    now.clipRecordLaunch, now.metronomePlay, saves, plugin = 3, 1, 0, true     -- changed on the MPC, not saved yet
+    local w = pair({ ntracks = 24, lib = lib, default = true })
+    local m, E = w.m, w.m.env.mpc
+    E.tracks.currentTrack = { Index = { value = 2 } }
+    local rows, clips, log, sel = 21, {}, {}, { 0, 1 }                -- the arrangement and 20 rows
+    local function at(c, r) assert(math.type(c) == "integer" and math.type(r) == "integer"); return clips[c * 1000 + r] end
+    local function did(...) log[#log + 1] = table.concat({ ... }, " ") end
+    clips[2001] = { "Beat", 0xFF2038FF, 2 }; clips[2003] = { 'Say "hi"', 0xFFFF0000, 4 }; clips[20018] = { "Far", 0xFF00FF00, 7 }; clips[0] = { "", 0xFF111111, 4 }
+    E.clipMatrix = {
+      GetRows = function() return rows end, GetSelectedClipColumn = function() return sel[1] end, GetSelectedClipRow = function() return sel[2] end,
+      HasClip = function(c, r) return at(c, r) ~= nil end, GetClipName = function(c, r) return at(c, r)[1] end, GetClipColour = function(c, r) return at(c, r)[2] end,
+      ClipIsPlaying = function(c, r) return at(c, r)[3] == 4 end, ClipIsRecording = function(c, r) return at(c, r)[3] == 7 end, ClipIsStopped = function(c, r) return at(c, r)[3] == 2 end,
+      TriggerClip = function(c, r) did("trigger", c, r); at(c, r)[3] = 3 end, SelectClip = function(c, r) did("select", c, r); sel = { c, r } end, TriggerArrangeTrack = function(c) did("arrange", c) end,
+      CreateClip = function(c, r) assert(not at(c, r)); did("create", c, r); clips[c * 1000 + r] = { "New", 0xFFFFFFFF, 2 } end, DeleteClip = function(c, r) did("delete", c, r); clips[c * 1000 + r] = nil end,
+      CopyClip = function(a, b, c, d) did("copy", a, b, c, d); clips[c * 1000 + d] = { at(a, b)[1], at(a, b)[2], 2 } end, SetClipName = function(c, r, n) did("name", c, r, n); at(c, r)[1] = n end,
+      StopTrackClips = function(c) did("stop", c) end, StopAllClips = function() did("stop all") end, TriggerRow = function(r) did("row", r) end,
+      InsertRows = function(r, n) did("insert", r, n); rows = rows + n end, InsertRowAndCapture = function(r) did("capture", r) end, ClearRow = function(r) did("clear", r) end,
+      DeleteRow = function(r) did("remove", r); rows = rows - 1 end, CopyRow = function(a, b) did("copy row", a, b) end }
+    E.clipMatrixAperture = { OriginX = { value = 5 }, OriginY = { value = 1 } }
+    E.sequencer = E.sequencer or {}
+    local bpm, cnt = 128, false
+    E.sequencer.IsPlaying = function() return true end
+    E.sequencer.GetBPM = function() return bpm end; E.sequencer.SetBPM = function(x) bpm = x end
+    E.sequencer.GetMetronomeEnabled = function() return now.metronomePlay ~= 0 end; E.sequencer.SetMetronomeEnabled = function(x) now.metronomePlay = x and 1 or 0 end
+    E.sequencer.GetCountInEnable = function() return cnt end; E.sequencer.SetCountInEnable = function(x) assert(type(x) == "boolean"); cnt = x end
+    E.engine = { SetUserSetting = function(k, x) assert(math.type(x) == "integer" and disk[k], "a key the MPC knows"); disk[k] = x; for _, n in ipairs(KEYS) do now[n] = disk[n] end end }
+    local ox, oy, cols, shown, size = 0, 0, 1, false, kind == "small window" and 8 or 16
+    if kind ~= "none" then
+      local props, scenes = {}, {}
+      for c = 0, size - 1 do props[c] = {}; for r = 0, size - 1 do props[c][r] = { State = setmetatable({}, { __index = function(_, k)
+        if k ~= "value" or kind == "hidden" and not shown then return k == "value" and 0 or nil end
+        local x = clips[(ox + c) * 1000 + oy + r]; return x and x[3] or oy + r < rows and 1 or 0 end }) } end end
+      for r = 0, size - 1 do scenes[r] = { State = setmetatable({}, { __index = function(_, k) if k == "value" then return oy + r < rows and 2 or 0 end end }) } end
+      w.S.clipMatrixAperture = { clipProperties = props, sceneProperties = scenes, SetColumns = function(n) cols = n end, SetRows = function() end, GetColumns = function() return math.min(cols, size) end, GetRows = function() return size end,
+        SetFollowsTUI = function(x) assert(x == false) end, SetFollowsTUIActiveMatrix = function() end, SetLabel = function() end, Show = function() shown = true end,
+        MoveToColumn = function(c) ox = math.max(0, math.min(24 - 3, c)) end, MoveToRow = function(r) oy = math.max(0, r) end,
+        OriginX = setmetatable({}, { __index = function(_, k) if k == "value" then return ox end end }), OriginY = setmetatable({}, { __index = function(_, k) if k == "value" then return oy end end }) }
+    end
+    local function run(n) if w.e then w.ticks(n) end end
+    local first, count, top, high = 0, 24, 0, 21
+    local function go(n, ...)
+      local list = { { 1, first, count }, { 28, top, high }, ... }
+      while #list > 0 do
+        local b = ("\0"):rep(48)
+        for i = 1, 4 do local x = table.remove(list, 1) or { 0, 0, 0 }; b = b .. string.pack("<BBH", x[1], x[2], x[3]) end
+        todo = b; run(4)
+      end
+      run(n)
+    end
+    local function slot(c, r) local k = pic.mix.clip; return tonumber(k.s:sub((r - k.y) * k.w + c - k.x + 1, (r - k.y) * k.w + c - k.x + 1), 16) end
+    local function info(c, r) for _, x in ipairs(pic.mix.clip.i) do if x[1] == c and x[2] == r then return x end end end
+    local function last() local x = log[#log]; return x end
+    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks"); H.eq(cols, 1, "nothing is set up before")
+    go(100); go(100); go(100)
+    local k = pic.mix.clip
+    H.eq(k.w .. "x" .. k.h .. " " .. #k.s .. " " .. #k.r, "24x21 504 21", kind .. ": every slot"); H.eq(k.rows, 21)
+    H.eq(slot(2, 1), 2, kind .. ": stopped"); H.eq(slot(2, 3), 4, "playing"); H.eq(slot(20, 18), 7, "recording, in another window"); H.eq(slot(2, 2), 1, "empty"); H.eq(slot(0, 0), 4, "the arrangement")
+    H.eq(shown, kind == "hidden", "the MPC shows nothing of it, unless it has to")
+    H.eq(info(2, 1)[4], "Beat"); H.eq(info(2, 1)[3], 0x2038FF); H.eq(info(2, 3)[4], 'Say "hi"'); H.eq(info(20, 18)[4], "Far"); H.eq(info(2, 2), nil)
+    H.eq(k.sel[1] .. " " .. k.sel[2] .. " " .. k.org[1] .. " " .. k.org[2], "0 1 5 1", "the selection and what the MPC shows"); H.eq(k.bpm, 128); H.eq(k.met, true); H.eq(k.cnt, false)
+    if kind ~= "none" then H.eq(k.r:sub(1, 3), "222", "the rows") end
+    H.eq(table.concat(k.set, " "), "0 4 3 0 0 0 0", "the settings as they are, not as they were saved")
+    first, count, top, high = 16, 8, 16, 6; go(100); H.eq(pic.mix.clip.x .. " " .. pic.mix.clip.y .. " " .. #pic.mix.clip.s, "16 16 48", "scrolled"); H.eq(slot(20, 18), 7); H.eq(slot(20, 21), 0, "below the last row")
+    first, count, top, high = 0, 8, 0, 8; go(100)
+    clips[2001][3] = 4; go(20); H.eq(slot(2, 1), 4, "changes show at once"); clips[2001] = { "Other", 0xFF123456, 2 }; go(60); H.eq(info(2, 1)[4], "Other"); H.eq(info(2, 1)[3], 0x123456)
+    -- launching
+    go(20, { 29, 2, 1 }); H.eq(last(), "trigger 2 1"); H.eq(#log, 1, "not selected: the MPC does not want it"); H.eq(slot(2, 1), 3, "it waits")
+    now["ClipMatrix.tapSlotSelects"] = 1; go(40); go(8, { 29, 2, 1 }); H.eq(log[2] .. ", " .. log[3], "select 2 1, trigger 2 1", "as set on the MPC")
+    go(8, { 29, 2, 0 }); H.eq(last(), "arrange 2"); go(8, { 29, 3, 1 << 8 | 2 }); H.eq(last(), "select 3 2"); go(8, { 29, 3, 6 << 8 | 2 }); H.eq(last(), "stop 3")
+    go(20, { 29, 3, 2 << 8 | 2 }); H.eq(last(), "create 3 2"); H.eq(slot(3, 2), 2); local n = #log; go(8, { 29, 3, 2 << 8 | 2 }, { 29, 60, 1 }, { 29, 3, 2 << 8 }); H.eq(#log, n, "one is there, no such track, not in the arrangement")
+    go(8, { 34, 2, 3 }, { 29, 4, 4 << 8 | 5 }); H.eq(last(), "copy 2 3 4 5"); n = #log; go(8, { 34, 2, 3 }, { 29, 2, 4 << 8 | 1 }); H.eq(#log, n, "never over another clip"); go(8, { 34, 7, 7 }, { 29, 5, 4 << 8 | 1 }); H.eq(#log, n); H.eq(pic.mix.say[2], "The copied clip is gone.")
+    local function sum(t) local s = 0; for i = 1, #t do s = (s * 31 + t:byte(i)) % 16381 end return s end
+    go(8, { 33, 2, sum("Beat") }, { 29, 2, 3 << 8 | 1 }); H.eq(#log, n, "another clip than the one on the screen"); H.eq(pic.mix.say[2], "The clips have changed, nothing was done. Please try again.")
+    go(8, { 29, 2, 3 << 8 | 1 }); H.eq(#log, n, "nor without the name")
+    go(8, { 22, 0, 72 }, { 22, 1, 105 }, { 24, 2, sum("Hi") }, { 33, 2, sum("Other") }, { 29, 2, 5 << 8 | 1 }); H.eq(last(), "name 2 1 Hi"); go(20); H.eq(info(2, 1)[4], "Hi"); go(8, { 33, 2, sum("Hi") }, { 29, 2, 5 << 8 | 1 }); H.eq(clips[2001][1], "Hi", "no text, no name")
+    go(20, { 33, 2, sum("Hi") }, { 29, 2, 3 << 8 | 1 }); H.eq(last(), "delete 2 1"); H.eq(slot(2, 1), 1); H.eq(info(2, 1), nil)
+    -- rows
+    go(8, { 30, 3, 0 }); H.eq(last(), "row 3"); go(8, { 30, 0, 7 }); H.eq(last(), "stop all"); go(8, { 30, 3, 1 }); H.eq(last(), "insert 3 1"); go(8, { 30, 3, 1 | 8 << 4 }); H.eq(last(), "insert 3 8"); go(8, { 30, 3, 3 }); H.eq(last(), "capture 3"); go(8, { 30, 3, 6 | 5 << 4 }); H.eq(last(), "copy row 5 3"); go(8, { 30, 3, 6 }); H.eq(last(), "copy row 0 3", "from the arrangement")
+    n = #log; go(8, { 30, 3, 5 | 21 << 4 }, { 30, 3, 4 }); H.eq(#log, n, "the rows have changed since"); go(8, { 30, 0, 5 | 30 << 4 }, { 30, 0, 1 }, { 30, 0, 3 }); H.eq(#log, n, "the arrangement stays"); go(8, { 30, 3, 5 | 30 << 4 }); H.eq(last(), "remove 3"); go(8, { 30, 3, 4 | 29 << 4 }); H.eq(last(), "clear 3")
+    go(60); H.eq(pic.mix.clip.rows, 29)
+    -- the settings: one changes, all others stay
+    now.clipRecordLaunch, now.metronomePlay, now.recArmMode, saves = 2, 1, 1, 0
+    go(60, { 31, 0, 1 }); H.eq(saves, 1, "saved first"); H.eq(table.concat(pic.mix.clip.set, " "), "1 4 2 0 1 1 0", "fixed length on, nothing else moved"); H.eq(pic.mix.clip.met, true, "nor the metronome")
+    go(60, { 31, 1, 8 }, { 31, 3, 1 }); H.eq(table.concat(pic.mix.clip.set, " "), "1 8 2 1 1 1 0"); n = saves; go(8, { 31, 1, 8 }, { 31, 1, 0 }, { 31, 2, 4 }, { 31, 9, 1 }); H.eq(saves, n, "nothing to do, nonsense")
+    go(60, { 31, 7, 0 }, { 31, 8, 1 }); H.eq(pic.mix.clip.met, false); H.eq(pic.mix.clip.cnt, true); H.eq(saves, n, "these have functions of their own")
+    go(8, { 32, 0, 6425 }); H.eq(bpm, 128.5); go(8, { 32, 0, 100 }); H.eq(bpm, 128.5)
+    plugin = "reads"; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1, "cannot save: hands off"); H.eq(pic.mix.say[2], "The MPC could not save its settings first, so nothing was changed.")
+    plugin = false; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1); H.eq(pic.mix.clip.set, nil, "an older plugin: no settings")
+    n = #log; E.engineMode.CurrentPopup.value = "Something"; go(8, { 29, 2, 3 }, { 30, 3, 0 }, { 31, 7, 1 }, { 32, 0, 5000 }); H.eq(#log, n, "a window is open: hands off"); H.eq(bpm, 128.5); E.engineMode.CurrentPopup.value = nil
+    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix.clip, nil, "nobody looks any more"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
+  end
+end)
+
 H.test("Q-Link layouts: the names tell the screen, order, labels and turns follow", function()
   local ql, pic = {}, nil
   local SCREENS = { a = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" }, b = { "Zoom", "Scroll", "Swing", "Snap" }, c = { "Cutoff", "Width" }, none = {} }

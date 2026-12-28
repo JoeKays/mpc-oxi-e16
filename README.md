@@ -24,6 +24,9 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   `http://<address of the MPC>:8616/#mixer`, made for tablets: faders, stereo
   meters, pan, sends, MIDI routing, transport and the recorders for all
   channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
+- **Clip matrix in the browser** - `#clips`, or `#both` with the mixer below:
+  launch, record and edit clips and rows, with the launch and record settings
+  of the MPC. Guide: [`docs/CLIPS.md`](docs/CLIPS.md)
 - **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
   MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 

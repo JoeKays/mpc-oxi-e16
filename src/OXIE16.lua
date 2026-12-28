@@ -3624,6 +3624,259 @@ do
     X.find, X.done = 0, false
     look(id, true)
   end
+  -- CLIP MATRIX of the web page: only while it asks (op 28 with the rows it shows, op 1 has the columns). A column is a
+  -- track (0-127), row 0 the arrangement. The state of a slot is only in the aperture of this device, a window of up to
+  -- 16 x 16 slots that nobody sees on the MPC (it is never shown); a bigger page is read in several windows, one after the other.
+  local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, rows = 0, win = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 } }
+  X.clip = K
+  local function cm(name, ...)
+    local ok, v = callm(mpc.clipMatrix, name, ...)
+    if ok then return v end
+  end
+  local function int(v) return type(v) == "number" and math.floor(v) or nil end
+  function K.on() return tick - K.at < 150 and X.on() end
+  function K.start()
+    local ok, a = pcall(function() return S.clipMatrixAperture end)
+    K.ap, K.cw, K.rh = ok and a or false, 16, 16
+    if K.ap then
+      callm(a, "SetColumns", 16); callm(a, "SetRows", 16)
+      callm(a, "SetFollowsTUI", false); callm(a, "SetFollowsTUIActiveMatrix", false)
+      local _, c = callm(a, "GetColumns")
+      local _, r = callm(a, "GetRows")
+      K.cw, K.rh = math.max(1, math.min(16, int(c) or 16)), math.max(1, math.min(16, int(r) or 16))
+    end
+    log(string.format("clips: %s, %s rows", K.ap and "window of " .. K.cw .. " x " .. K.rh or "no window, slots one by one", tostring(cm("GetRows"))))
+  end
+  function K.view()                                        -- first column and how many
+    local o, a, b = sorted(), nil, nil
+    for i = X.first, X.first + X.count - 1 do
+      local id = o[i]
+      if id and id < 128 then a, b = a or id, id end
+    end
+    return a or 0, a and math.min(48, b - a + 1) or 0
+  end
+  function K.settings()                                    -- no script function knows them: from the meter plugin (oxie16_trackmap.h, cmd 17)
+    local ok, r = pcall(function() return { X.o.fn(17, 0, 0, 0, 0) } end)
+    if not ok or #r ~= 5 or r[1] ~= 1 then K.set = nil return end
+    local v = r[2]
+    K.set = { [0] = v & 15, r[3], v >> 4 & 15, v >> 8 & 15, v >> 12 & 15, v >> 16 & 15, v >> 20 & 15 }   -- in the order of KEYS
+  end
+  function K.head()
+    K.turn = (K.turn + 1) % 5
+    if K.turn == 0 then K.rows = int(cm("GetRows")) or 0
+    elseif K.turn == 1 then K.sel = { int(cm("GetSelectedClipColumn")) or -1, int(cm("GetSelectedClipRow")) or -1 }
+    elseif K.turn == 2 then                                -- what the MPC itself shows, for "Follow"
+      local ok, a = pcall(function() return mpc.clipMatrixAperture end)
+      a = ok and a or {}
+      K.org = { int(get(a, "OriginX")) or 0, int(get(a, "OriginY")) or 0 }
+    elseif K.turn == 3 then
+      local ok, b = callm(mpc.sequencer, "GetBPM")
+      K.bpm = ok and type(b) == "number" and b or nil
+      local okM, m = callm(mpc.sequencer, "GetMetronomeEnabled")
+      local okC, c = callm(mpc.sequencer, "GetCountInEnable")
+      K.met, K.cnt = okM and m, okC and c
+    else K.settings() end
+  end
+  local function slot(c, r)                                -- without a window: what the matrix itself tells
+    if not cm("HasClip", c, r) then return r < K.rows and 1 or 0 end
+    return cm("ClipIsRecording", c, r) and 7 or cm("ClipIsPlaying", c, r) and 4 or cm("ClipIsStopped", c, r) and 2 or 3
+  end
+  local function name(c, r)
+    local s = trim(cm("GetClipName", c, r)):gsub("%c", " ")
+    if #s > 40 then s = s:sub(1, 40):gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+    return s
+  end
+  local function tag(c, r)
+    local col = int(cm("GetClipColour", c, r))
+    K.info[c << 8 | r] = string.format("[%d,%d,%d,%s]", c, r, col and col & 0xFFFFFF or 0, str(name(c, r)))
+  end
+  local function put(c, r, v)
+    local k = c << 8 | r
+    K.st[k] = v
+    if v < 2 then K.info[k] = nil
+    elseif not K.info[k] and K.new > 0 then K.new = K.new - 1; tag(c, r) end
+  end
+  function K.look(x, w)
+    local n = 64
+    if not K.ap then
+      for _ = 1, 24 do
+        K.i = K.i % (w * K.h) + 1
+        local c, r = x + (K.i - 1) % w, K.y + (K.i - 1) // w
+        put(c, r, slot(c, r))
+      end
+      return
+    end
+    local nx, ny = (w + K.cw - 1) // K.cw, (K.h + K.rh - 1) // K.rh
+    if K.i == 0 then
+      K.win = (K.win + 1) % (nx * ny)
+      local gx, gy = x + K.win % nx * K.cw, K.y + K.win // nx * K.rh
+      if nx * ny > 1 or K.px ~= gx or K.py ~= gy or int(get(K.ap, "OriginX")) ~= K.ox or int(get(K.ap, "OriginY")) ~= K.oy then
+        callm(K.ap, "MoveToColumn", gx); callm(K.ap, "MoveToRow", gy)
+        K.px, K.py, K.i, K.seen = gx, gy, 1, 0
+        K.ox, K.oy = int(get(K.ap, "OriginX")), int(get(K.ap, "OriginY"))   -- at the end of the matrix it may not go that far
+        return
+      end
+      K.i, K.seen = 1, 0
+    end
+    local ox, oy = K.ox or K.px, K.oy or K.py
+    local ok, props = pcall(function() return K.ap.clipProperties end)
+    local okS, scenes = pcall(function() return K.ap.sceneProperties end)
+    for i = K.i - 1, math.min(K.cw * K.rh, K.i - 1 + n) - 1 do
+      local lc, lr = i % K.cw, i // K.cw
+      local c, r = ox + lc, oy + lr
+      if lc == 0 then
+        local okR, line = pcall(function() return okS and scenes[lr] end)
+        K.row[r] = okR and line and int(get(line, "State")) or 0
+      end
+      if c >= x and c < x + w and r >= K.y and r < K.y + K.h then
+        local okP, p = pcall(function() return ok and props[lc][lr] end)
+        local v = okP and p and int(get(p, "State"))
+        if v and v > 0 then K.seen = K.seen + 1 end
+        put(c, r, v or slot(c, r))
+      end
+    end
+    K.i = K.i + n
+    if K.i <= K.cw * K.rh then return end
+    K.i = 0
+    if K.seen == 0 and not K.shown and K.rows > 0 then     -- does the window live only when it is shown? Then show it
+      for i = 0, n - 1 do
+        if cm("HasClip", x + i % w, K.y + i // w) then
+          K.shown = true
+          callm(K.ap, "SetLabel", "Web"); callm(K.ap, "Show")
+          log("clips: the hidden window tells no states, so it is shown on the MPC")
+          break
+        end
+      end
+    end
+  end
+  function K.step()
+    if not K.on() then return end
+    if K.ap == nil then K.start() end
+    if tick % 5 == 0 or not K.first then K.head(); K.first = K.turn == 4 or K.first end
+    local x, w = K.view()
+    if w == 0 then return end
+    K.new = 4
+    K.look(x, w)
+    for _ = 1, 64 do                                       -- names and colours again, slowly
+      K.near = K.near % (w * K.h) + 1
+      local c, r = x + (K.near - 1) % w, K.y + (K.near - 1) // w
+      if K.info[c << 8 | r] then tag(c, r) break end
+    end
+  end
+  function K.json()
+    if not K.on() then return "" end
+    local x, w = K.view()
+    local s, info, rows = {}, {}, {}
+    for r = K.y, K.y + K.h - 1 do
+      rows[#rows + 1] = string.format("%x", math.min(15, K.row[r] or 0))
+      for c = x, x + w - 1 do
+        local k = c << 8 | r
+        s[#s + 1] = string.format("%x", math.min(15, K.st[k] or 0))
+        info[#info + 1] = K.info[k]
+      end
+    end
+    local n = K.set
+    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"set":%s}',
+      K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
+      K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0), tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0),
+      n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null")
+  end
+  local function act(what, ok, why)
+    log("clips: " .. what .. " " .. tostring(ok) .. (why ~= nil and " " .. tostring(why) or ""))
+    if not ok then tell("The MPC did not do that: " .. what) end
+  end
+  function K.clip(c, x)                                    -- x = row + action * 256
+    local a, r = x >> 8, x & 255
+    if not X.ch[c] or c > 127 then return end
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    local at = " track " .. (c + 1) .. " row " .. r
+    local function go(f, ...) act(f .. at, callm(mpc.clipMatrix, f, ...)) end
+    if a == 0 then
+      if r == 0 then return go("TriggerArrangeTrack", c) end
+      if K.set and K.set[5] == 1 then callm(mpc.clipMatrix, "SelectClip", c, r) end   -- "Tapping a clip selects it", as on the MPC
+      go("TriggerClip", c, r)
+    elseif a == 1 then go("SelectClip", c, r)
+    elseif a == 6 then go("StopTrackClips", c)
+    elseif r == 0 then return
+    elseif a == 2 then
+      if not cm("HasClip", c, r) then go("CreateClip", c, r) end
+    elseif a == 4 then
+      local f = K.from
+      if not f or not cm("HasClip", f[1], f[2]) then tell("The copied clip is gone.") return end
+      if cm("HasClip", c, r) then tell("There is a clip already, nothing was copied.") return end
+      act("CopyClip from track " .. (f[1] + 1) .. " row " .. f[2] .. " to" .. at, callm(mpc.clipMatrix, "CopyClip", f[1], f[2], c, r))
+    elseif a == 3 or a == 5 then                           -- only the clip the user saw: the sum of its name came before (33)
+      local was, text, q, new = K.sum, X.text or {}, X.textEnd, ""
+      K.sum = nil
+      if not cm("HasClip", c, r) or sum(name(c, r)) ~= was then tell("The clips have changed, nothing was done. Please try again.") return end
+      if a == 3 then return go("DeleteClip", c, r) end
+      X.text, X.textEnd = nil, nil
+      for i = 0, (q and q[1] or 0) - 1 do new = new .. string.char(text[i] or 0) end
+      if new == "" or sum(new) ~= q[2] or new:find("%c") then tell("The new name did not arrive, please try again.") return end
+      go("SetClipName", c, r, new)
+      tag(c, r)
+    end
+  end
+  function K.line(r, x)                                    -- a whole row; x = action + 16 * the row to copy, or the count of rows the user saw
+    local a, n = x & 15, x >> 4
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    local function go(f, ...) act(f .. " row " .. r, callm(mpc.clipMatrix, f, ...)) end
+    if a == 0 then go("TriggerRow", r)
+    elseif a == 7 then go("StopAllClips")
+    elseif a == 1 and r > 0 then go("InsertRows", r, n == 8 and 8 or 1)
+    elseif a == 3 and r > 0 then go("InsertRowAndCapture", r)
+    elseif a == 6 and r > 0 and n ~= r then act("CopyRow " .. n .. " to row " .. r, callm(mpc.clipMatrix, "CopyRow", n, r))
+    elseif a == 4 or a == 5 and r > 0 then
+      if n ~= int(cm("GetRows")) then tell("The rows have changed, nothing was done. Please try again.") return end
+      go(a == 4 and "ClearRow" or "DeleteRow", r)
+    end
+    K.info = {}
+  end
+  local KEYS = { [0] = "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix" }
+  local MOST = { [0] = 1, 128, 3, 1, 1, 1, 1 }
+  function K.setting(k, x)
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    if k == 7 then return act("SetMetronomeEnabled", callm(mpc.sequencer, "SetMetronomeEnabled", x ~= 0)) end
+    if k == 8 then
+      local _, now = callm(mpc.sequencer, "GetCountInEnable")
+      if type(now) == "number" then return act("SetCountInEnable", callm(mpc.sequencer, "SetCountInEnable", x)) end
+      return act("SetCountInEnable", callm(mpc.sequencer, "SetCountInEnable", x ~= 0))
+    end
+    K.settings()
+    local was = K.set
+    if not KEYS[k] or not was or x > MOST[k] or k == 1 and x < 1 or was[k] == x then return end
+    -- SetUserSetting makes the MPC load ALL its settings again, as they were saved last: what was changed since would jump
+    -- back (record launch, metronome...). So it has to save them first.
+    local _, met = callm(mpc.sequencer, "GetMetronomeEnabled")
+    local ok, r = pcall(function() return { X.o.fn(18, 0, 0, 0, 0) } end)
+    if not ok or r[1] ~= 1 then
+      log("clips: saving the settings: " .. tostring(ok and r[1] or r))
+      tell("The MPC could not save its settings first, so nothing was changed.")
+      return
+    end
+    act(KEYS[k] .. " = " .. x, callm(mpc.engine, "SetUserSetting", KEYS[k], x))
+    K.settings()
+    for i = 0, 6 do
+      if K.set and i ~= k and K.set[i] ~= was[i] then log("clips: " .. KEYS[i] .. " went from " .. was[i] .. " to " .. K.set[i]) end
+    end
+    local _, m = callm(mpc.sequencer, "GetMetronomeEnabled")
+    if m ~= met then log("clips: the metronome went from " .. tostring(met) .. " to " .. tostring(m)) end
+    if K.set and K.set[k] ~= x then log("clips: " .. KEYS[k] .. " is " .. K.set[k]) end
+  end
+  function K.tempo(x)                                      -- in 1/50 BPM
+    if popupOpen() or x < 1500 or x > 15000 then return end
+    act("SetBPM " .. x / 50, callm(mpc.sequencer, "SetBPM", x / 50))
+    K.bpm = x / 50
+  end
+  function K.op(op, id, x)
+    if op == 28 then K.at, K.y, K.h = tick, id, math.max(1, math.min(48, x))
+    elseif op == 29 then K.clip(id, x)
+    elseif op == 30 then K.line(id, x)
+    elseif op == 31 then K.setting(id, x)
+    elseif op == 32 then K.tempo(x)
+    elseif op == 33 then K.sum = x
+    elseif op == 34 then K.from = { id, x } end
+  end
   function X.run() if X.made and tick >= X.made.at then made() end end   -- always, an encoder can start it too
   function S.newTrack(kind)
     for k, x in ipairs(KINDS) do if x[1] == kind then X.template(k) end end
@@ -3635,6 +3888,7 @@ do
       X.sel = X.current()
     end
     if X.pop then return end                               -- a window is open on the MPC: hands off (LIMITATIONS L8)
+    K.step()
     X.outs()
     if not X.done or tick % 2 == 1 then                    -- are there new ones?
       for _ = 1, 6 do
@@ -3679,6 +3933,7 @@ do
       X.playing()
       return
     end
+    if op > 27 then return K.op(op, id, x) end
     if op > 20 then                                        -- 22: id = the place in the text, 24: its length
       if op == 21 and id < 128 then X.remove(id, x)
       elseif op == 22 and id < 40 and x < 256 then X.text = X.text or {}; X.text[id] = x
@@ -3751,11 +4006,11 @@ do
       ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
     end
     return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],'
-      .. '"out":%d,"in":[%d,%d],"mono":%d}',
+      .. '"out":%d,"in":[%d,%d],"mono":%d%s}',
       tostring(X.pop == true), tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true),
       X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
       S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""),
-      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs)
+      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs, K.json())
   end
   function W.json()
     local cells, qs = {}, {}

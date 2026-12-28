@@ -163,6 +163,12 @@ def check(e):
             same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 59], table("kSendSetter"), table("kSendSetterMask")))
     good &= same
     print("Send To                    %s" % ("as expected" if same else "DIFFERENT, Send To is hidden"))
+    main = [v for v, top in e.vtables("9MpcEngine") if top == 0]
+    fn = e.pointer.get(main[0] + 0x40) if main else None
+    i = (fn - e.base) // 4 if fn else 0
+    same = fn is not None and all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 32], table("kSaveSettings"), table("kSaveSettingsMask")))
+    good &= same
+    print("saving the settings        at %s: %s" % (hex(fn) if fn else "-", "as expected" if same else "DIFFERENT, the record settings are hidden"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

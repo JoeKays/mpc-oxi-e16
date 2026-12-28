@@ -45,6 +45,10 @@ static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at
 struct AudioProgram : Program { char more[0x3dc8 - sizeof(Program)] = {}; uint32_t monitor = 2; char more2[0x3f0c - 0x3dcc] = {}; uint32_t input = 0; char end[64] = {}; };
 static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
 struct MpcAudioIOChannelTypes { virtual ~MpcAudioIOChannelTypes() {} char pad[0x48] = {}; uint64_t usb = 24, device = 0; bool in = true, out = true; };
+struct Block { char b[4096] = {}; template <class T> void put(size_t at, T v) { memcpy(b + at, &v, sizeof v); } };
+static int g_saves = 0;
+struct MpcEngine { virtual ~MpcEngine() {} V(0) V(1) V(2) V(3) V(4) virtual void load() {} virtual void save() { ++g_saves; } Block at; };   // load at +0x38, save at +0x40
+static_assert(offsetof(MpcEngine, at) == 8, "the data right behind the vtable pointer");
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackView;
@@ -135,6 +139,11 @@ int main()
     }
     fx[2]->dispatcher(fx[2], 1, 0, 0, nullptr, 0.0f);    // effClose removes the instance
     if (snapshot(v) != 2) { printf("rows=%lld after effClose, expected 2\n", (long long)v[0]); return 1; }
+    Block* seq = new Block; Block* rec = new Block; Block* metro = new Block; Block* clip = new Block; Block* matrix = new Block;
+    static MpcEngine* volatile engine; engine = new MpcEngine; static MpcEngine* volatile empty; empty = new MpcEngine;
+    engine->at.put(0x5f8 - 8, seq); engine->at.put(0x4b8 - 8, clip); engine->at.put(0xa80 - 8, matrix); seq->put(0x698, rec); seq->put(0x690, metro);
+    rec->put<uint8_t>(603, 1); rec->put<int>(1636, 3); rec->put<int>(780, 1); rec->put<int>(2452, 1); clip->put<int>(104, 7); matrix->put<uint8_t>(168, 1); metro->put<int>(280, 2);
+    call(0, v, 17); if (v[0]) { printf("settings before the scan\n"); return 1; }
     // cmd 11: the outputs, also of a track without a meter, and live
     Track* plain = new Track; plain->name = strdup("Plain"); plain->x = new TrackX; plain->x->owner = new Program;
     static Track* volatile keep = plain; (void)keep;
@@ -223,6 +232,13 @@ int main()
     call(page, v, 15, 0, h1, h2); if (v[0] != 1 || plain->sendTo) { printf("send: not off\n"); return 1; }
     trackmap::g_hardware = 4; if (trackmap::isInput(14) || trackmap::isInput(15) || !trackmap::isInput(13) || !trackmap::isInput(16) || !trackmap::isInput(43) || trackmap::isInput(44)) { printf("14 pairs\n"); return 1; }
     if (trackmap::hardwareInputs("ACVG") != 2 || trackmap::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
+    // cmd 17 and 18: the settings
+    call(0, v, 18); if (v[0] || g_saves) { printf("saved with a function nobody checked\n"); return 1; }
+    trackmap::g_save = (*(uint64_t**)(MpcEngine*)engine)[8];
+    call(0, v, 17); if (v[0] != 1 || v[1] != (1 | 3 << 4 | 1 << 8 | 1 << 12 | 1 << 16) || v[2] != 7 || v[3] != 2) { printf("settings: %lld %llx %lld\n", (long long)v[0], (long long)v[1], (long long)v[2]); return 1; }
+    call(0, v, 18); if (v[0] != 1 || g_saves != 1) { printf("not saved: %lld\n", (long long)v[0]); return 1; }
+    std::thread([&] { call(0, v, 18); }).join(); if (v[0] != -1 || g_saves != 1) { printf("saved on another thread\n"); return 1; }
+    rec->put<int>(1636, 77); call(0, v, 18); if (v[0] || g_saves != 1) { printf("another layout\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

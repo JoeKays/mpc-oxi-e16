@@ -6,6 +6,8 @@ All channels of the MPC on a tablet, phone or computer: tracks, submixes, return
 
 in a browser in the same network, or press `Mixer` in the editor. It works without an E16 too.
 
+The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
+
 Every channel shows everything at once: mute, solo, record arm, automation, MIDI monitor and routing, sends 1-4, pan, fader and meters.
 
 - **Faders and sends:** drag up or down, with several fingers at once. A touch alone changes nothing, the fader starts
@@ -30,6 +32,7 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   deleted.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
+- **Follow:** the page scrolls to the track that is selected on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
 - **Stem** (channels with the OXIE16 Meter insert): red text means this channel is recorded by the stem recorder, which writes
   one FLAC file per channel. New inserts are on. The button is solid red and locked while stems record. On the MPC it is the

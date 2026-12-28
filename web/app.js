@@ -159,6 +159,7 @@
     }
     $('top').replaceChildren(h('h1', {}, 'OXIE16 Editor'),
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
+      location.protocol === 'file:' ? '' : btn('Clips', () => { location.hash = 'clips'; }, { title: 'The clip matrix of the MPC, alone or with the mixer below' }),
       location.protocol === 'file:' ? '' : btn('Mixer', () => { location.hash = 'mixer'; }, { title: 'All channels of the MPC: faders, meters, pan and sends' }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
@@ -697,14 +698,14 @@
     if (!knobs.some((k) => k.el.classList.contains('away'))) render();   // not under somebody's finger
   }
 
-  // ---------------------------------------------------------------- the mixer is a page of its own: .../#mixer
+  // ---------------------------------------------------------------- mixer and clips are pages of their own: .../#mixer, #clips, #both
   function route() {
-    const on = location.hash === '#mixer';
+    const v = ['mixer', 'clips', 'both'].find((x) => location.hash === '#' + x), on = !!v;
     document.body.classList.toggle('mixing', on);
-    if (on === Mixer.isOpen()) return;
+    if (on === Mixer.isOpen()) { if (on) Mixer.view(v); return; }
     if (!on) { Mixer.stop(); Live.close(); render(); return; }
     mode('edit');
-    Mixer.start();
+    Mixer.start(v);
     if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address);
   }
   $('mx-exit').addEventListener('click', () => { location.hash = ''; });

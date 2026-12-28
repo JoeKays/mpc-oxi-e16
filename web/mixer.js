@@ -2,7 +2,7 @@
 // The data comes with the live picture (live.js, "mix"), docs/PROTOCOL.md "Mixer" describes it.
 (function () {
   'use strict';
-  const Live = window.Live, C = window.Core, $ = (id) => document.getElementById(id), FULL = 16383;
+  const Live = window.Live, C = window.Core, Clips = window.Clips, $ = (id) => document.getElementById(id), FULL = 16383;
   const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26, sendTo: 27 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
@@ -91,7 +91,7 @@
     const but = (what, text, name) => { const b = h('button', { type: 'button', className: 'mx-' + what, title: name }, text); b.addEventListener('click', () => flip(s, what)); s.b[what] = b; s.b[what].label = name; return b; };
     s.no = h('small', {}); s.name = h('b', {});
     s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name);
-    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: rename or delete it'; hold(s); s.head.addEventListener('click', () => { for (const x of strips.values()) x.el.classList.toggle('sel', x === s); chosen = performance.now() + 800; Live.mix(OP.select, id, 0); }); }
+    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: rename or delete it'; hold(s); s.head.addEventListener('click', () => choose(s)); }
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
     s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Record this channel with the stem recorder (FLAC)' }, '\u25CF Stem'); s.keys.append(s.st); s.stem = '-';
@@ -124,6 +124,11 @@
     s.toBox = h('div', { className: 'steps', hidden: true }, ...s.toStep); s.to.append(s.toText, s.toList, s.toBox);
     s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol, s.to);
     return s;
+  }
+  function choose(s) {
+    for (const x of strips.values()) x.el.classList.toggle('sel', x === s);
+    chosen = performance.now() + 800; selected = s.id; Live.mix(OP.select, s.id, 0);
+    if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
   }
   // Rename and delete: right click or a long press on the head of a track. The sum of the name on the screen goes along,
   // so that OXIE16.lua never touches another track.
@@ -159,14 +164,14 @@
     d.showModal();
     if (typing) { box.focus(); box.select(); } else save.focus();
   }
-  function hold(s) {
+  function hold(s, el = s.head) {
     let t = null, at = null, eat = 0;
     const off = () => { clearTimeout(t); t = null; };
-    s.head.addEventListener('contextmenu', (ev) => { ev.preventDefault(); off(); eat = performance.now(); edit(s, ev.pointerType !== 'touch'); });
-    s.head.addEventListener('pointerdown', (ev) => { off(); if (ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); edit(s, false); }, 650); });   // iPads have no contextmenu
-    s.head.addEventListener('pointermove', (ev) => { if (t && Math.hypot(ev.clientX - at.clientX, ev.clientY - at.clientY) > 8) off(); });
-    for (const w of ['pointerup', 'pointercancel', 'pointerleave']) s.head.addEventListener(w, off);
-    s.head.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
+    el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); off(); eat = performance.now(); edit(s, ev.pointerType !== 'touch'); });
+    el.addEventListener('pointerdown', (ev) => { off(); if (ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); edit(s, false); }, 650); });   // iPads have no contextmenu
+    el.addEventListener('pointermove', (ev) => { if (t && Math.hypot(ev.clientX - at.clientX, ev.clientY - at.clientY) > 8) off(); });
+    for (const w of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(w, off);
+    el.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
   }
   // The audio input: first the pairs, then the single channels; the hardware inputs come first, then USB.
   // Send To: the other tracks. Those that would send back to this one are not in the list, as on the MPC.
@@ -388,6 +393,12 @@
       marks(s);
     });
     sends();
+    Clips.take(mix, strips);
+    if (follow) {
+      if (mix.clip) Clips.follow(false);
+      if (selected !== null && mix.sel !== selected && now >= chosen) near(mix.sel);
+    }
+    if (now >= chosen) selected = mix.sel;
   }
   const bright = (c) => (c >> 16 & 255) * 0.299 + (c >> 8 & 255) * 0.587 + (c & 255) * 0.114 > 140;
 
@@ -416,35 +427,75 @@
     keep();
   }
   function keep() {                                           // "still here, and this is what I show"
-    const box = $('mx-strips'), all = [...box.children], l = box.scrollLeft, r = l + box.clientWidth;
+    const box = $('mx-scroll'), all = view === 'clips' ? Clips.list() : [...$('mx-strips').children], l = box.scrollLeft, r = l + box.clientWidth;
     let first = all.findIndex((e) => e.offsetLeft + e.offsetWidth > l), n = 0;
     if (first < 0) first = 0;
     while (all[first + n] && all[first + n].offsetLeft < r) n++;
     if (Live.status === 'on' && !document.hidden) Live.mix(OP.window, clamp(first, 0, 155), clamp(n || 16, 1, 40));
+    if (view !== 'mixer' && Live.status === 'on' && !document.hidden) Clips.ask();
     groups();
   }
   function groups() {
-    const box = $('mx-strips'), l = box.scrollLeft + 20, ids = [...strips.keys()];
+    const box = $('mx-scroll'), l = box.scrollLeft + 20, ids = [...strips.keys()];
     let now = 0;
     if (went && Math.abs(box.scrollLeft - went.at) > 4) went = null;
     GROUPS.forEach(([, g], i) => { const id = Math.min(...ids.filter((x) => x >= g)), s = strips.get(id); if (s && s.el.offsetLeft <= l) now = i; });
     if (went) now = went.i;                                   // the last ones may not reach the left edge
+    if (document.activeElement !== $('mx-jump')) $('mx-jump').value = String(now);
     [...$('mx-groups').children].forEach((b, i) => { b.classList.toggle('on', i === now); b.setAttribute('aria-pressed', String(i === now)); });
   }
   let went = null;                                            // the group asked for, until somebody scrolls
   function jump(g) {
     const id = Math.min(...[...strips.keys()].filter((x) => x >= g)), s = strips.get(id);
     if (!s) return;
-    const box = $('mx-strips'), i = GROUPS.findIndex(([, x]) => x === g), end = i + 1 < GROUPS.length ? GROUPS[i + 1][1] : 256;
+    const box = $('mx-scroll'), i = GROUPS.findIndex(([, x]) => x === g), end = i + 1 < GROUPS.length ? GROUPS[i + 1][1] : 256;
     box.scrollLeft = s.el.offsetLeft;
     went = { i, at: box.scrollLeft };
     for (const [n, x] of strips) { x.el.classList.remove('here'); if (n >= g && n < end) { void x.el.offsetWidth; x.el.classList.add('here'); } }
     ask();
   }
+  // ---------------------------------------------------------------- the three views, the divider between clips and mixer, follow
+  const VIEWS = { mixer: 'Mixer', clips: 'Clips', both: 'Clips and mixer' };
+  let view = 'mixer', high = 0, follow = false, selected = null;
+  try { high = +localStorage.getItem('oxie16-split') || 0; follow = localStorage.getItem('oxie16-follow') === '1'; } catch (e) { /* private mode */ }
+  const save = (k, x) => { try { localStorage.setItem(k, x); } catch (e) { /* private mode */ } };
+  function near(id) {                                         // bring a track onto the screen, if it is not there
+    const list = view === 'clips' ? Clips.list() : [...strips.values()].map((s) => s.el), e = list[[...strips.keys()].sort((a, b) => a - b).indexOf(id)], box = $('mx-scroll');
+    if (!e) return;
+    const room = box.clientWidth - (view === 'mixer' ? 0 : $('cl-rows').offsetWidth);
+    if (e.offsetLeft < box.scrollLeft || e.offsetLeft + e.offsetWidth > box.scrollLeft + room) box.scrollLeft = Math.max(0, e.offsetLeft - room / 3);
+  }
+  function split(px) {                                        // height of the mixer below the clips
+    const box = $('mx-scroll'), all = box.clientHeight;
+    if (view !== 'both' || !all) return;
+    const x = Math.round(clamp(px || all * 0.5, 56, Math.max(56, all - 128)));
+    $('mixer').style.setProperty('--mxh', x + 'px'); $('mixer').style.setProperty('--bar', box.offsetHeight - all + 'px');
+    $('mx-split').setAttribute('aria-valuenow', Math.round(x / all * 100));
+    return x;
+  }
+  function divider() {
+    const e = $('mx-split');
+    let from = null;
+    e.addEventListener('pointerdown', (ev) => { if (ev.button) return; e.setPointerCapture(ev.pointerId); from = { y: ev.clientY, h: $('mx-strips').offsetHeight }; });
+    e.addEventListener('pointermove', (ev) => { if (from) high = split(from.h + from.y - ev.clientY); });
+    for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) e.addEventListener(w, () => { if (from) { from = null; save('oxie16-split', high); keep(); } });
+    e.addEventListener('dblclick', () => { high = 0; split(0); save('oxie16-split', 0); keep(); });
+    e.addEventListener('keydown', (ev) => { const d = { ArrowUp: 24, ArrowDown: -24 }[ev.key]; if (!d) return; ev.preventDefault(); high = split($('mx-strips').offsetHeight + d); save('oxie16-split', high); keep(); });
+    new ResizeObserver(() => split(high)).observe($('mx-scroll'));
+  }
+  function setView(v) {
+    view = v; since = performance.now(); selected = null; Clips.reset();
+    for (const x of Object.keys(VIEWS)) $('mixer').classList.toggle('v-' + x, x === v);
+    for (const b of $('mx-view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', String(b.dataset.view === v)); }
+    document.title = 'OXIE16 ' + VIEWS[v];
+    split(high);
+    if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
+    if (open) ask();
+  }
   function note() {
-    const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && !mix && performance.now() - since > 4000;
+    const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && (!mix || view !== 'mixer' && !Clips.there()) && performance.now() - since > 4000;
     const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
-      : old ? 'The MPC does not send mixer data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. The mixer waits until it is closed.' : mix ? '' : 'Reading the channels...';
+      : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix ? '' : 'Reading the channels...';
     if (failed && performance.now() - failedAt > 10000) failed = '';
     const say = text || failed;
     if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
@@ -456,21 +507,29 @@
     if (Live.status === 'on' && Live.data.mix) take(Live.data.mix);
     note();
   }
-  function start() {
+  function start(v) {
     if (!$('mx-groups').children.length) {
+      Clips.start({ h, hold, choose, bright, number, sum, bytes, clean, NAME_MAX, view: () => view });
+      $('mx-view').append(...[['clips', 'Clips'], ['both', 'Both'], ['mixer', 'Mixer']].map(([x, t]) => { const b = h('button', { type: 'button', title: VIEWS[x] }, t); b.dataset.view = x; b.addEventListener('click', () => { location.hash = x; }); return b; }));
+      const f = $('mx-follow'), mark = () => { f.classList.toggle('on', follow); f.setAttribute('aria-pressed', String(follow)); };
+      f.addEventListener('click', () => { follow = !follow; save('oxie16-follow', follow ? '1' : '0'); mark(); if (follow) { if (view !== 'mixer') Clips.follow(true); if (Live.data && Live.data.mix) near(Live.data.mix.sel); } });
+      mark(); divider();
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
+      $('mx-jump').append(...GROUPS.map(([t], i) => h('option', { value: String(i) }, t)));
+      $('mx-jump').addEventListener('change', (ev) => { const i = +ev.target.value; ev.target.blur(); jump(GROUPS[i][1]); });
       for (const b of $('mx-go').children) b.addEventListener('click', () => Live.mix(OP.go, 0, +b.dataset.go));
       $('mx-add').addEventListener('change', (ev) => { if (ev.target.value) Live.mix(OP.go, 0, +ev.target.value); ev.target.value = ''; ev.target.blur(); });
       menu([]);
       let due = null;
-      $('mx-strips').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
+      $('mx-scroll').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }
+    setView(v);
     open = true; since = clock = performance.now();
     note();
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
   }
-  function stop() { open = false; $('mx-edit').close(); clearInterval(timer); }
+  function stop() { open = false; document.title = 'OXIE16 Editor'; Clips.stop(); $('mx-edit').close(); clearInterval(timer); }
 
-  window.Mixer = { start, stop, update, isOpen: () => open };
+  window.Mixer = { start, stop, update, view: setView, isOpen: () => open };
 })();

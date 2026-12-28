@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+**The clip matrix in the browser.** Guide: [docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md)
+
+### Added
+- **Clips in the browser** (`#clips`): launch clips, rows and the arrangement, create, rename, copy and delete clips, insert, capture,
+  copy, clear and delete rows. The slots look like on the MPC.
+- **Clips and mixer on one page** (`#both`): every track is one column. The line between them can be moved, a small mixer keeps
+  fader and meters.
+- **Launch and record settings in one window**, with the values the MPC really uses. Changing one of them no longer
+  sets others back.
+- **Tempo and metronome** in the top bar of the clip pages.
+- **Follow:** the page goes to the track and the part of the matrix the MPC shows.
+
+### Changed
+- On narrow screens the groups of the mixer (tracks, submixes...) are a list, so the top bar takes less room.
+
 ## v1.8.0
 
 *(Released 27.12.2026)*

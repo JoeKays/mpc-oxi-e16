@@ -163,6 +163,36 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 
 Reading is spread out: per tick at most a few channels, those on the screen first.
 
+### Clips
+
+The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 = the arrangement.
+
+| What | Meaning |
+| --- | --- |
+| 28 | "somebody looks at the clips", every second, with 1; channel = first row on the screen, value = how many. The columns are those of 1 |
+| 29 | one slot: channel = column, value = row + 256 * action. 0 launch (row 0: the arrangement of the track), 1 select, 2 create, 3 delete, 4 paste, 5 rename, 6 stop the track |
+| 30 | one row: channel = row, value = action + 16 * number. 0 launch, 1 insert (number 1 or 8), 3 insert and capture, 4 clear and 5 delete (number = the count of rows on the screen, else nothing happens), 6 paste (number = the row to copy), 7 stop all |
+| 31 | a setting: channel = its place in `set`, value; 7 metronome, 8 count-in |
+| 32 | tempo in 1/50 BPM |
+| 33 | the sum of the name of the clip on the screen, right before 29 with delete or rename. The new name comes with 22 and 24 |
+| 34 | the clip to copy: channel = column, value = row; right before 29 with paste. Never over another clip |
+
+`mix` then has a field `clip`:
+
+| Field | Meaning |
+| --- | --- |
+| `rows` | rows of the matrix with the arrangement |
+| `x`, `y`, `w`, `h` | the part that follows |
+| `s` | the states, row by row, one hex digit each: 0 no slot, 1 empty, 2 stopped, 3 will play, 4 plays, 5 will stop, 6 will record, 7 records, 8 will stop recording, 9 will overdub, 10 overdubs, 11 will stop overdubbing |
+| `r` | the same for whole rows |
+| `i` | the clips in this part: `[column, row, color, name]` |
+| `sel`, `org` | the selected slot; column and row at the top left of the screen of the MPC |
+| `bpm`, `met`, `cnt` | tempo, metronome, count-in |
+| `set` | `[fixed length, bars, record launch, clip record to, record arm, a tap selects, arrangement in the matrix]`, `null` = the plugin does not know them. Record launch: 0 clip, 1 record or clip, 2 record then clip, 3 record to selection. Clip record to: 0 overdub, 1 play. Record arm: 0 single, 1 multi |
+
+The states come from the clip matrix aperture of this device, a window of 16 x 16 slots. It is never shown on the MPC. A larger part is
+read in several windows, one after the other.
+
 ## Q-Link identity and order
 
 MPC Q-Links are 0-indexed (`mpc.controlSurface.qlinks.0..15`). Since v1.4.6
