@@ -642,6 +642,7 @@ constexpr uint64_t kRecorderHead = 0x778, kRecorderSettings = 0x130;     // the 
 // where things are in the engine; a firmware moves them, all behind them stayed the same so far
 struct Layout { uint64_t sequencer, recorder, metronome, newClip, matrix, lanes; };
 constexpr Layout kLayouts[] = {
+    { 0x610, 0x6b0, 0x6a8, 0x4d0, 0xab0, 0xe00 },       // MPC 3.11.0.12
     { 0x608, 0x6b0, 0x6a8, 0x4c8, 0xaa0, 0xde8 },       // MPC 3.10.1.12
     { 0x5f8, 0x698, 0x690, 0x4b8, 0xa80, 0xdc8 },       // MPC 3.10.0.49
 };

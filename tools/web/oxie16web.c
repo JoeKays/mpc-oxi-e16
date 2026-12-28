@@ -17,6 +17,7 @@
 //   GET, PUT /api/qlinks  the same for qlinks.json, the Q-Link layouts
 //   GET /api/ports   the MIDI ports of the connected devices, by the number the MPC uses for them
 //   GET /api/templates  the kinds of tracks there is a template of: ["Drum",...]
+//   GET /api/log     what is installed (compared with build.txt next to this program) and the messages of OXIE16 in the journal
 //   GET /api/events   the same as a stream (server-sent events), up to 25 a second
 //
 // The picture is <dir>/live.json, written by OXIE16.lua while <dir>/watch exists;
@@ -430,6 +431,96 @@ static void templates(struct client *c, int head) {            // written by OXI
 	reply(c, "200 OK", "application/json", b, n, head);
 }
 
+// ---- the log: versions and journal, for /log.html. A process of its own writes the answer, the streams go on meanwhile.
+static int mpcpid(void) {
+	DIR *d = opendir("/proc");
+	int pid = 0;
+	if (!d) return 0;
+	for (struct dirent *e; !pid && (e = readdir(d));) {
+		char p[280], n[16] = "";
+		if (atoi(e->d_name) < 1) continue;
+		snprintf(p, sizeof p, "/proc/%s/comm", e->d_name);
+		int fd = open(p, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) continue;
+		if (read(fd, n, sizeof n - 1) > 0 && !strcmp(n, "MPC\n")) pid = atoi(e->d_name);
+		close(fd);
+	}
+	closedir(d);
+	return pid;
+}
+static int num(const char **p) { const char *a = *p; while (**p >= '0' && **p <= '9') ++*p; return *p > a && *p - a < 4; }
+// "3.11.0.12" is a string of the program; it has 135 MB, so the answer is kept until another MPC process runs
+static void mpcversion(int pid, char *out, size_t max) {
+	char name[256], p[64];
+	int was = 0;
+	snprintf(out, max, "?");
+	snprintf(name, sizeof name, "%s/mpc-version", dir);
+	FILE *f = fopen(name, "r");
+	if (f) { char v[32]; int k = fscanf(f, "%d %31s", &was, v); fclose(f); if (k == 2 && was == pid) { snprintf(out, max, "%s", v); return; } }
+	snprintf(p, sizeof p, "/proc/%d/exe", pid);
+	int fd = open(p, O_RDONLY | O_CLOEXEC);
+	static char b[(1 << 20) + 33];
+	size_t keep = 0;
+	for (ssize_t n; fd >= 0 && out[0] == '?' && (n = read(fd, b + keep, (1 << 20) - keep)) > 0;) {
+		size_t have = keep + (size_t)n;
+		b[have] = 0;
+		for (char *q = b, *end = b + have; (q = memmem(q, (size_t)(end - q), "\0003.", 3)); q++) {
+			const char *s = q + 3;
+			if (num(&s) && *s == '.' && num((s++, &s)) && *s == '.' && num((s++, &s)) && !*s && s < end) { snprintf(out, max, "%s", q + 1); break; }
+		}
+		keep = have < 32 ? have : 32;
+		memmove(b, b + have - keep, keep);
+	}
+	if (fd >= 0) close(fd);
+	if ((f = fopen(name, "w"))) { fprintf(f, "%d %s\n", pid, out); fclose(f); }
+}
+static const char LOGSH[] =
+	"b=\"$1/build.txt\"\n"
+	"if [ -f \"$b\" ]; then\n"
+	"  echo \"OXIE16 $(head -n 1 \"$b\")\"\n"
+	"else echo 'OXIE16: no build.txt, installed by hand'; fi\n"
+	"echo \"MPC software $2\"\n"
+	"[ -f \"$b\" ] && tail -n +2 \"$b\" | while read -r h f; do\n"
+	"  if [ ! -f \"$f\" ]; then echo \"MISSING   $f\"\n"
+	"  else n=$(sha256sum \"$f\"); if [ \"${n%% *}\" = \"$h\" ]; then echo \"ok        $f\"; else echo \"DIFFERENT $f (not from this package)\"; fi; fi\n"
+	"done\n"
+	"[ \"$3\" != 0 ] && grep -i oxie16 \"/proc/$3/maps\" 2>/dev/null | grep '(deleted)' | sed 's/^[^/]*//' | sort -u | while read -r l; do echo \"OLD VERSION STILL LOADED, restart the MPC: $l\"; done\n"
+	"for f in /media/*/'VST2 Plugins/JoeKays - VST - OXIE16 Meter'; do [ -d \"$f\" ] && echo \"SECOND COPY of the plugin: $f\"; done\n"
+	"echo \"now: $(date '+%b %d %H:%M:%S')\"\n"
+	"echo '--- log'\n"
+	"journalctl -u acvs -b --no-pager 2>&1 | grep -a OXIE16 | sed 's/ [^ ]* [^ ]*\\[\\([0-9]*\\)\\]: \\[OXIE16\\]/ [\\1]/' | tail -n 500\n";
+static void logs(struct client *c, int headonly) {
+	static long long last = -1000;
+	if (now() - last < 300) { fail(c, "503 Service Unavailable"); return; }
+	last = now();
+	char head[400], cors[200] = "", here[256];
+	if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);
+	int n = snprintf(head, sizeof head, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n", cors);
+	signal(SIGCHLD, SIG_IGN);                                // nobody waits for it
+	pid_t p = fork();
+	if (p < 0) { fail(c, "500 Internal Server Error"); return; }
+	if (p) { drop(c); return; }
+	struct timeval t = {10, 0};
+	fcntl(c->fd, F_SETFL, 0);
+	setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+	int z = open("/dev/null", O_RDWR);
+	dup2(z, 0); dup2(c->fd, 1); dup2(z, 2);
+	alarm(30);
+	if (write(1, head, (size_t)n) != n || headonly) _exit(0);
+	ssize_t k = readlink("/proc/self/exe", here, sizeof here - 1);
+	here[k > 0 ? k : 0] = 0;
+	char *e = strrchr(here, '/'), version[32], pid[12];
+	if (e) *e = 0;
+	int m = mpcpid();
+	mpcversion(m, version, sizeof version);
+	snprintf(pid, sizeof pid, "%d", m);
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+	setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+	execl("/bin/sh", "sh", "-c", LOGSH, "sh", here, version, pid, (char *)NULL);
+	_exit(1);
+}
+
 static void request(struct client *c) {
 	char method[8] = "", path[256] = "", host[128], origin[128];
 	if (sscanf(c->req, "%7s %255s", method, path) != 2 || path[0] != '/') { fail(c, "400 Bad Request"); return; }
@@ -474,6 +565,7 @@ static void request(struct client *c) {
 		if (livelen) reply(c, "200 OK", "application/json", live, (size_t)livelen, head); else fail(c, "404 Not Found");
 	} else if (!strcmp(path, "/api/ports")) ports(c, head);
 	else if (!strcmp(path, "/api/templates")) templates(c, head);
+	else if (!strcmp(path, "/api/log")) logs(c, head);
 	else if (!strcmp(path, "/api/events") && !head) {
 		char h[500], cors[200] = "";
 		if (c->origin[0]) snprintf(cors, sizeof cors, "Access-Control-Allow-Origin: %s\r\nVary: Origin\r\n", c->origin);

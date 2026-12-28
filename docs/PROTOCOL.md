@@ -189,6 +189,7 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | `i` | the clips in this part: `[column, row, color, name]` |
 | `sel`, `org` | the selected slot; column and row at the top left of the screen of the MPC |
 | `bpm`, `met`, `cnt` | tempo, metronome, count-in |
+| `no` | why `set` is `null`: 1 no plugin or an old one, 2 the plugin does not know this version of the MPC software, 3 still looking; 0 = it is known |
 | `set` | `[fixed length, bars, record launch, clip record to, record arm, a tap selects, arrangement in the matrix]`, `null` = the plugin does not know them. Record launch: 0 clip, 1 record or clip, 2 record then clip, 3 record to selection. Clip record to: 0 overdub, 1 play. Record arm: 0 single, 1 multi |
 
 The states come from the meter plugin (`oxie16_meter_vst`, commands 19 and 20), all in one go. Without the plugin the script asks

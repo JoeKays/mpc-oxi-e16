@@ -54,4 +54,6 @@ launch, record arm or the metronome would jump back. So the plugin tells the MPC
 - Submixes, returns and outputs have no clips here.
 - Not there yet: launch quantization, the color, launch mode and legato of a clip, the settings of a row, follow actions
   and snapshots. Change these on the MPC.
+- Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/log.html`) shows the versions, whether all files are
+  from the same package, and the messages. `Copy all` takes it along for a report.
 - There is no password. Everybody in the same network can launch and delete clips.

@@ -72,6 +72,14 @@ check "no other files" is "$(code --path-as-is $U/../../etc/passwd)" 404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
 check "info" is "$(curl -s $U/api/info)" '{"app":"oxie16","api":5}'
+printf 'v9, built today\n%s %s\n%s %s\n%s %s\n' "$(sha256sum "$T/bridge.so" | cut -d' ' -f1)" "$T/bridge.so" 0000 "$T/b.lua" 0000 "$T/not there" > "$T/build.txt"
+L=$(curl -s --max-time 20 $U/api/log)
+check "the log: the version" is "$(head -n 1 <<< "$L")" "OXIE16 v9, built today"
+check "a file of this package" grep -q "^ok        $T/bridge.so" <<< "$L"
+check "one from elsewhere" grep -q "^DIFFERENT $T/b.lua" <<< "$L"
+check "one that is not there" grep -q "^MISSING   $T/not there" <<< "$L"
+check "and the messages" grep -q '^--- log' <<< "$L"
+sleep 0.4; check "not for a foreign page" is "$(curl -s -D - -o /dev/null -H 'Origin: https://example.com' $U/api/log | grep -ci '^access-control')" 0
 cat > "$T/h.cpp" <<'EOF'
 #include <cstdio>
 #include <functional>

@@ -210,8 +210,9 @@
         f.e = h('input', { type: 'checkbox' }); f.e.addEventListener('change', () => put(f, f.e.checked ? 1 : 0)); f.all = [f.e];
         return h('label', {}, h('span', {}, f.text), f.e);
       });
-      const x = h('button', { type: 'button' }, 'Close'); x.addEventListener('click', () => d.close());
-      d.append(h('p', { id: 'cl-set-text' }, h('b', {}, 'Launch and record settings')), ...list, h('p', { id: 'cl-set-why' }), h('div', {}, x));
+      const x = h('button', { type: 'button' }, 'Close'), log = h('button', { type: 'button', title: 'Versions and messages of OXIE16 on the MPC' }, 'Log');
+      x.addEventListener('click', () => d.close()); log.addEventListener('click', () => window.open((Live.where() || '') + '/log.html', 'oxie16-log'));
+      d.append(h('p', { id: 'cl-set-text' }, h('b', {}, 'Launch and record settings')), ...list, h('p', { id: 'cl-set-why' }), h('div', {}, log, x));
       d.addEventListener('click', (ev) => { if (ev.target === d) d.close(); });
     }
     bar();
@@ -225,7 +226,8 @@
     if (!(now < until[7]) && $('cl-met').getAttribute('aria-pressed') !== String(!!clip.met)) { $('cl-met').classList.toggle('on', !!clip.met); $('cl-met').setAttribute('aria-pressed', String(!!clip.met)); }
     if (!$('cl-set').children.length) return;
     for (const f of FIELDS) if (!(now < until[f.key])) { const x = f.key === 7 ? +!!clip.met : f.key === 8 ? +!!clip.cnt : clip.set ? clip.set[f.key] : null; if (x !== f.x) { f.x = x; show(f); } }
-    const why = clip.set ? '' : 'The greyed out ones need the OXIE16 Meter plugin on the drive of the MPC, in the version of this page.', e = $('cl-set-why');
+    const why = clip.set ? '' : clip.no === 3 ? 'Still looking for the settings of the MPC...' : clip.no === 2 ? 'The greyed out ones cannot be read: the OXIE16 Meter plugin does not know this version of the MPC software. More in the log.'
+      : 'The greyed out ones need the OXIE16 Meter plugin on the drive of the MPC, in the version of this page. More in the log.', e = $('cl-set-why');
     if (e.textContent !== why) e.textContent = why;
   }
   function tempo(x) {

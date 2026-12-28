@@ -3648,10 +3648,10 @@ do
     if not ok or #r ~= 5 or r[1] ~= 1 then
       local why = ok and "reason " .. tostring(r[2]) .. ", engines " .. tostring(r[3]) or "no plugin"
       if why ~= K.why then K.why = why; log("clips: the settings are not known: " .. why) end
-      K.set = nil
+      K.set, K.no = nil, ok and #r == 5 and r[2] > 0 and (r[3] > 0 and 2 or 3) or 1   -- for the page: 1 no such plugin, 2 it does not know this MPC, 3 still looking
       return
     end
-    K.why = nil
+    K.why, K.no = nil, 0
     local v = r[2]
     K.set = { [0] = v & 15, r[3], v >> 4 & 15, v >> 8 & 15, v >> 12 & 15, v >> 16 & 15, v >> 20 & 15 }   -- in the order of KEYS
   end
@@ -3756,9 +3756,9 @@ do
       end
     end
     local n = K.set
-    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"set":%s}',
+    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"no":%d,"set":%s}',
       K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(pos), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
-      K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0), tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0),
+      K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0), tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0), K.no or 3,
       n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null")
   end
   local function act(what, ok, why)

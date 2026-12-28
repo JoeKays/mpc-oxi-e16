@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OXIE16 Log</title>
+<style>
+body{margin:0;background:#0b0c0d;color:#cfd4d8;font:14px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#15171a;border-bottom:1px solid #2a2e32}
+h1{font-size:16px;margin:0 auto 0 0}
+button,label{min-height:36px;padding:0 12px;border:1px solid #33383d;border-radius:6px;background:#1d2023;color:inherit;font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+#versions,#log{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#versions{background:#111315;border-bottom:1px solid #2a2e32}
+.bad{color:#ff8a8a}.good{color:#7fd88f}.only #log div:not(.bad){display:none}
+#state{padding:0 4px;color:#99a1a8}
+</style>
+</head>
+<body>
+<header><h1>OXIE16 Log</h1><span id="state" role="status"></span><label><input type="checkbox" id="only">Problems only</label><button type="button" id="copy">Copy all</button><button type="button" id="again">Refresh</button></header>
+<div id="versions"></div><div id="log"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id), BAD = /DIFFERENT|MISSING|STILL LOADED|SECOND COPY|by hand|\berror|fail|could not|cannot|not known|not found|without the plugin|does not|nothing was|older version|\bfalse\b|attempt to/i;
+let text = '';
+const row = (t) => { const e = document.createElement('div'); e.textContent = t; e.className = BAD.test(t) ? 'bad' : /^ok /.test(t) ? 'good' : ''; return e; };
+async function get() {
+  $('state').textContent = 'Reading...';
+  try {
+    const r = await fetch('/api/log', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 503 ? 'busy, try again' : 'the version on the MPC is too old');
+    text = await r.text();
+    const [head, log = ''] = text.split('\n--- log\n'), end = innerHeight + scrollY > document.body.scrollHeight - 40;
+    $('versions').replaceChildren(...head.trim().split('\n').map(row));
+    $('log').replaceChildren(...log.trim().split('\n').map(row));
+    if (end) scrollTo(0, document.body.scrollHeight);
+    $('state').textContent = new Date().toLocaleTimeString();
+  } catch (e) { $('state').textContent = 'No log: ' + e.message; }
+}
+$('again').addEventListener('click', get);
+$('only').addEventListener('change', () => document.body.classList.toggle('only', $('only').checked));
+$('copy').addEventListener('click', () => {                 // the clipboard API needs https, the MPC has none
+  const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select();
+  const ok = document.execCommand('copy'); t.remove(); $('state').textContent = ok ? 'Copied' : 'Not copied';
+});
+get();
+</script>
+</body>
+</html>

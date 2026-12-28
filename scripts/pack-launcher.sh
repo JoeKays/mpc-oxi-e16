@@ -93,7 +93,7 @@ ADDIN_ID=oxie16
 ADDIN_NAME="OXIE16 Mode Bridge"
 ADDIN_SO=oxie16bridge.so
 ADDIN_CONF=
-ADDIN_FILES=oxie16web
+ADDIN_FILES="oxie16web build.txt"
 EOF
 cat > "$PKG/oxie16/mpc-plugin.json" <<'EOF'
 {"type": "bridge", "arch": "aarch64"}
@@ -111,6 +111,7 @@ cp tools/sidekick-addin/addin-restore-patch.sh "$PKG/"
 # BusyBox ash chokes on CRLF: a Windows checkout must not leak into the package
 find "$LAUNCHER" -type f \( -name '*.sh' -o -name '*.manifest' -o -name '*.conf' -o -name '*.json' \) \
   -exec sed -i 's/\r$//' {} +
+bash scripts/stamp-build.sh "$PKG"
 
 echo "pack-launcher: pkg/ assembled at $PKG"
 echo "  controller pair:  $(sha256sum "$PKG/OXIE16.lua" | cut -c1-16)…"
