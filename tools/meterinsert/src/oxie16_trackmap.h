@@ -640,11 +640,11 @@ inline bool canSend(const RouteTrack& r)
 constexpr uint64_t kEngineSave = 0x40;
 constexpr uint64_t kRecorderHead = 0x778, kRecorderSettings = 0x130;     // the settings are not in the recorder itself
 // where things are in the engine; a firmware moves them, all behind them stayed the same so far
-struct Layout { uint64_t sequencer, recorder, metronome, newClip, matrix, lanes; };
+struct Layout { uint64_t sequencer, recorder, metronome, newClip, matrix, project, lanes; };
 constexpr Layout kLayouts[] = {
-    { 0x610, 0x6b0, 0x6a8, 0x4d0, 0xab0, 0xe00 },       // MPC 3.11.0.12
-    { 0x608, 0x6b0, 0x6a8, 0x4c8, 0xaa0, 0xde8 },       // MPC 3.10.1.12
-    { 0x5f8, 0x698, 0x690, 0x4b8, 0xa80, 0xdc8 },       // MPC 3.10.0.49
+    { 0x610, 0x6b0, 0x6a8, 0x4d0, 0xab0, 0x4c0, 0xe00 },       // MPC 3.11.0.12
+    { 0x608, 0x6b0, 0x6a8, 0x4c8, 0xaa0, 0x4b8, 0xde8 },       // MPC 3.10.1.12
+    { 0x5f8, 0x698, 0x690, 0x4b8, 0xa80, 0x4a8, 0xdc8 },       // MPC 3.10.0.49
 };
 constexpr uint32_t kSaveSettings[32] = {
     0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f3, 0xd0033de0, 0xf9467800,
@@ -662,7 +662,7 @@ constexpr uint32_t kSaveSettingsMask[32] = {
 inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
 inline int64_t scannedEngines = 0, g_engines = 0;       // how many were found, for the log
 
-// Launch quantization of the project: a property of the sequencer, the same type as the monitor of audio tracks, so its setter has the
+// Launch quantization: a property of the Project, the same type as the monitor of audio tracks, so its setter has the
 // same code. We take it from the command that sets the quantization of one clip: that one calls it at word 35.
 constexpr uint64_t kQuantise = 0xb20;
 constexpr int kQuantiseCall = 35;
@@ -691,9 +691,10 @@ inline uint64_t findQuantiseSetter()
 // the property, 0 = it does not look like one
 inline uint64_t quantiseOf(uint64_t engine, const Layout& l, int32_t& x)
 {
-    const uint64_t seq = peek(engine + l.sequencer), p = seq ? seq + kQuantise : 0;
+    const uint64_t o = peek(engine + l.project), vt = o ? peek(o) : 0, ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0, p = o + kQuantise;
+    char name[9] = {};
     int16_t busy = -1;
-    if (!p || peek(p + 0x10) < 0x10000 || !vstPeek(&busy, (const void*)(uintptr_t)(p + 0x18), 2) || busy < 0 || busy > 99) return 0;
+    if (!np || !vstPeek(name, (const void*)(uintptr_t)np, sizeof name) || memcmp(name, "7Project", 9) || peek(p + 0x10) < 0x10000 || !vstPeek(&busy, (const void*)(uintptr_t)(p + 0x18), 2) || busy < 0 || busy > 99) return 0;
     return vstPeek(&x, (const void*)(uintptr_t)(p + kPropertyValue), 4) && x >= 0 && x < 16 ? p : 0;
 }
 
@@ -887,7 +888,7 @@ inline void settings(int cmd, int64_t* vals)
         vals[1] = s.fixed | s.launch << 4 | s.to << 8 | s.arm << 12 | s.tap << 16 | s.arrange << 20;
         vals[2] = s.bars; vals[3] = s.metronome;
         int32_t q = 0;
-        if (g_quantise && quantiseOf(g_engine, *l, q)) vals[4] = q + 1;     // 0 = unknown
+        vals[4] = !g_quantise ? -1 : quantiseOf(g_engine, *l, q) ? q + 1 : -2;      // -1 no function to set it, -2 not where it should be
     }
     vals[0] = 1;
 }

@@ -178,6 +178,16 @@ def check(e):
             i += imm - (1 << 26 if imm >> 25 else 0)
             same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 68], table("kMonitorSetter"), table("kMonitorSetterMask")))
     good &= same
+    want = [[int(x, 16) for x in l.split(",")] for l in re.findall(r"\{ (0x[^}]*?) \}", re.search(r"kLayouts\[\] = \{(.*?)\n\};", src, re.S)[1])]
+    held = set()                                         # the engine keeps the Project: bl constructor; str xN, [x19, #offset]
+    for v in [v for v, top in e.vtables("7Project") if top == 0]:
+        for r in e.refs().get(v, []):
+            f = next(a for a in range(r, r - 0x4000, -4) if int(c[(a - e.base) // 4]) == 0xd503233f)
+            for x in e.callers(f):
+                w = int(c[(x - e.base) // 4 + 1])
+                if w >> 22 == 0x3e4 and w >> 5 & 31 == 19: held.add((w >> 10 & 4095) * 8)
+    same = same and any(l[5] in held for l in want)
+    print("project in the engine      at %s" % [hex(x) for x in sorted(held)])
     print("launch quantization        %s" % ("as expected" if same else "DIFFERENT, it is greyed out"))
     main = [v for v, top in e.vtables("12MpcClipLanes") if top == 0]
     for what, at, n in (("kSlotCode", 0x20, 11), ("kRowCode", 0x170, 8)):

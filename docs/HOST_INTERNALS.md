@@ -260,11 +260,11 @@ The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top
 
 The engine is where a firmware moves things. The plugin knows these layouts (`kLayouts`) and takes the one that fits:
 
-| MPC | sequencer | recorder | metronome | new clip | matrix | lanes |
-| --- | --- | --- | --- | --- | --- | --- |
-| 3.11.0.12 | 0x610 | 0x6b0 | 0x6a8 | 0x4d0 | 0xab0 | 0xe00 |
-| 3.10.1.12 | 0x608 | 0x6b0 | 0x6a8 | 0x4c8 | 0xaa0 | 0xde8 |
-| 3.10.0.49 | 0x5f8 | 0x698 | 0x690 | 0x4b8 | 0xa80 | 0xdc8 |
+| MPC | sequencer | recorder | metronome | new clip | matrix | project | lanes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.11.0.12 | 0x610 | 0x6b0 | 0x6a8 | 0x4d0 | 0xab0 | 0x4c0 | 0xe00 |
+| 3.10.1.12 | 0x608 | 0x6b0 | 0x6a8 | 0x4c8 | 0xaa0 | 0x4b8 | 0xde8 |
+| 3.10.0.49 | 0x5f8 | 0x698 | 0x690 | 0x4b8 | 0xa80 | 0x4a8 | 0xdc8 |
 
 `mpcre.py check` says whether the layout of a program is known. **Check the program from the device too, not only the one from the
 image** (`MPC_BIN=... python3 tools/re/mpcre.py check`): the image may be older than what runs. The log page (`/log.html`) shows the version of the MPC.
@@ -273,9 +273,10 @@ All eight values have to be in their range, else the plugin says nothing, the pa
 (`clips: the settings are not known: reason 2, engines 1`; 1 no engine, 2 a value out of range, 3 the function that saves differs). The names of record launch
 are in a table at `0x7e15900`, in the order of the numbers.
 
-**Launch quantization** belongs to the project, there is no key for it. It is a `Property<ClipQuantisation>` at `[engine + sequencer]` + `0xb20`
-in all three versions (value at `+0x50`): 1 off, 2 to 5 are 8, 4, 2, 1 bars, 7 to 9 are 1/4, 1/8, 1/16; 6 is not in the list of the MPC. Found
-through `22LaunchSettingsDialogue`, whose constructor gets the property as its fifth argument and calls `Property::set(this, value)`
+**Launch quantization** belongs to the project, there is no key for it. It is a `Property<ClipQuantisation>` at `[engine + project]` + `0xb20`
+(class `7Project`) in all three versions (value at `+0x50`): 1 off, 2 to 5 are 8, 4, 2, 1 bars, 7 to 9 are 1/4, 1/8, 1/16; 6 is not in the list of the MPC. Found
+through `22LaunchSettingsDialogue`, whose constructor gets the property as its fifth argument (the object that builds the dialogue has the Project at `+0x610`, where the
+engine has something else: check whose `this` it is), and calls `Property::set(this, value)`
 (`0x174e380` in 3.11.0.12). `28SetClipLaunchQuantiseCommand` calls the same function at word 35 of its `+0x40`; cmd 21 of the plugin takes
 it from there, compares its code (the same as for the monitor of audio tracks) and runs it on the main thread.
 

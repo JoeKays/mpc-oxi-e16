@@ -47,6 +47,7 @@ static_assert(sizeof(AudioProgram) > 0x3f10, "input at +0x3f0c");
 struct MpcAudioIOChannelTypes { virtual ~MpcAudioIOChannelTypes() {} char pad[0x48] = {}; uint64_t usb = 24, device = 0; bool in = true, out = true; };
 struct Block { char b[4096] = {}; template <class T> void put(size_t at, T v) { memcpy(b + at, &v, sizeof v); } };
 static int g_saves = 0;
+struct Project { virtual ~Project() {} Block at; };
 struct MpcEngine { virtual ~MpcEngine() {} V(0) V(1) V(2) V(3) V(4) virtual void load() {} virtual void save() { ++g_saves; } Block at; };   // load at +0x38, save at +0x40
 static_assert(offsetof(MpcEngine, at) == 8, "the data right behind the vtable pointer");
 // the clip matrix: the state of a slot at +0x20, that of a row at +0x170
@@ -274,17 +275,19 @@ int main()
     call(0, v, 17); if (v[0] != 1 || v[2] != 7 || v[3] != 2) { printf("settings of the other firmware\n"); return 1; }
     }
     // cmd 21: launch quantization
-    if (v[4]) { printf("quantization without the function\n"); return 1; }
+    static Project* volatile project; project = new Project; engine->at.put(0x4c0 - 8, (Project*)project); Block* prop = &project->at; const size_t q = 0xb20 - 8;
+    if (v[4] != -1) { printf("quantization without the function\n"); return 1; }
     call(5, v, 21); if (v[0]) { printf("set without the function\n"); return 1; }
     trackmap::g_quantise = (uint64_t)(uintptr_t)&setMonitor;
-    call(0, v, 17); if (v[4]) { printf("not a property\n"); return 1; }
-    seq->put(0xb20 + 0x10, seq->b + 0xb28); seq->put<int>(0xb20 + 0x50, 5);
+    call(0, v, 17); if (v[0] != 1 || v[4] != -2) { printf("not a property\n"); return 1; }
+    prop->put(q + 0x10, prop->b + q + 8); prop->put<int>(q + 0x50, 5);
     call(0, v, 17); if (v[0] != 1 || v[4] != 6) { printf("quantization is %lld\n", (long long)v[4]); return 1; }
     call(8, v, 21); if (v[0] != 1) { printf("not set: %lld\n", (long long)v[0]); return 1; }
     call(0, v, 17); if (v[4] != 9) { printf("quantization is still %lld\n", (long long)v[4]); return 1; }
     for (const int64_t x : { 0, 6, 10, -1 }) { call(x, v, 21); if (v[0] != -2) { printf("no such quantization: %lld\n", (long long)x); return 1; } }
     std::thread([&] { call(5, v, 21); }).join(); if (v[0] != -1) { printf("quantization on another thread\n"); return 1; }
-    seq->put<int>(0xb20 + 0x50, 5000); call(5, v, 21); if (v[0]) { printf("something else there\n"); return 1; }
+    prop->put<int>(q + 0x50, 5000); call(5, v, 21); if (v[0]) { printf("something else there\n"); return 1; }
+    prop->put<int>(q + 0x50, 5); engine->at.put(0x4c0 - 8, seq); call(5, v, 21); if (v[0]) { printf("set in another class\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

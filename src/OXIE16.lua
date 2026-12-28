@@ -3654,6 +3654,8 @@ do
     K.why, K.no = nil, 0
     local v = r[2]
     K.set = { [0] = v & 15, r[3], v >> 4 & 15, v >> 8 & 15, v >> 12 & 15, v >> 16 & 15, v >> 20 & 15 }   -- in the order of KEYS
+    if r[5] < 1 and r[5] ~= K.whyQ then log("clips: the launch quantization is not known: reason " .. r[5]) end
+    K.whyQ = r[5]
     K.q = r[5] > 0 and r[5] - 1 or nil                     -- launch quantization: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16
   end
   function K.head()

@@ -487,7 +487,7 @@ static const char LOGSH[] =
 	"for f in /media/*/'VST2 Plugins/JoeKays - VST - OXIE16 Meter'; do [ -d \"$f\" ] && echo \"SECOND COPY of the plugin: $f\"; done\n"
 	"echo \"now: $(date '+%b %d %H:%M:%S')\"\n"
 	"echo '--- log'\n"
-	"journalctl -u acvs -b --no-pager 2>&1 | grep -a OXIE16 | sed 's/ [^ ]* [^ ]*\\[\\([0-9]*\\)\\]: \\[OXIE16\\]/ [\\1]/' | tail -n 500\n";
+	"journalctl -u acvs -b --no-pager 2>&1 | grep -a OXIE16 | sed 's/ [^ ]* [^ ]*\\[\\([0-9]*\\)\\]: \\[OXIE16\\]/ [\\1]/' | grep -avE '\\] (VU main=|link: connected=|track meter: instances=)' | tail -n 500\n";
 static void logs(struct client *c, int headonly) {
 	static long long last = -1000;
 	if (now() - last < 300) { fail(c, "503 Service Unavailable"); return; }
