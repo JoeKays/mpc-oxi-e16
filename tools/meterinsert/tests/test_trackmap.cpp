@@ -264,6 +264,12 @@ int main()
     n2->put(0, n2->b); at(2);                              // a list that never ends
     n2->put(0, (uint64_t)0x4242424242); if (at(2) != 250) { printf("a broken list\n"); return 1; }
     std::thread([&] { call(0, v, 20, 0); }).join(); if (v[0]) { printf("the matrix on another thread\n"); return 1; }
+    // the other firmware: the engine has everything elsewhere
+    const uint64_t moves[4][2] = { { 0x5f8, 0x608 }, { 0x4b8, 0x4c8 }, { 0xa80, 0xaa0 }, { 0xdc8, 0xde8 } };
+    for (const auto& m : moves) { uint64_t p; memcpy(&p, engine->at.b + m[0] - 8, 8); engine->at.put<uint64_t>(m[0] - 8, 0); engine->at.put(m[1] - 8, p); }
+    seq->put<uint64_t>(0x698, 0); seq->put<uint64_t>(0x690, 0); seq->put(0x6b0, recorder); seq->put(0x6a8, metro);
+    if (at(2) != 250 || v[0] != 1) { printf("clips of the other firmware\n"); return 1; }
+    call(0, v, 17); if (v[0] != 1 || v[2] != 7 || v[3] != 2) { printf("settings of the other firmware\n"); return 1; }
     printf("track map: ok\n");
     return 0;
 }

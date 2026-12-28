@@ -247,16 +247,26 @@ The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top
 
 | Value | Place | Key |
 | --- | --- | --- |
-| R | `[[[[engine + 0x5f8] + 0x698] + 0x778] + 0x130]` | |
-| metronome M | `[[engine + 0x5f8] + 0x690]` | |
+| R | `[[[[engine + sequencer] + recorder] + 0x778] + 0x130]` | |
+| metronome M | `[[engine + sequencer] + metronome]` | |
 | fixed length recording | R + 603, byte | `fixedLengthRecording` |
 | record launch | R + 1636, int | `clipRecordLaunch` |
 | clip record to | R + 780, int | `clipRecordTo` |
 | record arm | R + 2452, int | `recArmMode` |
 | metronome | M + 280, int | `metronomePlay` |
-| length of new clips, bars | `[engine + 0x4b8]` + 104, int | `NewClip.DefaultLengthBars` |
-| a tap selects | `[engine + 0xa80]` + 168, byte | `ClipMatrix.tapSlotSelects` |
-| arrangement in the matrix | `[engine + 0xa80]` + 344, byte | `ClipMatrix.showArrangementInMatrix` |
+| length of new clips, bars | `[engine + new clip]` + 104, int | `NewClip.DefaultLengthBars` |
+| a tap selects | `[engine + matrix]` + 168, byte | `ClipMatrix.tapSlotSelects` |
+| arrangement in the matrix | `[engine + matrix]` + 344, byte | `ClipMatrix.showArrangementInMatrix` |
+
+The engine is where a firmware moves things. The plugin knows these layouts (`kLayouts`) and takes the one that fits:
+
+| MPC | sequencer | recorder | metronome | new clip | matrix | lanes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.10.1.12 | 0x608 | 0x6b0 | 0x6a8 | 0x4c8 | 0xaa0 | 0xde8 |
+| 3.10.0.49 | 0x5f8 | 0x698 | 0x690 | 0x4b8 | 0xa80 | 0xdc8 |
+
+`mpcre.py check` says whether the layout of a program is known. **Check the program from the device too, not only the one from the
+image** (`MPC_BIN=... python3 tools/re/mpcre.py check`): the image may be older than what runs.
 
 All eight values have to be in their range, else the plugin says nothing, the page greys them out and the log has the reason
 (`clips: the settings are not known: reason 2, engines 1`; 1 no engine, 2 a value out of range, 3 the function that saves differs). The names of record launch
@@ -264,8 +274,8 @@ are in a table at `0x7e15900`, in the order of the numbers.
 
 ## Clip matrix
 
-`mpc.clipMatrix` is a thin layer over `12MpcClipLanes` (vtable `0x79f3e88`), at `[engine + 0xdc8]` (`+0xdd0` is the one of the master
-tracks). `ClipIsPlaying`, `ClipIsRecording` and `ClipIsStopped` call its `+0x20` (column, row) and compare the result with 4, 7 and 2.
+`mpc.clipMatrix` is a thin layer over `12MpcClipLanes` (vtable `0x79f3e88`), at `[engine + lanes]` (the next pointer is the one of the
+master tracks). `ClipIsPlaying`, `ClipIsRecording` and `ClipIsStopped` call its `+0x20` (column, row) and compare the result with 4, 7 and 2.
 Cmd 19 calls the same function for 64 slots at once and gives all twelve states. `+0x170` (row) does it for a row. Both are only
 lookups, are checked by their code, and run on the main thread like the script.
 

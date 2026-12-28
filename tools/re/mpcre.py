@@ -176,6 +176,17 @@ def check(e):
         same = fn is not None and all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + n], table(what), table(what + "Mask")))
         good &= same
         print("%-26s at %s: %s" % ("state of a clip" if n == 11 else "state of a row", hex(fn) if fn else "-", "as expected" if same else "DIFFERENT, the states are read slot by slot"))
+    lay = [int(x, 16) for x in re.findall(r"0x(\w+) \},", re.search(r"kLayouts\[\] = \{(.*?)\n\};", src, re.S)[1])]
+    at = set()
+    for v in main:                                       # the engine keeps what the constructor made: str xN, [xM, #offset]
+        for r in e.refs().get(v, []):
+            f = next(a for a in range(r, r - 0x4000, -4) if int(c[(a - e.base) // 4]) == 0xd503233f)
+            for x in e.callers(f):
+                w = int(c[(x - e.base) // 4 + 1])
+                if w >> 22 == 0x3e4: at.add((w >> 10 & 4095) * 8)
+    same = bool(at) and min(at) in lay
+    good &= same
+    print("clip matrix in the engine  at %s: %s" % (hex(min(at)) if at else "-", "a known layout" if same else "UNKNOWN LAYOUT, kLayouts needs a new line"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

@@ -639,18 +639,23 @@ inline bool canSend(const RouteTrack& r)
 // The function next to it (+0x40) saves them all. Called right before, nothing is lost. Both have only `this`.
 constexpr uint64_t kEngineSave = 0x40;
 constexpr uint64_t kRecorderHead = 0x778, kRecorderSettings = 0x130;     // the settings are not in the recorder itself
-constexpr uint64_t kEngineSequencer = 0x5f8, kRecorder = 0x698, kMetronome = 0x690, kEngineNewClip = 0x4b8, kEngineMatrix = 0xa80;
+// where things are in the engine; a firmware moves them, all behind them stayed the same so far
+struct Layout { uint64_t sequencer, recorder, metronome, newClip, matrix, lanes; };
+constexpr Layout kLayouts[] = {
+    { 0x608, 0x6b0, 0x6a8, 0x4c8, 0xaa0, 0xde8 },       // MPC 3.10.1.12
+    { 0x5f8, 0x698, 0x690, 0x4b8, 0xa80, 0xdc8 },       // MPC 3.10.0.49
+};
 constexpr uint32_t kSaveSettings[32] = {
     0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f3, 0xd0033de0, 0xf9467800,
-    0xa9045bf5, 0x910003f5, 0xa90563f7, 0xf940da61, 0xf9400002, 0xf9000fe2, 0xd2800002, 0xf9424e60,
-    0x945a99a7, 0xaa1303e0, 0x941335b6, 0xf940da60, 0x97eaf193, 0xaa0003f4, 0xf9438676, 0xaa1503e0,
-    0x97e86810, 0xaa1503e2, 0xaa1403e1, 0xaa1603e0, 0x941d1f59, 0xaa1503e0, 0x97e81f6f, 0xf944b677,
+    0xa9045bf5, 0x910003f5, 0xa90563f7, 0xf940da61, 0xf9400002, 0xf9000fe2, 0xd2800002, 0xf9425660,
+    0x945a99a7, 0xaa1303e0, 0x941335b6, 0xf940da60, 0x97eaf193, 0xaa0003f4, 0xf9439676, 0xaa1503e0,
+    0x97e86810, 0xaa1503e2, 0xaa1403e1, 0xaa1603e0, 0x941d1f59, 0xaa1503e0, 0x97e81f6f, 0xf944c677,
 };
 constexpr uint32_t kSaveSettingsMask[32] = {
     0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
-    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
-    0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff,
-    0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffc003ff,
+    0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffffffff, 0xffc003ff, 0xffffffff,
+    0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xfc000000, 0xffc003ff,
 };
 
 inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
@@ -658,12 +663,12 @@ inline int64_t scannedEngines = 0, g_engines = 0;       // how many were found, 
 
 struct Settings { uint8_t fixed = 9, tap = 9, arrange = 9; int32_t launch = -1, to = -1, arm = -1, bars = -1, metronome = -1; };
 
-inline bool readSettings(uint64_t engine, Settings& s)
+inline bool readSettings(uint64_t engine, const Layout& l, Settings& s)
 {
     auto get = [](uint64_t at, auto& v) { return at >= 0x10000 && vstPeek(&v, (const void*)(uintptr_t)at, sizeof v); };
-    const uint64_t seq = engine ? peek(engine + kEngineSequencer) : 0, all = seq ? peek(seq + kRecorder) : 0, head = all ? peek(all + kRecorderHead) : 0;
-    const uint64_t rec = head ? peek(head + kRecorderSettings) : 0, metro = seq ? peek(seq + kMetronome) : 0;
-    const uint64_t clip = engine ? peek(engine + kEngineNewClip) : 0, matrix = engine ? peek(engine + kEngineMatrix) : 0;
+    const uint64_t seq = engine ? peek(engine + l.sequencer) : 0, all = seq ? peek(seq + l.recorder) : 0, head = all ? peek(all + kRecorderHead) : 0;
+    const uint64_t rec = head ? peek(head + kRecorderSettings) : 0, metro = seq ? peek(seq + l.metronome) : 0;
+    const uint64_t clip = engine ? peek(engine + l.newClip) : 0, matrix = engine ? peek(engine + l.matrix) : 0;
     if (!rec || !metro || !clip || !matrix) return false;
     return get(rec + 603, s.fixed) && get(rec + 1636, s.launch) && get(rec + 780, s.to) && get(rec + 2452, s.arm)
         && get(clip + 104, s.bars) && get(matrix + 168, s.tap) && get(matrix + 344, s.arrange) && get(metro + 280, s.metronome)
@@ -675,7 +680,7 @@ inline bool readSettings(uint64_t engine, Settings& s)
 // MpcClipLanes is what clipMatrix.ClipIsPlaying and the others of the script API ask: a virtual function tells the state of
 // any slot, another one that of a row. Both only look it up. The API gives three of the twelve states away, and the
 // aperture has them all but is a window of 16 x 16 the MPC shows on its screen.
-constexpr uint64_t kEngineLanes = 0xdc8, kSlotState = 0x20, kRowState = 0x170;
+constexpr uint64_t kSlotState = 0x20, kRowState = 0x170;
 constexpr uint64_t kLanesColumns = 0x68, kLanesRecorder = 0x348, kLanesTracks = 0x370, kRecorderPlayers = 0x788;
 constexpr uint32_t kSlotCode[11] = {
     0xd503245f, 0xf9403404, 0xeb01009f, 0x54000089, 0xf9404804, 0xeb04005f, 0x54000063, 0x52800000,
@@ -690,11 +695,20 @@ constexpr uint32_t kRowCodeMask[8] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xfff
 
 inline uint64_t g_slotState = 0, g_rowState = 0;        // the functions that were checked
 
-inline uint64_t lanesOf(uint64_t engine)
+inline uint64_t lanesOf(uint64_t engine, const Layout& a)
 {
-    const uint64_t l = engine ? peek(engine + kEngineLanes) : 0, vt = l ? peek(l) : 0, ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
+    const uint64_t l = engine ? peek(engine + a.lanes) : 0, vt = l ? peek(l) : 0, ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
     char name[15] = {};
     return np && vstPeek(name, (const void*)(uintptr_t)np, sizeof name) && !memcmp(name, "12MpcClipLanes", 15) ? l : 0;
+}
+
+// the layout that fits this engine, nullptr = none
+inline const Layout* layoutOf(uint64_t engine)
+{
+    Settings s;
+    for (const Layout& l : kLayouts) if (lanesOf(engine, l)) return &l;
+    for (const Layout& l : kLayouts) if (readSettings(engine, l, s)) return &l;
+    return nullptr;
 }
 
 inline bool checked(uint64_t fn, uint64_t& known, const uint32_t* want, const uint32_t* mask, int n)
@@ -767,7 +781,8 @@ inline void clips(int cmd, int64_t col, int64_t row, int64_t* vals)
 {
     for (int i = 0; i < 5; ++i) vals[i] = 0;
     if (col < 0 || row < 0 || col > 4096 || row > 4096 || (pid_t)syscall(SYS_gettid) != getpid() || !engineThere()) return;
-    const uint64_t lanes = lanesOf(g_engine), vt = lanes ? peek(lanes) : 0;
+    const Layout* l = layoutOf(g_engine);
+    const uint64_t lanes = l ? lanesOf(g_engine, *l) : 0, vt = lanes ? peek(lanes) : 0;
     if (!vt) return;
     void* self = (void*)(uintptr_t)lanes;
     if (cmd == 19)
@@ -796,8 +811,7 @@ inline uint64_t theEngine(const std::vector<uint64_t>& found)
     uint64_t one = 0;
     for (const uint64_t e : found)
     {
-        Settings s;
-        if (!lanesOf(e) && !readSettings(e, s)) continue;       // an old copy of the pointer somewhere
+        if (!layoutOf(e)) continue;                     // an old copy of the pointer somewhere
         if (one && one != e) return 0;
         one = e;
     }
@@ -811,7 +825,8 @@ inline void settings(int cmd, int64_t* vals)
     vals[1] = 1; vals[2] = g_engines;
     if (!engineThere()) return;
     vals[1] = 2;
-    if (!readSettings(g_engine, s)) return;
+    const Layout* l = layoutOf(g_engine);
+    if (!l || !readSettings(g_engine, *l, s)) return;
     vals[1] = 3;
     const uint64_t fn = peek(peek(g_engine) + kEngineSave);
     if (!fn) return;
