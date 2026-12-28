@@ -318,8 +318,15 @@ The places are the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12. The plugin only r
 scripts, its slot counts from 0.
 
 **Windows of the MPC.** `engineMode.RequestModeChange(name)` takes the names of windows as well as those of modes: the function
-(0x306dc40 in 3.11.0.12) looks the name up in one table, 0x3081 to 0x3113 are windows. `Track Settings` and `Insert Effects List` are
-used, both show the selected track. `Insert Effect Parameter Edit` exists too, but which slot it shows is not known yet.
+(0x306dc40 in 3.11.0.12) looks the name up in one table, 0x3081 to 0x3113 are windows. `Track Settings` and `Clip Settings` are
+used. The windows of the insert effects are not opened this way, they would show the track or the effect they had last:
+
+- **The list** (`Insert Effects List`): `mpc.controlSurface.trackFx`, the button Track FX. Its handler (0x16f8890 in 3.11.0.12) puts the
+  selected track into the window first. It closes the list if it is open.
+- **One effect** (`Insert Effect Parameter Edit`): `Effects::open(Mixable&, slot, EngineMode&)`, what a tap on an insert in the mixer of the
+  MPC calls. 0x2e5b54c in 3.11.0.12, 0x2dc8e8c in 3.10.1.12, 0x2d80fec in 3.10.0.49. The plugin (cmd 23) searches it by its code, calls it
+  only on the main thread and only for a slot with an effect in it. `Mixable` is `Program+0x78`; `Effects` and `EngineMode` are the
+  objects of these classes the engine points to (`+0xaf0` and `+0x210` in 3.11.0.12), found by class. Without all three: the list.
 
 ## Do it again
 
@@ -361,4 +368,4 @@ The tests use stand-ins with the same class names and offsets: `tools/meterinser
 
 ## Not done
 
-- **Insert effects:** not looked at.
+- **Insert effects:** loading and removing them.

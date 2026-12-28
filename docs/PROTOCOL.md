@@ -144,7 +144,7 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 26 | audio input of an audio track: 0-13 stereo pairs, 16-43 single channels, hardware first, then USB. `in` in the picture: hardware and USB input channels, 0 = unknown |
 | 27 | Send To: 0 none, else the track + 1 |
 | 35 | insert effect: value = slot (0 = first) * 2 + 1 for on, + 0 for off |
-| 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings |
+| 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings, 2-9 the effect in slot 1-8 |
 | 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
 | 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `/api/templates` lists what is there). Works with a window open too |
@@ -173,7 +173,7 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | What | Meaning |
 | --- | --- |
 | 28 | "somebody looks at the clips", every second, with 1; channel = first row on the screen, value = how many. The columns are those of 1 |
-| 29 | one slot: channel = column, value = row + 256 * action. 0 launch (row 0: the arrangement of the track), 1 select, 2 create, 3 delete, 4 paste, 5 rename, 6 stop the track |
+| 29 | one slot: channel = column, value = row + 256 * action. 0 launch (row 0: the arrangement of the track), 1 select, 2 create, 3 delete, 4 paste, 5 rename, 6 stop the track, 7 select it and open `Clip Settings` on the MPC |
 | 30 | one row: channel = row, value = action + 16 * number. 0 launch, 1 insert (number 1 or 8), 3 insert and capture, 4 clear and 5 delete (number = the count of rows on the screen, else nothing happens), 6 paste (number = the row to copy), 7 stop all |
 | 31 | a setting: channel = its place in `set`, value; 7 metronome, 8 count-in, 9 launch quantization (as in `q`) |
 | 32 | tempo in 1/50 BPM |

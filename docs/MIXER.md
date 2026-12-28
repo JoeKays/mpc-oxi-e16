@@ -28,8 +28,10 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
   `-` and `+` step through it. It needs the OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no
   function for this, so the plugin uses the one behind the screen of the MPC. If a firmware is different, the line only
   shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
-- **Insert effects** are next to the meter, slot 1 on top. A tap switches one on or off; blue is on, dashed and struck through
-  is off, dark is empty. A long press or right click selects the track and opens its list of inserts on the MPC. The names need the
+- **Insert effects** are next to the meter, slot 1 on top. As on the MPC, a tap selects the track and opens that
+  effect on the MPC, a long press or right click switches it on or off. Blue is on, dashed and struck through is off, dark is empty.
+  `FX` below them (or a tap on an empty slot) opens the list of all inserts of the track. On submixes and returns only the long press
+  works. The names need the
   OXIE16 Meter plugin on the drive, but not on the track. Without your meter insert the channel has no meter.
 - **Rename or delete a track, or open its settings on the MPC:** right click on its head, on a tablet press it longer. You are
   asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. The heads

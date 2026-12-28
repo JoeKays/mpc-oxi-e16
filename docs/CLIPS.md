@@ -24,7 +24,8 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
   that track. `Stop all` is at the top right.
 - **Tap an empty slot** to stop the clip of that track, as on the MPC. On a track with record arm on, `Record launch` in the settings
   decides whether the tap records. **Tap it twice** to create a clip.
-- **Right click or a long press on a slot:** select, rename, copy, delete, stop the clips of the track. On an empty one: create, paste.
+- **Right click or a long press on a slot:** select, rename, copy, delete, stop the clips of the track. `Clip settings on the
+  MPC` selects the clip and opens that window on the MPC. On an empty one: create, paste.
 - **Right click or a long press on a row:** insert a row or 8, insert and capture what plays, copy, paste, clear, delete.
   `+ Row` adds one at the end. You are asked again before something is deleted or cleared.
 - **Tap the head of a track** to make it the active one, press it longer to rename or delete it. A red dot means record arm.

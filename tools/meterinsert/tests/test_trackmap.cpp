@@ -43,6 +43,9 @@ struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEf
 namespace juce { struct VSTPluginInstance { virtual ~VSTPluginInstance() {} char pad[0x160] = {}; const char* name = nullptr; }; }   // +0x168
 struct AkaiInsertEffect { virtual ~AkaiInsertEffect() {} char pad[0x1a0] = {}; const char** info = nullptr; };                       // +0x1a8
 struct DrumClipperInsertEffect { virtual ~DrumClipperInsertEffect() {} };
+struct Effects { virtual ~Effects() {} void* mixable = nullptr; int slot = -1; void* mode = nullptr; int n = 0; };
+struct EngineMode { virtual ~EngineMode() {} int x = 0; };
+static void openWindow(void* e, void* mixable, int slot, void* mode) { auto* f = (Effects*)e; f->mixable = mixable; f->slot = slot; f->mode = mode; ++f->n; }
 struct OtherEffect { virtual ~OtherEffect() {} };
 struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x150] = {}; struct Outputs { char pad[0x1c] = {}; int pairs = 15; }* outputs = new Outputs; char pad3[0x2b8] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
@@ -293,6 +296,18 @@ int main()
         list->slots[1] = nullptr; if (!is(1, 4, "") || !is(4, 4, "") || !is(-1, 4, "")) { printf("an empty insert: %llx\n", (long long)v[0]); return 1; }
         akai->info = (const char**)0x4242424242; fx(1, akai); if (!is(1, 0x204, "")) { printf("a broken name\n"); return 1; }
         call(dp, v, 22, 0, a + 1, b); if (v[0]) { printf("inserts of another track\n"); return 1; }
+        // cmd 23: the window of one effect
+        call(-1, v, 23); if (v[0] || v[1]) { printf("window without the function\n"); return 1; }
+        trackmap::g_open = (uint64_t)(uintptr_t)&openWindow; static Effects* volatile effects; effects = new Effects; static EngineMode* volatile mode; mode = new EngineMode;
+        call(-1, v, 23); if (v[0] || !v[1] || v[2]) { printf("window without the objects\n"); return 1; }
+        trackmap::g_engine = (uint64_t)(uintptr_t)(MpcEngine*)engine; engine->at.put(0x700 - 8, (Effects*)effects); engine->at.put(0x720 - 8, (Effects*)effects); engine->at.put(0x210 - 8, (EngineMode*)mode);
+        call(-1, v, 23); if (v[0] != 1 || effects->n) { printf("window: %lld %lld %lld\n", (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
+        call(dp, v, 23, 2, a, b); if (v[0] != 1 || effects->n != 1 || effects->slot != 2 || effects->mode != mode || effects->mixable != (char*)drum->x->owner + 0x78) { printf("window of an effect\n"); return 1; }
+        list->slots[1] = nullptr; call(dp, v, 23, 1, a, b); if (v[0] != -2) { printf("window of nothing\n"); return 1; }
+        call(dp, v, 23, 2, a, b + 1); if (v[0] != -2) { printf("window of another track\n"); return 1; } call(99, v, 23, 2, a, b); if (v[0] != -2 || effects->n != 1) { printf("window of no track\n"); return 1; }
+        std::thread([&] { call(dp, v, 23, 2, a, b); }).join(); if (v[0] != -1) { printf("window on another thread\n"); return 1; }
+        engine->at.put(0x720 - 8, new Effects); call(dp, v, 23, 2, a, b); if (v[0] || effects->n != 1) { printf("two of them\n"); return 1; }
+        engine->at.put<uint64_t>(0x700 - 8, 0); engine->at.put<uint64_t>(0x720 - 8, 0);
         call(99, v, 22, 0, a, b); if (v[0]) { printf("inserts of no track\n"); return 1; }
         call(0, v, 17);
     }

@@ -53,6 +53,9 @@
 // Lua: oxie16_meter_vst(22, page, slot, nameHash1, nameHash2) -> (state, n0, n1, n2, n3): insert effect `slot` (0 = first) of the
 //   track of that page, read-only. state: number of slots | on << 8 | filled << 9, 0 = not known or another track; n = its name,
 //   32 bytes with zeros at the end. An effect of an unknown class is filled and has no name.
+// Lua: oxie16_meter_vst(23, page, slot, nameHash1, nameHash2) -> (status, code, effects, mode, 0): the MPC opens the window of that
+//   effect. status 1 done, 0 not in this firmware (then the next three say what was found), -1 not the main thread, -2 another track
+//   or an empty slot. page -1 only asks
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -910,6 +913,9 @@ inline void setQuantise(int64_t to, int64_t* vals)
     vals[0] = 1;
 }
 
+inline uint64_t scannedOpen = 0, g_open = 0;            // the function that opens the window of an effect, 0 = not found
+inline uint64_t findOpenEffect();
+
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
     readRegions();
@@ -919,7 +925,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
     scannedEngines = (int64_t)engines.size();
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
-    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); scannedQuantise = findQuantiseSetter(); }
+    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); scannedQuantise = findQuantiseSetter(); scannedOpen = findOpenEffect(); }
     if (g_hardware < 0)
     {
         char code[16] = {};
@@ -1071,7 +1077,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_routes.swap(scannedRoutes);
         g_usb = scannedUsb;
         g_monitor = scannedMonitor;
-        g_send = scannedSend; g_quantise = scannedQuantise;
+        g_send = scannedSend; g_quantise = scannedQuantise; g_open = scannedOpen;
         g_engine = scannedEngine;
         g_engines = scannedEngines;
         routeState.store(0);
@@ -1237,6 +1243,87 @@ inline void readInsert(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* 
     memcpy(vals + 1, out, 32);
 }
 
+// ---- the window of one effect --------------------------------------------------------------------------
+// Effects::open(Mixable&, slot, EngineMode&): what a tap on an insert in the mixer of the MPC calls (3.11.0.12: 0x2e5b54c, 3.10.1.12:
+// 0x2dc8e8c, 3.10.0.49: 0x2d80fec). It is not virtual, so it is searched by its code, which has to be there exactly once.
+// Both objects hang in the engine and are recognised by their class, wherever a firmware puts them.
+constexpr uint64_t kMixable = 0x78;                     // this base of a Program is what the function wants
+constexpr uint32_t kOpenEffect[46] = {
+    0xd503233f, 0xd10243ff, 0x90029244, 0xf9442c84, 0xa9057bfd, 0x910143fd, 0x3941e005, 0xa90653f3,
+    0xaa0003f3, 0xf9400080, 0xf90027e0, 0xd2800000, 0x360001a5, 0x90029240, 0xf9442c00, 0xf94027e2,
+    0xf9400001, 0xeb010042, 0xd2800001, 0x540039a1, 0xa9457bfd, 0xa94653f3, 0x910243ff, 0xd50323bf,
+    0xd65f03c0, 0xa9075bf5, 0xaa0103f6, 0x52800021, 0xa90863f7, 0xaa0303f5, 0x2a0203f7, 0xf944dec0,
+    0x3901e261, 0x2a0203e1, 0x97f754d7, 0xaa0003f4, 0xf9401a60, 0xb4000080, 0x97d5509f, 0xeb00029f,
+    0x540016e0, 0xaa1503e0, 0x52861f42, 0x52800001, 0x97b6b5e9, 0x910063f8,
+};
+constexpr uint32_t kOpenEffectMask[46] = {
+    0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff,
+};
+
+
+inline uint64_t findOpenEffect()                        // after readRegions()
+{
+    uint64_t hit = 0;
+#if defined(__aarch64__)
+    char exe[160] = {};
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) <= 0) return 0;
+    std::vector<unsigned char> buf(kChunk);
+    int n = 0;
+    for (const Region& r : regions())
+        if (r.readable && !strcmp(r.name, exe))
+            chunks(r, buf.data(), sizeof kOpenEffect - 4, [&](uint64_t base, const unsigned char* b, size_t size)
+            {
+                for (size_t o = 0; o + sizeof kOpenEffect <= size; o += 4)
+                {
+                    uint32_t v[46];
+                    memcpy(v, b + o, 8);
+                    if (v[0] != kOpenEffect[0] || v[1] != kOpenEffect[1]) continue;
+                    memcpy(v, b + o, sizeof v);
+                    if (looksLike(v, kOpenEffect, kOpenEffectMask, 46)) { hit = base + o; ++n; }
+                }
+            });
+    if (n != 1) hit = 0;
+#endif
+    return hit;
+}
+
+// the one object of this class the engine points to, 0 = none or several
+inline uint64_t inEngine(const char* mangled)
+{
+    uint64_t found = 0;
+    for (uint64_t o = 8; g_engine && o < 0x1800; o += 8)
+    {
+        const uint64_t p = peek(g_engine + o);
+        if (p < 0x10000 || (p & 7) || p == found || !isClass(p, mangled)) continue;
+        if (found) return 0;
+        found = p;
+    }
+    return found;
+}
+
+// 1 done or possible (page -1), 0 not in this firmware, -1 wrong thread, -2 another track or no effect there
+inline void openEffect(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* vals)
+{
+    int64_t now[5] = {};
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
+    const uint64_t effects = g_open ? inEngine("7Effects") : 0, mode = effects ? inEngine("10EngineMode") : 0;
+    vals[1] = g_open != 0; vals[2] = effects != 0; vals[3] = mode != 0;
+    if (!mode) return;
+    if (page < 0) { vals[0] = 1; return; }
+    readInsert(page, slot, h1, h2, now);
+    vals[0] = -2;
+    if (!(now[0] & 1 << 9)) return;
+    const uint64_t prog = programOf(g_routes[page].track);
+    vals[0] = 1;
+    ((void (*)(void*, void*, int, void*))(uintptr_t)g_open)((void*)(uintptr_t)effects, (void*)(uintptr_t)(prog + kMixable), (int)slot, (void*)(uintptr_t)mode);
+}
+
 // vals: rows, id, hash1, hash2, valid
 inline void read(int page, int64_t* vals)
 {
@@ -1300,12 +1387,13 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 22 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd == 22)
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 23 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd > 21)
     {
         int64_t slot = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &slot) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        trackmap::readInsert((int)page, slot, h1, h2, vals);
+        if (cmd == 23) trackmap::openEffect((int)page, slot, h1, h2, vals);
+        else trackmap::readInsert((int)page, slot, h1, h2, vals);
     }
     else if (cmd == 21) trackmap::setQuantise(page, vals);
     else if (cmd > 18)

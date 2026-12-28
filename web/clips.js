@@ -4,7 +4,7 @@
   'use strict';
   const Live = window.Live, $ = (id) => document.getElementById(id);
   const OP = { window: 28, clip: 29, row: 30, set: 31, tempo: 32, sum: 33, from: 34, text: 22, textEnd: 24 };
-  const CLIP = { launch: 0, select: 1, create: 2, remove: 3, paste: 4, rename: 5, stop: 6 };
+  const CLIP = { launch: 0, select: 1, create: 2, remove: 3, paste: 4, rename: 5, stop: 6, window: 7 };
   const ROW = { launch: 0, insert: 1, capture: 3, clear: 4, remove: 5, paste: 6, stopAll: 7 };
   const WORD = { 6: 'PREPARE', 7: 'RECORD', 8: 'EXIT', 9: 'PREPARE', 10: 'OVERDUB', 11: 'EXIT' };   // the words of the MPC
   const TELL = ['no slot', 'empty', 'stopped', 'prepared to play', 'playing', 'prepared to stop', 'prepared to record', 'recording', 'exiting recording', 'prepared to overdub', 'overdubbing', 'exiting recording'];
@@ -179,7 +179,7 @@
     if (!r) { open(title, [['Launch the arrangement of this track', () => send('launch', id, 0)], ['Stop the clips of this track', () => send('stop', id, 0)]]); return; }
     const from = copied && copied[2];
     if (x.st < 2) open(title, [['Create clip', () => send('create', id, r)], [from ? `Paste "${from}"` : 'Paste', () => { Live.mix(OP.from, copied[0], copied[1]); send('paste', id, r); }, '', !copied], ['Select', () => send('select', id, r)], ['Stop the clips of this track', () => send('stop', id, r)]]);
-    else open(name ? `${title}: ${name}` : title, [['Select', () => send('select', id, r)], ['Rename...', (d) => rename(d, id, r, name)], ['Copy', () => { copied = [id, r, name || label(r)]; }], ['Stop the clips of this track', () => send('stop', id, r)],
+    else open(name ? `${title}: ${name}` : title, [['Select', () => send('select', id, r)], ['Rename...', (d) => rename(d, id, r, name)], ['Clip settings on the MPC', () => send('window', id, r)], ['Copy', () => { copied = [id, r, name || label(r)]; }], ['Stop the clips of this track', () => send('stop', id, r)],
       ['Delete', (d) => { ask2(d, `Delete the clip ${name || label(r)}?`, 'It is removed from the project on the MPC.', 'Delete', () => { Live.mix(OP.sum, id, M.sum(name)); send('remove', id, r); }); return true; }, 'danger']]);
   }
 

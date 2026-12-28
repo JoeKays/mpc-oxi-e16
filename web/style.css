@@ -121,7 +121,7 @@ input[type=range]{padding:0}
 #mx-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a5055 #0b0c0d}
 #mx-strips{display:flex;gap:2px;width:max-content;height:100%;position:relative}
 .wait #mx-scroll{opacity:.5}
-#mixer{--sw:clamp(104px,7.6vw,120px)}
+#mixer{--sw:clamp(88px,6.5vw,102px)}
 .strip{flex:0 0 var(--sw);min-width:0;height:100%;min-height:364px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
 .here .mx-head{animation:mx-here 1.2s ease-out}
 @keyframes mx-here{0%,40%{box-shadow:inset 0 0 0 2px #fff}}
@@ -171,8 +171,8 @@ input[type=range]{padding:0}
 #mixer .mx-keys .mx-stem.on{color:#ff5a73}
 #mixer .mx-keys .mx-stem.rec{background:#e5173f;color:#fff}
 #mixer .mx-keys.bus .mx-stem{grid-column:1/3}
-#mixer .mx-keys .mx-mon{grid-area:3/1;height:22px;font-size:10px;color:#a3abb2;display:flex;align-items:center;justify-content:center;gap:4px}
-.mx-mon::before{content:'';width:7px;height:10px;background:currentColor;clip-path:polygon(0 30%,40% 30%,100% 0,100% 100%,40% 70%,0 70%)}
+#mixer .mx-keys .mx-mon{grid-area:3/1;height:22px;font-size:10px;color:#a3abb2;display:flex;align-items:center;justify-content:center;gap:2px}
+.mx-mon::before{content:'';flex:none;width:6px;height:10px;background:currentColor;clip-path:polygon(0 30%,40% 30%,100% 0,100% 100%,40% 70%,0 70%)}
 #mixer .mx-keys .mx-mon.on{color:#7cc4ff}
 #mixer .mx-stem:disabled{opacity:1;cursor:default}
 #mixer .mx-auto.a1{color:#6fe08a}
@@ -201,6 +201,8 @@ input[type=range]{padding:0}
 /* insert effects: one below the other, the names from bottom to top like on a cable */
 .mx-ins{flex:0 0 26px;display:flex;flex-direction:column;gap:2px;padding:4px 3px 4px 0;touch-action:pan-x}
 #mixer .mx-ins button{flex:1 1 0;min-height:0;width:100%;padding:0;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:4px;background:#121416;color:#7d858c;font-size:10px;font-weight:400;-webkit-touch-callout:none}
+.mx-slots{display:contents}
+#mixer .mx-ins .all{flex:0 0 24px;background:#1b1d20;color:#e8ebee}
 .mx-ins span{writing-mode:vertical-rl;transform:rotate(180deg);max-height:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.1}
 #mixer .mx-ins .on{background:#17324a;border-color:#2f6da3;color:#d5ecff}
 #mixer .mx-ins .off{border-style:dashed;text-decoration:line-through}

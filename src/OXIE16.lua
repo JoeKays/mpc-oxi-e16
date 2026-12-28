@@ -3414,13 +3414,39 @@ do
     X.inserts(id)
   end
   -- A window on the MPC for one track. RequestModeChange takes the names of windows too, not only those of modes.
-  local WINDOWS = { [0] = "Insert Effects List", "Track Settings" }
-  function X.window(id, x)
-    local c = X.ch[id]
-    if not c or not WINDOWS[x] then return end
+  function X.mode(name)
+    local ok, why = pcall(function() return mpc.engineMode.RequestModeChange(name) end)
+    log("mixer: window " .. name .. " " .. tostring(ok) .. " " .. tostring(why))
+    if not ok then X.tell("The MPC did not open the window.") end
+  end
+  -- The list of inserts: RequestModeChange would show it for the track it had last. The button Track FX takes the selected one.
+  function X.effects()
+    local ok, why = pcall(function() mpc.controlSurface.trackFx.Press() end)
+    pcall(function() mpc.controlSurface.trackFx.Release() end)
+    log("mixer: Track FX " .. tostring(ok) .. " " .. tostring(why))
+    if not ok then X.tell("The MPC did not open the window.") end
+  end
+  function X.effect(id, slot)                              -- the window of one effect, with the plugin (cmd 23), else the list
+    local o, c, r = X.o, X.ch[id], nil
+    local page = c and c.key and o.page[c.key]
+    if o.fn and not o.off and page and page >= 0 then
+      local a, b = c.key:match("^(%-?%d+):(%-?%d+)$")
+      local ok, t = pcall(function() return { o.fn(23, page, slot, math.tointeger(a), math.tointeger(b)) } end)
+      r = ok and #t == 5 and t or nil
+    end
+    log("mixer: window of insert " .. (slot + 1) .. ": " .. (r and table.concat(r, " ") or "no answer of the plugin"))
+    if r and r[1] == 1 then return end
+    if r and r[1] == -2 then X.tell("There is no effect in insert " .. (slot + 1) .. ".") return end
+    X.effects()
+  end
+  function X.open(id, go)                                  -- selects the track, then go()
     if popupOpen() then X.tell("Close the window on the MPC first.") return end
-    if X.current() ~= id then callm(mpc.tracks, "SetCurrentTrack", c.raw) end
-    X.jump = { id = id, name = WINDOWS[x], at = tick + 5, stop = tick + 50 }
+    if X.current() ~= id then callm(mpc.tracks, "SetCurrentTrack", X.ch[id].raw) end
+    X.jump = { id = id, go = go, at = tick + 5, stop = tick + 50 }
+  end
+  function X.window(id, x)                                 -- 0 list of inserts, 1 track settings, 2-9 the effect in slot 1-8
+    if not X.ch[id] or x > 9 then return end
+    X.open(id, function() if x == 0 then X.effects() elseif x == 1 then X.mode("Track Settings") else X.effect(id, x - 2) end end)
   end
   function X.jumped()                                      -- once the track is the selected one
     local j = X.jump
@@ -3430,9 +3456,7 @@ do
       return
     end
     X.jump = nil
-    local ok, why = pcall(function() return mpc.engineMode.RequestModeChange(j.name) end)
-    log("mixer: window " .. j.name .. " " .. tostring(ok) .. " " .. tostring(why))
-    if not ok then X.tell("The MPC did not open the window.") end
+    j.go()
   end
   local function look(id, all)                             -- read one channel; false = there is none
     local o = strip(id)
@@ -3840,6 +3864,13 @@ do
     elseif r == 0 then return
     elseif a == 2 then
       if not cm("HasClip", c, r) then go("CreateClip", c, r) end
+    elseif a == 7 then                                     -- the window Clip Settings of the MPC
+      if not cm("HasClip", c, r) then return end
+      go("SelectClip", c, r)
+      X.open(c, function()
+        if int(cm("GetSelectedClipColumn")) ~= c or int(cm("GetSelectedClipRow")) ~= r then tell("The MPC did not select the clip.") return end
+        X.mode("Clip Settings")
+      end)
     elseif a == 4 then
       local f = K.from
       if not f or not cm("HasClip", f[1], f[2]) then tell("The copied clip is gone.") return end

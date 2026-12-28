@@ -376,6 +376,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
+  local opened, noWin = {}, nil
   local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
@@ -396,6 +397,8 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
         if to == "" then return #routes, 1, 0, 0, 1 end
         local a, b = sums(to); return #routes, 2, a, b, 1
       end
+      if cmd == 23 and noWin then return 0, 0, 0, 0, 0 end
+      if cmd == 23 then local r = routes[page + 1]; local f = r and sums(r[1]) == h1 and fxs[r[1]]; if not f or not f[x + 1] then return -2, 0, 0, 0, 0 end opened[#opened + 1] = r[1] .. "/" .. x return 1, 1, 1, 1, 0 end
       if cmd == 22 then
         local r = routes[page + 1]
         if not (fxs and r and fxs[r[1]] and sums(r[1]) == h1 and select(2, sums(r[1])) == h2) then return 0, 0, 0, 0, 0 end
@@ -553,10 +556,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       go(8, { 35, 0, 16 }, { 35, 60, 1 }); H.eq(#set, 2, "nonsense does nothing"); go(8, { 35, 2, 1 }); H.eq(pic.mix.say[2], "The MPC could not switch insert 1 of Track 3.")
       local win, mode, cur = {}, E.engineMode.RequestModeChange, E.tracks.currentTrack.Index
       E.engineMode.RequestModeChange = function(n) win[#win + 1] = cur.value .. n end
-      go(20, { 36, 1, 1 }); H.eq(table.concat(win, "|"), "1Track Settings", "the track is selected first"); go(20, { 36, 0, 0 }); H.eq(win[2], "0Insert Effects List")
-      go(20, { 36, 130, 0 }, { 36, 0, 2 }); H.eq(#win, 2, "tracks only")
+      go(20, { 36, 1, 1 }); H.eq(table.concat(win, "|"), "1Track Settings", "the track is selected first"); opened = {}; E.controlSurface.trackFx = { Press = function() win[#win + 1] = cur.value .. "FX" end, Release = function() win[#win] = win[#win] .. "." end }
+      go(20, { 36, 0, 0 }); H.eq(win[2], "0FX.", "the list: the button, for the selected track")
+      go(20, { 36, 1, 3 }); H.eq(table.concat(opened, "|") .. cur.value, "Track 2/11", "one effect, the track is selected"); H.eq(#win, 2)
+      go(20, { 36, 1, 4 }); H.eq(#opened + #win, 3); H.eq(pic.mix.say[2], "There is no effect in insert 3.")
+      noWin = true; go(20, { 36, 1, 2 }); H.eq(win[3], "1FX.", "a firmware without it: the list"); noWin = nil; win[3] = nil
+      go(20, { 36, 130, 0 }, { 36, 0, 10 }); H.eq(#win + #opened, 3, "tracks only")
       E.engineMode.CurrentPopup.value = "Rename"; go(20, { 36, 1, 0 }); H.eq(#win, 2, "not over another window"); H.eq(pic.mix.say[2], "Close the window on the MPC first."); E.engineMode.CurrentPopup.value = nil
-      local select = E.tracks.SetCurrentTrack; E.tracks.SetCurrentTrack = function() end; go(40, { 36, 1, 0 }); go(30); H.eq(#win, 2, "never for another track"); H.eq(pic.mix.say[2], "The MPC did not select the track."); E.tracks.SetCurrentTrack = select
+      local select = E.tracks.SetCurrentTrack; E.tracks.SetCurrentTrack = function() end; go(40, { 36, 0, 0 }); go(30); H.eq(#win, 2, "never for another track"); H.eq(pic.mix.say[2], "The MPC did not select the track."); E.tracks.SetCurrentTrack = select
       E.engineMode.RequestModeChange, fxs, cur.value = mode, nil, 2; run(400); H.eq(ins(0), 0)
       wrote = nil
       go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); go(8, { 25, 0, 100 }, { 25, 1, 105 }); H.eq(wrote, nil, "only what there is")
@@ -698,6 +705,16 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     local function last() local x = log[#log]; return x end
     run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks")
     go(100); go(100); go(100)
+    do                                                             -- the window Clip Settings, only for the clip that was meant
+      local win, was, pick = {}, E.engineMode.RequestModeChange, E.clipMatrix.SelectClip
+      E.tracks.SetCurrentTrack = function(n) E.tracks.currentTrack.Index.value = type(n) == "string" and tonumber(n:match("%d+")) - 1 or n end
+      E.engineMode.RequestModeChange = function(n) win[#win + 1] = sel[1] .. "/" .. sel[2] .. n end
+      go(20, { 29, 0, 7 * 256 }); go(20, { 29, 2, 7 * 256 + 2 }); H.eq(#win, 0, "no clip, no window")
+      go(20, { 29, 2, 7 * 256 + 3 }); H.eq(table.concat(win), "2/3Clip Settings")
+      E.clipMatrix.SelectClip = function() end; go(20, { 29, 2, 7 * 256 + 1 }); H.eq(#win, 1, "never for another clip"); H.eq(pic.mix.say[2], "The MPC did not select the clip.")
+      E.clipMatrix.SelectClip, E.engineMode.RequestModeChange = pick, was; sel = { 0, 1 }; go(100)
+      for i = #log, 1, -1 do log[i] = nil end
+    end
     local k = pic.mix.clip
     H.eq(k.w .. "x" .. k.h .. " " .. #k.s .. " " .. #k.r, "24x21 504 21", kind .. ": every slot"); H.eq(k.rows, 21)
     H.eq(slot(2, 1), 2, kind .. ": stopped"); H.eq(slot(2, 3), 4, "playing"); H.eq(slot(20, 18), 7, "recording, far away"); H.eq(slot(2, 2), 1, "empty"); H.eq(slot(0, 0), 4, "the arrangement")

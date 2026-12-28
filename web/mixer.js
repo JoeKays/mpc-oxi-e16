@@ -112,7 +112,8 @@
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
     const fader = h('div', { className: 'mx-fader' }, s.lane);
     s.vol = h('div', { className: 'mx-vol' });
-    s.ins = h('div', { className: 'mx-ins', hidden: true }); s.fx = null; s.fxSig = '';
+    s.ins = h('div', { className: 'mx-slots' }); s.insBox = h('div', { className: 'mx-ins', hidden: true }, s.ins); s.fx = null; s.fxSig = '';
+    if (id < 128) { const b = h('button', { type: 'button', className: 'all', title: 'Open all inserts of this track on the MPC' }, 'FX'); b.addEventListener('click', () => { choose(s); Live.mix(OP.mpc, id, 0); }); s.insBox.append(b); }
     const sends = h('div', { className: 'mx-sends' });
     control(s, 'volume', fader, { vertical: true, size: () => s.lane.clientHeight || 200 });
     control(s, 'pan', pan, { size: () => pan.clientWidth || 80, home: 8192 });
@@ -125,7 +126,7 @@
     s.toList.addEventListener('change', () => { const x = +s.toList.value; s.toList.blur(); go(x); });
     s.toStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous output' : 'Next output' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.toAll[s.toAll.indexOf(s.out) + n]; if (x) go(x); }); return b; });
     s.toBox = h('div', { className: 'steps', hidden: true }, s.toStep[0], s.toList, s.toStep[1]); s.to.append(s.toText, s.toBox);
-    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, h('div', { className: 'mx-mid' }, fader, s.ins), s.vol, s.to);
+    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, h('div', { className: 'mx-mid' }, fader, s.insBox), s.vol, s.to);
     return s;
   }
   function choose(s) {
@@ -168,28 +169,28 @@
     d.showModal();
     if (typing) { box.focus(); box.select(); } else save.focus();
   }
-  // The insert effects next to the meter: a tap switches one on or off, a long press or right click opens the list on the MPC.
+  // The insert effects next to the meter: as on the MPC a tap opens the effect there, a long press or right click switches it on or off. FX below them opens the list.
   function inserts(s) {
     const sig = JSON.stringify(s.fx);
     if (sig === s.fxSig) return;
-    s.fxSig = sig; s.ins.hidden = !s.fx;
+    s.fxSig = sig; s.insBox.hidden = !s.fx;
     if (!s.fx) return;
     while (s.ins.children.length > s.fx.length) s.ins.lastChild.remove();
     while (s.ins.children.length < s.fx.length) {
       const n = s.ins.children.length, b = h('button', { type: 'button' }, h('span', {}));
-      hold(s, b, () => { if (s.id < 128) { choose(s); Live.mix(OP.mpc, s.id, 0); } });
-      b.addEventListener('click', () => {
-        const x = s.fx[n];
+      hold(s, b, () => {
+        const x = s.fx && s.fx[n];
         if (!x) return;
         s.fx = s.fx.map((o, i) => (i === n ? [o[0], !o[1]] : o)); s.until.fx = performance.now() + 1200;
         inserts(s); Live.mix(OP.insert, s.id, n * 2 + (x[1] ? 0 : 1));
       });
+      b.addEventListener('click', () => { if (s.id < 128) { choose(s); Live.mix(OP.mpc, s.id, s.fx && s.fx[n] ? n + 2 : 0); } });
       s.ins.append(b);
     }
     s.fx.forEach((x, n) => {
       const b = s.ins.children[n], name = x ? x[0] || 'Effect' : '';
       b.firstChild.textContent = name; b.className = x ? (x[1] ? 'on' : 'off') : '';
-      b.title = `Insert ${n + 1}: ` + (x ? `${name}, ${x[1] ? 'on' : 'off'}. Tap: on or off.` : 'empty.') + (s.id < 128 ? ' Long press or right click: open the inserts on the MPC' : '');
+      b.title = `Insert ${n + 1}: ` + (x ? `${name}, ${x[1] ? 'on' : 'off'}.` : 'empty.') + (s.id < 128 ? ` Tap: open ${x ? 'it' : 'the inserts'} on the MPC.` : '') + (x ? ' Long press or right click: on or off.' : '');
       b.setAttribute('aria-label', `${s.title}, insert ${n + 1}: ${name || 'empty'}`);
       if (x) b.setAttribute('aria-pressed', String(x[1])); else b.removeAttribute('aria-pressed');
     });
