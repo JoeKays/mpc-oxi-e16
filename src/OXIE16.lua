@@ -3377,6 +3377,63 @@ do
       end
     end
   end
+  -- The insert effects of the channels on the screen, one channel a time: c.ins = per slot 0 empty, else the place of its name in
+  -- X.fx, negative = off. The names come from the meter plugin (oxie16_trackmap.h, cmd 22), no script function has them.
+  X.fx, X.fxAt = {}, {}
+  function X.inserts(id)
+    local o, c = X.o, X.ch[id]
+    local page = c and c.key and o.page[c.key]
+    if o.noIns or o.off or not o.fn or not page or page < 0 then return end
+    local a, b = c.key:match("^(%-?%d+):(%-?%d+)$")
+    local ins, slot, n = {}, 0, 1
+    while slot < n do
+      local ok, r = pcall(function() return { o.fn(22, page, slot, math.tointeger(a), math.tointeger(b)) } end)
+      if not ok or #r ~= 5 then o.noIns = true log("mixer: the meter plugin does not know the inserts (older version?)") return end
+      n = math.min(r[1] & 0xFF, 8)
+      if n == 0 then c.ins = nil return end
+      local x = 0
+      if r[1] & 0x200 ~= 0 then
+        local s = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+        if #s > 31 then s = s:gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+        s = trim(s)
+        x = X.fxAt[s]
+        if not x then x = #X.fx + 1; X.fx[x], X.fxAt[s] = str(s), x end
+        if r[1] & 0x100 == 0 then x = -x end
+      end
+      slot = slot + 1
+      ins[slot] = x
+    end
+    c.ins = "[" .. table.concat(ins, ",") .. "]"
+  end
+  function X.insert(id, slot, on)                          -- an insert on or off, with the function of the scripts
+    local c = X.ch[id]
+    if not c then return end
+    local ok, why = pcall(function() return mpc.tracks.SetInsertEnabled(c.raw, slot, on) end)
+    log("mixer: insert " .. (slot + 1) .. " of " .. c.name .. (on and " on " or " off ") .. tostring(ok) .. " " .. tostring(why))
+    if not ok then X.tell("The MPC could not switch insert " .. (slot + 1) .. " of " .. c.name .. ".") end
+    X.inserts(id)
+  end
+  -- A window on the MPC for one track. RequestModeChange takes the names of windows too, not only those of modes.
+  local WINDOWS = { [0] = "Insert Effects List", "Track Settings" }
+  function X.window(id, x)
+    local c = X.ch[id]
+    if not c or not WINDOWS[x] then return end
+    if popupOpen() then X.tell("Close the window on the MPC first.") return end
+    if X.current() ~= id then callm(mpc.tracks, "SetCurrentTrack", c.raw) end
+    X.jump = { id = id, name = WINDOWS[x], at = tick + 5, stop = tick + 50 }
+  end
+  function X.jumped()                                      -- once the track is the selected one
+    local j = X.jump
+    if tick < j.at then return end
+    if X.current() ~= j.id then
+      if tick >= j.stop then X.jump = nil; X.tell("The MPC did not select the track.") end
+      return
+    end
+    X.jump = nil
+    local ok, why = pcall(function() return mpc.engineMode.RequestModeChange(j.name) end)
+    log("mixer: window " .. j.name .. " " .. tostring(ok) .. " " .. tostring(why))
+    if not ok then X.tell("The MPC did not open the window.") end
+  end
   local function look(id, all)                             -- read one channel; false = there is none
     local o = strip(id)
     local raw = o and get(o, "Name")
@@ -3865,7 +3922,10 @@ do
     elseif op == 33 then K.sum = x
     elseif op == 34 then K.from = { id, x } end
   end
-  function X.run() if X.made and tick >= X.made.at then made() end end   -- always, an encoder can start it too
+  function X.run()                                         -- always, an encoder can start it too
+    if X.made and tick >= X.made.at then made() end
+    if X.jump then X.jumped() end
+  end
   function S.newTrack(kind)
     for k, x in ipairs(KINDS) do if x[1] == kind then X.template(k) end end
   end
@@ -3890,6 +3950,10 @@ do
     end
     local o = sorted()
     if #o == 0 then return end
+    if tick % 4 == 0 then
+      X.fxNear = ((X.fxNear or 0) + 1) % math.max(1, X.count)
+      if o[X.first + X.fxNear] then X.inserts(o[X.first + X.fxNear]) end
+    end
     for _ = 1, 2 do
       X.near = (X.near + 1) % math.max(1, X.count)
       local id = o[X.first + X.near]
@@ -3919,6 +3983,13 @@ do
       elseif x == 6 then S.recToggle()
       elseif x >= 7 then X.template(x - 7) end
       X.playing()
+      return
+    end
+    if op == 35 then
+      if x < 16 then X.insert(id, x >> 1, x & 1 == 1) end
+      return
+    elseif op == 36 then
+      if id < 128 then X.window(id, x) end
       return
     end
     if op > 27 then return K.op(op, id, x) end
@@ -3979,7 +4050,7 @@ do
     look(id, op > 11)
   end
   function X.json()                                        -- u = the meters, left and right, two hex digits each, -60..0 dBFS after the fader
-    local ch, u, st = {}, {}, {}
+    local ch, u, st, ins = {}, {}, {}, {}
     local function hex(lv) return lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--" end
     for i, id in ipairs(sorted()) do
       local c = X.ch[id]
@@ -3991,14 +4062,14 @@ do
         l, r = l * g * (r and math.min(1, 2 - 2 * pan) or 1), r and r * g * math.min(1, 2 * pan)
       end
       local sw = TVU.stem and TVU.stem[id]
-      ch[i], u[i], st[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-"
+      ch[i], u[i], st[i], ins[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-", c.ins or "0"
     end
     return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],'
-      .. '"out":%d,"in":[%d,%d],"mono":%d%s}',
+      .. '"out":%d,"in":[%d,%d],"mono":%d,"fx":[%s],"ins":[%s]%s}',
       tostring(X.pop == true), tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true),
       X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
       S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""),
-      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs, K.json())
+      X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs, table.concat(X.fx, ","), table.concat(ins, ","), K.json())
   end
   function W.json()
     local cells, qs = {}, {}

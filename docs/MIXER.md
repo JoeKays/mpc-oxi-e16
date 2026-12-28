@@ -8,7 +8,7 @@ in a browser in the same network, or press `Mixer` in the editor. It works witho
 
 The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
 
-Every channel shows everything at once: mute, solo, record arm, automation, MIDI monitor and routing, sends 1-4, pan, fader and meters.
+Every channel shows everything at once: mute, solo, automation, record arm, monitor, MIDI routing, sends 1-4, pan, fader, meters and insert effects.
 
 - **Faders and sends:** drag up or down, with several fingers at once. A touch alone changes nothing, the fader starts
   from where it is. With a mouse the wheel works too, and dragging with Shift is finer.
@@ -28,8 +28,12 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
   `-` and `+` step through it. It needs the OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no
   function for this, so the plugin uses the one behind the screen of the MPC. If a firmware is different, the line only
   shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
-- **Rename or delete a track:** right click on its head, on a tablet press it longer. You are asked again before it is
-  deleted.
+- **Insert effects** are next to the meter, slot 1 on top. A tap switches one on or off; blue is on, dashed and struck through
+  is off, dark is empty. A long press or right click selects the track and opens its list of inserts on the MPC. The names need the
+  OXIE16 Meter plugin on the drive, but not on the track. Without your meter insert the channel has no meter.
+- **Rename or delete a track, or open its settings on the MPC:** right click on its head, on a tablet press it longer. You are
+  asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. The heads
+  of the clip matrix have the same menu.
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Follow:** the page scrolls to the track that is selected on the MPC.
@@ -41,9 +45,11 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - **Audio in** (audio tracks): the input the track records from, by list or with `-` and `+`: first the stereo pairs, then
   the single channels, `none` are those your MPC does not have. It works like the output, on the MPC Live III (and the
   XL, not tested).
-- **Monitor:** on audio tracks it is the audio monitor, on all others the one for MIDI. Every tap goes one further: Off, In, Auto, Merge. Below it you choose
-  the MIDI input and its channel, on MIDI tracks the output too, from everything that is connected.
-- **Send To** (not on audio tracks): the track that also gets the MIDI of this one. Tracks that would send back to it are not
+- **Monitor:** on audio tracks it is the audio monitor, on all others the one for MIDI. Every tap goes one further:
+  Off, In, Auto, Merge.
+- **MIDI input:** the line below is `MIDI All` as long as nothing is set, else it shows the port, the channel and where the track
+  sends to. Tap it to change them, from everything that is connected. MIDI tracks also have their output, next to the sends.
+- **Send To** (in the same window, not on audio tracks): the track that also gets the MIDI of this one. Tracks that would send back to it are not
   in the list. It needs the OXIE16 Meter plugin on the drive, like the audio output.
 
 ## Good to know
@@ -55,6 +61,6 @@ Every channel shows everything at once: mute, solo, record arm, automation, MIDI
 - While a window is open on the MPC, the mixer waits until it is closed.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.
-- The insert effects cannot be changed here yet.
+- Insert effects can be switched on and off here, not loaded or removed. The outputs show none.
 - Changes of audio inputs, outputs, audio monitors and Send To cannot be taken back with Undo on the MPC.
 - There is no password. Everybody in the same network can move the faders.

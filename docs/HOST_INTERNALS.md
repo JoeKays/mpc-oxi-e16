@@ -301,6 +301,26 @@ Where a clip is (cmd 20, the MPC does the same at `0x1642f0c`, `0x24361c4`, `0x2
 
 Another thread changes these lists. They are only read, with checked reads and a limit, never called.
 
+## Insert effects
+
+`Program+0xa30` -> `Inserts`: a vector of `InsertEffect*` at `+0xc0`, one per slot, and one bit per slot at `+0x160` (set = on; the
+function behind `GetInsertEnabled` reads it there, 0x2c312b0 in 3.11.0.12). `InsertEffect+0xd0` is the plugin. Its name depends on its
+class, taken from the code of each `getName()` (place +0x10 of the vtable):
+
+| Class | Name |
+|---|---|
+| `juce::VSTPluginInstance` | String at `+0x168` |
+| `AkaiInsertEffect` | `+0x1a8` -> pointer to the text |
+| `XpandInsertFX` | String at `+0x1c0` |
+| `DrumClipperInsertEffect`, `TouchStripInsertEffect` | always "Drum Clipper", "TouchFX" |
+
+The places are the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12. The plugin only reads (cmd 22); switching is `SetInsertEnabled` of the
+scripts, its slot counts from 0.
+
+**Windows of the MPC.** `engineMode.RequestModeChange(name)` takes the names of windows as well as those of modes: the function
+(0x306dc40 in 3.11.0.12) looks the name up in one table, 0x3081 to 0x3113 are windows. `Track Settings` and `Insert Effects List` are
+used, both show the selected track. `Insert Effect Parameter Edit` exists too, but which slot it shows is not known yet.
+
 ## Do it again
 
 ```sh

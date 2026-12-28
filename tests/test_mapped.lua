@@ -376,7 +376,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
-  local wrote, deaf, sends, back
+  local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
     if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
@@ -395,6 +395,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
         if not to then return #routes, 0, 0, 0, 0 end
         if to == "" then return #routes, 1, 0, 0, 1 end
         local a, b = sums(to); return #routes, 2, a, b, 1
+      end
+      if cmd == 22 then
+        local r = routes[page + 1]
+        if not (fxs and r and fxs[r[1]] and sums(r[1]) == h1 and select(2, sums(r[1])) == h2) then return 0, 0, 0, 0, 0 end
+        asked = (asked or 0) + 1
+        local f = fxs[r[1]][x + 1]
+        local a, b, c, d = string.unpack("<i8i8i8i8", ((f and f[1] or "") .. ("\0"):rep(32)):sub(1, 32))
+        return 4 | (f and 0x200 | (f[2] and 0x100 or 0) or 0), a, b, c, d
       end
       if cmd == 15 then
         wrote = { page, x, h1, h2 }
@@ -534,6 +542,22 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       sends["Track 1"] = ""; back = true; go(8, { 27, 0, 2 }); H.eq(pic.mix.say[2], "Track 1 cannot send to Track 2: it would come back to itself."); back = nil
       deaf = true; go(8, { 27, 1, 0 }); run(800); H.eq(ch(1)[13][6], 1, "not taken: the truth shows"); H.eq(pic.mix.say[2], "The MPC did not take the Send To of Track 2."); deaf = nil
       go(8, { 27, 1, 0 }); run(400); H.eq(sends["Track 2"], ""); H.eq(ch(1)[13][6], 0, "off"); sends = nil; routes[1][3] = 16; run(400)
+      local function ins(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return pic.mix.ins[i] end end end
+      local function fx(id) local t = {}; for i, x in ipairs(ins(id)) do t[i] = x == 0 and "-" or (x < 0 and "!" or "") .. pic.mix.fx[math.abs(x)] end return table.concat(t, ",") end
+      H.eq(#pic.mix.ins, #pic.mix.ch); H.eq(ins(0), 0, "inserts: not known")
+      fxs = { ["Track 1"] = { { "AIR Reverb", true }, false, { "", true }, { "OXIE16 Meter", false } }, ["Track 2"] = { { "A name that has 31 letters or so\195\164", true }, { "AIR Reverb", false } } }
+      run(400); H.eq(fx(0), "AIR Reverb,-,,!OXIE16 Meter", "the inserts"); H.eq(fx(1), "A name that has 31 letters or so,!AIR Reverb,-,-"); H.eq(#pic.mix.fx, 4, "each name once"); H.eq(ins(6), 0, "two of one name")
+      local set = {}
+      E.tracks.SetInsertEnabled = function(n, slot, on) assert(type(n) == "string" and math.type(slot) == "integer" and type(on) == "boolean"); if n == "Track 3" then error("no") end fxs[n][slot + 1][2] = on; set[#set + 1] = n .. slot end
+      go(4, { 35, 0, 0 }); H.eq(table.concat(set), "Track 10"); H.eq(fx(0), "!AIR Reverb,-,,!OXIE16 Meter", "off, at once"); go(4, { 35, 0, 7 }); H.eq(fx(0), "!AIR Reverb,-,,OXIE16 Meter", "slot 4 on")
+      go(8, { 35, 0, 16 }, { 35, 60, 1 }); H.eq(#set, 2, "nonsense does nothing"); go(8, { 35, 2, 1 }); H.eq(pic.mix.say[2], "The MPC could not switch insert 1 of Track 3.")
+      local win, mode, cur = {}, E.engineMode.RequestModeChange, E.tracks.currentTrack.Index
+      E.engineMode.RequestModeChange = function(n) win[#win + 1] = cur.value .. n end
+      go(20, { 36, 1, 1 }); H.eq(table.concat(win, "|"), "1Track Settings", "the track is selected first"); go(20, { 36, 0, 0 }); H.eq(win[2], "0Insert Effects List")
+      go(20, { 36, 130, 0 }, { 36, 0, 2 }); H.eq(#win, 2, "tracks only")
+      E.engineMode.CurrentPopup.value = "Rename"; go(20, { 36, 1, 0 }); H.eq(#win, 2, "not over another window"); H.eq(pic.mix.say[2], "Close the window on the MPC first."); E.engineMode.CurrentPopup.value = nil
+      local select = E.tracks.SetCurrentTrack; E.tracks.SetCurrentTrack = function() end; go(40, { 36, 1, 0 }); go(30); H.eq(#win, 2, "never for another track"); H.eq(pic.mix.say[2], "The MPC did not select the track."); E.tracks.SetCurrentTrack = select
+      E.engineMode.RequestModeChange, fxs, cur.value = mode, nil, 2; run(400); H.eq(ins(0), 0)
       wrote = nil
       go(8, { 25, 6, 3 }); H.eq(wrote, nil, "two of one name: not touched"); go(8, { 25, 0, 25 }, { 25, 0, 0 }, { 25, 128, 2 }); go(8, { 25, 0, 100 }, { 25, 1, 105 }); H.eq(wrote, nil, "only what there is")
       H.eq(pic.mix.mono, 2); go(8, { 25, 0, 102 }); H.eq(ch(0)[14], 102, "Out 2"); run(400); H.eq(wrote[2], 102); H.eq(ch(0)[14], 102); go(8, { 25, 0, 3 }); run(400); wrote = nil

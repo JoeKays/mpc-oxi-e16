@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const Live = window.Live, C = window.Core, Clips = window.Clips, $ = (id) => document.getElementById(id), FULL = 16383;
-  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26, sendTo: 27 };
+  const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26, sendTo: 27, insert: 35, mpc: 36 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
   const GROUPS = [['Tracks', 0], ['Submixes', 128], ['Returns', 136], ['Outputs', 140]];
@@ -91,15 +91,17 @@
     const but = (what, text, name) => { const b = h('button', { type: 'button', className: 'mx-' + what, title: name }, text); b.addEventListener('click', () => flip(s, what)); s.b[what] = b; s.b[what].label = name; return b; };
     s.no = h('small', {}); s.name = h('b', {});
     s.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head' }, s.no, s.name);
-    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: rename or delete it'; hold(s); s.head.addEventListener('click', () => choose(s)); }
-    s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'), but('arm', '\u25CF', 'Record arm'),
-      s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }));
+    if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: rename, settings, delete'; hold(s); s.head.addEventListener('click', () => choose(s)); }
+    s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'),
+      s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }), but('arm', '\u25CF', 'Record arm'));
     s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Record this channel with the stem recorder (FLAC)' }, '\u25CF Stem'); s.keys.append(s.st); s.stem = '-';
     s.st.addEventListener('click', () => { s.stem = s.stem === '1' ? '0' : '1'; s.until.stem = performance.now() + 900; marks(s); Live.mix(OP.stem, id, +s.stem); });
     s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
-    s.mon = h('button', { type: 'button' }); s.f = {};
+    s.mon = h('button', { type: 'button', className: 'mx-mon' }); s.st.before(s.mon); s.f = {};
     s.mon.addEventListener('click', () => { s.midi = [(s.midi[0] + 1) % 4, ...s.midi.slice(1)]; s.until.monitor = performance.now() + 900; marks(s); Live.mix(OP.monitor, id, s.midi[0]); });
-    s.midiBox = h('div', { className: 'mx-midi' }, h('small', {}, 'Monitor'), s.mon, h('small', {}, 'MIDI In'), field(s, 'ip', 1, 'MIDI input'), field(s, 'ic', 2, 'MIDI input channel'));
+    s.midiGo = h('button', { type: 'button', className: 'mx-route' }); s.midiGo.addEventListener('click', () => routing(s));   // one line; the lists are in a window
+    s.midiBox = h('div', { className: 'mx-midi' }, s.midiGo);
+    field(s, 'ip', 1, 'MIDI input'); field(s, 'ic', 2, 'MIDI input channel');
     sendBox(s);
     s.outBox = h('div', { className: 'mx-midi mx-out' }, h('small', {}, 'MIDI Out'), field(s, 'op', 3, 'MIDI output'), field(s, 'oc', 4, 'MIDI output channel'));
     s.pos = h('i', {}); s.panText = h('span', {});
@@ -110,6 +112,7 @@
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
     const fader = h('div', { className: 'mx-fader' }, s.lane);
     s.vol = h('div', { className: 'mx-vol' });
+    s.ins = h('div', { className: 'mx-ins', hidden: true }); s.fx = null; s.fxSig = '';
     const sends = h('div', { className: 'mx-sends' });
     control(s, 'volume', fader, { vertical: true, size: () => s.lane.clientHeight || 200 });
     control(s, 'pan', pan, { size: () => pan.clientWidth || 80, home: 8192 });
@@ -121,8 +124,8 @@
     const go = (x) => { s.out = x; s.until.out = performance.now() + 2000; output(s); Live.mix(OP.output, id, x); };
     s.toList.addEventListener('change', () => { const x = +s.toList.value; s.toList.blur(); go(x); });
     s.toStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous output' : 'Next output' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.toAll[s.toAll.indexOf(s.out) + n]; if (x) go(x); }); return b; });
-    s.toBox = h('div', { className: 'steps', hidden: true }, ...s.toStep); s.to.append(s.toText, s.toList, s.toBox);
-    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, fader, s.vol, s.to);
+    s.toBox = h('div', { className: 'steps', hidden: true }, s.toStep[0], s.toList, s.toStep[1]); s.to.append(s.toText, s.toBox);
+    s.el = h('section', { className: 'strip' }, s.head, s.keys, s.midiBox, sends, pan, h('div', { className: 'mx-mid' }, fader, s.ins), s.vol, s.to);
     return s;
   }
   function choose(s) {
@@ -143,7 +146,8 @@
     const cancel = () => button('Cancel', '', () => d.close());
     const box = h('input', { type: 'text', value: name, maxLength: NAME_MAX, ariaLabel: 'Name of the track', autocomplete: 'off', spellcheck: false });
     const save = h('button', { type: 'submit', className: 'go' }, 'Rename');
-    const form = h('form', {}, h('p', { id: 'mx-edit-text' }, `Track ${s.id + 1}`), box, h('div', {}, button('Delete...', 'danger', () => {
+    const jump = (text, x) => button(text, '', () => { d.close(); Live.mix(OP.mpc, s.id, x); });
+    const form = h('form', {}, h('p', { id: 'mx-edit-text' }, `Track ${s.id + 1}`), box, h('div', { className: 'mx-jump' }, h('small', {}, 'Open on the MPC'), jump('Track settings', 1), jump('Insert effects', 0)), h('div', {}, button('Delete...', 'danger', () => {
       const no = cancel();
       d.replaceChildren(h('p', { id: 'mx-edit-text' }, `Delete track ${s.id + 1} `, h('b', {}, name), '?'), h('p', {}, 'It is removed from the project on the MPC, with everything recorded on it.'),
         h('div', {}, no, button('Delete track', 'danger', () => { d.close(); Live.mix(OP.remove, s.id, sum(name)); })));
@@ -164,11 +168,37 @@
     d.showModal();
     if (typing) { box.focus(); box.select(); } else save.focus();
   }
-  function hold(s, el = s.head) {
+  // The insert effects next to the meter: a tap switches one on or off, a long press or right click opens the list on the MPC.
+  function inserts(s) {
+    const sig = JSON.stringify(s.fx);
+    if (sig === s.fxSig) return;
+    s.fxSig = sig; s.ins.hidden = !s.fx;
+    if (!s.fx) return;
+    while (s.ins.children.length > s.fx.length) s.ins.lastChild.remove();
+    while (s.ins.children.length < s.fx.length) {
+      const n = s.ins.children.length, b = h('button', { type: 'button' }, h('span', {}));
+      hold(s, b, () => { if (s.id < 128) { choose(s); Live.mix(OP.mpc, s.id, 0); } });
+      b.addEventListener('click', () => {
+        const x = s.fx[n];
+        if (!x) return;
+        s.fx = s.fx.map((o, i) => (i === n ? [o[0], !o[1]] : o)); s.until.fx = performance.now() + 1200;
+        inserts(s); Live.mix(OP.insert, s.id, n * 2 + (x[1] ? 0 : 1));
+      });
+      s.ins.append(b);
+    }
+    s.fx.forEach((x, n) => {
+      const b = s.ins.children[n], name = x ? x[0] || 'Effect' : '';
+      b.firstChild.textContent = name; b.className = x ? (x[1] ? 'on' : 'off') : '';
+      b.title = `Insert ${n + 1}: ` + (x ? `${name}, ${x[1] ? 'on' : 'off'}. Tap: on or off.` : 'empty.') + (s.id < 128 ? ' Long press or right click: open the inserts on the MPC' : '');
+      b.setAttribute('aria-label', `${s.title}, insert ${n + 1}: ${name || 'empty'}`);
+      if (x) b.setAttribute('aria-pressed', String(x[1])); else b.removeAttribute('aria-pressed');
+    });
+  }
+  function hold(s, el = s.head, go = (typing) => edit(s, typing)) {
     let t = null, at = null, eat = 0;
     const off = () => { clearTimeout(t); t = null; };
-    el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); off(); eat = performance.now(); edit(s, ev.pointerType !== 'touch'); });
-    el.addEventListener('pointerdown', (ev) => { off(); if (ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); edit(s, false); }, 650); });   // iPads have no contextmenu
+    el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); off(); if (performance.now() - eat < 1500) return; eat = performance.now(); go(ev.pointerType !== 'touch'); });
+    el.addEventListener('pointerdown', (ev) => { off(); if (ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); go(false); }, 650); });   // iPads have no contextmenu
     el.addEventListener('pointermove', (ev) => { if (t && Math.hypot(ev.clientX - at.clientX, ev.clientY - at.clientY) > 8) off(); });
     for (const w of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(w, off);
     el.addEventListener('click', (ev) => { if (eat && performance.now() - eat < 1500) ev.stopImmediatePropagation(); eat = 0; });
@@ -177,10 +207,23 @@
   // Send To: the other tracks. Those that would send back to this one are not in the list, as on the MPC.
   let sendSig = '';
   function sendBox(s) {
-    s.send = h('select', { title: 'Send To: the track that gets the MIDI of this one' }); s.sendText = h('small', { className: 'mx-st' }, 'Send To');
+    s.send = h('select', { title: 'Send To: the track that gets the MIDI of this one' }); s.sendRow = h('label', {}, h('span', {}, 'Send To'), s.send);
     s.send.addEventListener('change', () => { const x = +s.send.value; s.send.blur(); s.midi = s.midi.slice(); s.midi[5] = x; s.until.monitor = performance.now() + 1500; Live.mix(OP.sendTo, s.id, x); sends(); });
     s.send.addEventListener('blur', () => { sendSig = ''; });
-    s.midiBox.append(s.sendText, s.send);
+  }
+  function routing(s) {                                       // the MIDI input of a track and where it sends to
+    const d = $('mx-route');
+    if (d.open || !s.midi) return;
+    const x = h('button', { type: 'button' }, 'Close'); x.addEventListener('click', () => d.close());
+    d.replaceChildren(h('p', { id: 'mx-route-text' }, `Track ${s.id + 1} `, h('b', {}, s.title)), h('label', {}, h('span', {}, 'MIDI In'), s.f.ip.e), h('label', {}, h('span', {}, 'Channel'), s.f.ic.e), s.sendRow, h('div', {}, x));
+    d.showModal(); x.focus();
+  }
+  function route(s) {                                         // the line on the strip: "MIDI All" as long as nothing is set
+    const [, ip, ic, , , to] = s.midi, all = ip === 0x7ffffffd, found = LIST.ip().find(([v]) => v === ip), port = all ? '' : found ? found[1] : portName('ip', ip);
+    const parts = [port === '<none>' ? 'MIDI none' : port, ic ? 'Ch ' + ic : '', to > 0 ? '\u2192 ' + to : ''].filter(Boolean), t = parts.join(' ') || 'MIDI All';
+    const more = `MIDI input: ${port || 'All Ports'}, ${ic ? 'channel ' + ic : 'all channels'}. Send To: ${to > 0 ? 'track ' + to : 'none'}`;
+    if (s.midiGo.textContent !== t) s.midiGo.textContent = t;
+    s.midiGo.classList.toggle('on', parts.length > 0); s.midiGo.title = more; s.midiGo.setAttribute('aria-label', `${s.title}, ${more}`);
   }
   function sends() {
     const all = [...strips.values()].filter((s) => s.id < 128 && s.midi && s.midi[5] != null), sig = JSON.stringify(all.map((s) => [s.id, s.title, s.midi[5]]));
@@ -188,7 +231,7 @@
     sendSig = sig;
     const to = new Map(all.map((s) => [s.id + 1, s.midi[5]]));
     const back = (from, me) => { for (let n = 0; from > 0 && n < 130; n++) { if (from === me) return true; from = to.get(from); } return false; };
-    for (const s of strips.values()) for (const e of [s.send, s.sendText]) e.classList.toggle('none', !to.has(s.id + 1));   // the place stays, so all faders are in line
+    for (const s of strips.values()) s.sendRow.hidden = !to.has(s.id + 1);
     for (const s of all) {
       if (document.activeElement === s.send) continue;        // the list is open
       const x = s.midi[5], list = [[0, '<none>'], ...all.filter((t) => !back(t.id + 1, s.id + 1)).map((t) => [t.id + 1, `${t.id + 1} ${t.title}`])];
@@ -203,7 +246,7 @@
     s.inList = h('select', { title: 'Audio input' });
     s.inList.addEventListener('change', () => { const x = +s.inList.value; s.inList.blur(); go(x); });
     s.inStep = [-1, 1].map((n) => { const b = h('button', { type: 'button', title: n < 0 ? 'Previous input' : 'Next input' }, n < 0 ? '\u2212' : '+'); b.addEventListener('click', () => { const x = s.inAll[s.inAll.indexOf(s.in === 14 || s.in === 15 ? 0 : s.in) + n]; if (x != null) go(x); }); return b; });
-    s.inBox = h('div', { className: 'mx-to mx-in', hidden: true }, h('small', {}, 'Audio In'), s.inList, h('div', { className: 'steps' }, ...s.inStep));
+    s.inBox = h('div', { className: 'mx-to mx-in', hidden: true }, h('div', { className: 'steps' }, s.inStep[0], s.inList, s.inStep[1]));
     s.midiBox.append(s.inBox);
   }
   // The MPC counts 28 channels: 0-13 pairs, 14 and 15 nothing (it takes them as 0), 16-43 single ones. Those the device has not are "<none>" on the MPC too.
@@ -302,12 +345,13 @@
     }
   }
   function marks(s) {
-    s.midiBox.classList.toggle('none', !s.midi); s.midiBox.classList.toggle('audio', !!s.midi && s.midi[1] == null); s.outBox.hidden = !s.midi || !midi(s);
+    s.midiBox.classList.toggle('none', !s.midi); s.midiGo.hidden = !s.midi || s.midi[1] == null; s.mon.hidden = !s.midi; s.keys.classList.toggle('bus', !s.midi); s.outBox.hidden = !s.midi || !midi(s);
     if (s.midi) {
       const m = s.midi[0];
-      s.mon.textContent = MON[m] || '?'; s.mon.className = m === 0 ? '' : 'on';
+      s.mon.textContent = MON[m] || '?'; s.mon.className = 'mx-mon' + (m === 0 ? '' : ' on');
       s.mon.title = 'Monitor: off, in, auto, merge'; s.mon.setAttribute('aria-label', 'Monitor ' + (MON[m] || '') + ' ' + s.title);
       choices(s);
+      if (s.midi[1] != null) route(s);
     }
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
@@ -369,6 +413,7 @@
       const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
       s.meter.classList.toggle('mono', s.side[1].u === null);
+      if (!(now < s.until.fx)) { const x = mix.ins && mix.ins[i]; s.fx = x ? x.map((k) => k && [mix.fx[Math.abs(k) - 1] || '', k > 0]) : null; inserts(s); }
       const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
       if (sig === s.sig && !s.again) return;
       s.sig = sig; s.again = wait;                             // look once more when the hand is off
@@ -522,6 +567,7 @@
       for (const b of $('mx-go').children) b.addEventListener('click', () => Live.mix(OP.go, 0, +b.dataset.go));
       $('mx-add').addEventListener('change', (ev) => { if (ev.target.value) Live.mix(OP.go, 0, +ev.target.value); ev.target.value = ''; ev.target.blur(); });
       menu([]);
+      $('mx-route').addEventListener('click', (ev) => { if (ev.target === $('mx-route')) $('mx-route').close(); });
       let due = null;
       $('mx-scroll').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }
@@ -531,7 +577,7 @@
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
   }
-  function stop() { open = false; document.title = 'OXIE16 Editor'; Clips.stop(); $('mx-edit').close(); clearInterval(timer); }
+  function stop() { open = false; document.title = 'OXIE16 Editor'; Clips.stop(); $('mx-edit').close(); $('mx-route').close(); clearInterval(timer); }
 
   window.Mixer = { start, stop, update, view: setView, isOpen: () => open };
 })();

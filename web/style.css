@@ -121,29 +121,33 @@ input[type=range]{padding:0}
 #mx-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a5055 #0b0c0d}
 #mx-strips{display:flex;gap:2px;width:max-content;height:100%;position:relative}
 .wait #mx-scroll{opacity:.5}
-#mixer{--sw:clamp(64px,5.4vw,80px)}
-.strip{flex:0 0 var(--sw);min-width:0;height:100%;min-height:474px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
+#mixer{--sw:clamp(104px,7.6vw,120px)}
+.strip{flex:0 0 var(--sw);min-width:0;height:100%;min-height:364px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
 .here .mx-head{animation:mx-here 1.2s ease-out}
 @keyframes mx-here{0%,40%{box-shadow:inset 0 0 0 2px #fff}}
 .strip.first{margin-left:12px}
 #mixer .mx-head{display:flex;flex-direction:column;align-items:stretch;gap:0;text-align:left;border:0;border-radius:0;padding:3px 5px;height:46px;min-height:0;min-width:0;flex:none;background:#1b1d20;position:sticky;top:0;z-index:2}
 #mixer div.mx-head{cursor:default}
 #mixer button.mx-head{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-x}
-.mx-to{text-align:center;font-size:10px;line-height:20px;height:52px;color:#a3abb2;flex:none;white-space:nowrap;overflow:hidden}
-#mixer .mx-to select{appearance:none;display:block;width:calc(100% - 6px);height:20px;min-height:0;margin:0 3px;padding:0 2px;border:1px solid #30343a;border-radius:4px;background:#1b1d20;color:#e8ebee;font-size:10px;line-height:18px;text-align:center;text-align-last:center;text-overflow:ellipsis}
-#mixer .mx-to select[hidden],#mixer .mx-to .steps[hidden]{display:none}
-#mixer .mx-midi:not(.mx-out){position:relative}
-#mixer .mx-in{position:absolute;inset:32px 0 0;height:auto;visibility:visible}
-#mixer .mx-in small{line-height:10px}
-#mixer .mx-midi .mx-in .steps{margin-top:2px}
-#mixer .mx-midi .mx-in .steps button{height:26px}
-.mx-midi.audio>small:nth-of-type(n+2),.mx-midi.audio>select{visibility:hidden}
-.mx-midi select.on{color:#7cc4ff}
-#mixer .mx-in[hidden]{display:none}
-#mixer .mx-to .steps{display:flex;gap:3px;margin:3px 3px 0}
-#mixer .mx-to .steps button{flex:1;min-width:0;min-height:0;height:26px;padding:0;font-size:15px;line-height:1}
+/* one line each: MIDI or audio input above, output below: [-] list [+] */
+.mx-to{text-align:center;font-size:10px;line-height:26px;height:28px;color:#a3abb2;flex:none;white-space:nowrap;overflow:hidden}
+.mx-to .steps{display:flex;gap:2px;padding:0 2px}
+#mixer .mx-to .steps button{flex:0 0 19px;min-width:0;min-height:0;height:26px;padding:0;border-radius:4px;font-size:14px;line-height:1}
 #mixer .mx-to .steps button:disabled{opacity:.35}
+#mixer .mx-to select{appearance:none;flex:1;min-width:0;height:26px;min-height:0;margin:0;padding:0;border:1px solid #30343a;border-radius:4px;background:#1b1d20;color:#e8ebee;font-size:10px;line-height:24px;text-align:center;text-align-last:center;text-overflow:ellipsis}
+#mixer .mx-in{height:26px}
+#mx-route{width:340px;max-width:calc(100vw - 24px);box-sizing:border-box;margin:auto;padding:18px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
+#mx-route::backdrop{background:rgba(0,0,0,.6)}
+#mx-route p{margin:0 0 12px;overflow-wrap:anywhere}
+#mx-route label{display:flex;align-items:center;gap:10px;min-height:52px;border-top:1px solid #30343a}
+#mx-route span{flex:0 0 72px}
+#mixer #mx-route select{flex:1;min-width:0;min-height:44px;padding:0 10px;border:1px solid #30343a;border-radius:6px;background:#111315;color:#e8ebee;font-size:16px}
+#mx-route div{display:flex;justify-content:flex-end;margin-top:12px}
+#mixer #mx-route button{min-height:44px;padding:0 16px}
 #mx-edit{width:340px;max-width:calc(100vw - 24px);box-sizing:border-box;margin:auto;padding:18px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
+#mx-edit .mx-jump{flex-wrap:wrap;margin-bottom:14px}
+#mx-edit .mx-jump small{flex:1 0 100%;color:#a3abb2}
+#mx-edit .mx-jump button{flex:1}
 #mx-edit::backdrop{background:rgba(0,0,0,.6)}
 #mx-edit p{margin:0 0 12px;overflow-wrap:anywhere}
 #mx-edit div{display:flex;gap:10px;justify-content:flex-end}
@@ -160,18 +164,24 @@ input[type=range]{padding:0}
 #mixer .mx-keys button{padding:0;min-width:0;min-height:0;height:28px;font-weight:600;font-size:12px;border-radius:4px}
 #mixer .mx-mute.on{background:#ff8a1f;color:#000}
 #mixer .mx-solo.on{background:#ffe14a;color:#000}
-#mixer .mx-arm{color:#a3abb2}
+#mixer .mx-arm{grid-area:2/2;color:#a3abb2}
 #mixer .mx-arm.on{background:#e5173f;color:#fff}
-#mixer .mx-keys .mx-auto{font-size:10px;color:#a3abb2}
-#mixer .mx-keys .mx-stem{grid-area:3/1/4/3;height:22px;font-size:10px;color:#8b9399}
+#mixer .mx-keys .mx-auto{grid-area:2/1;font-size:10px;color:#a3abb2}
+#mixer .mx-keys .mx-stem{grid-area:3/2;height:22px;font-size:10px;color:#8b9399}
 #mixer .mx-keys .mx-stem.on{color:#ff5a73}
 #mixer .mx-keys .mx-stem.rec{background:#e5173f;color:#fff}
+#mixer .mx-keys.bus .mx-stem{grid-column:1/3}
+#mixer .mx-keys .mx-mon{grid-area:3/1;height:22px;font-size:10px;color:#a3abb2;display:flex;align-items:center;justify-content:center;gap:4px}
+.mx-mon::before{content:'';width:7px;height:10px;background:currentColor;clip-path:polygon(0 30%,40% 30%,100% 0,100% 100%,40% 70%,0 70%)}
+#mixer .mx-keys .mx-mon.on{color:#7cc4ff}
 #mixer .mx-stem:disabled{opacity:1;cursor:default}
 #mixer .mx-auto.a1{color:#6fe08a}
 #mixer .mx-auto.a2{background:#e5173f;color:#fff}
-.mx-midi{padding:0 3px 2px;text-align:center;flex:none}
-#mixer .mx-midi button{display:block;width:100%;min-height:0;height:22px;padding:0;font-size:10px;font-weight:600;color:#a3abb2;border-radius:4px}
-#mixer .mx-midi button.on{color:#7cc4ff}
+.mx-midi{height:28px;box-sizing:border-box;padding:0 0 2px;text-align:center;flex:none}
+.mx-out{height:auto}
+#mixer .mx-midi .mx-route{width:calc(100% - 4px);height:26px;margin:0 2px;padding:0 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:400}
+#mixer .mx-midi>button{display:block;min-height:0;font-size:10px;color:#a3abb2;border-radius:4px}
+#mixer .mx-midi>button.on{color:#7cc4ff}
 .mx-midi small{display:block;font-size:8px;line-height:10px;color:#8b9399;text-transform:uppercase;letter-spacing:.03em}
 .mx-midi select{appearance:none;display:block;width:100%;min-width:0;height:19px;min-height:0;margin:0 0 1px;padding:0 3px;border:1px solid #30343a;border-radius:4px;background:#1b1d20;color:#e8ebee;font-size:10px;text-align:center;text-align-last:center;text-overflow:ellipsis}
 .mx-out{position:absolute;inset:0;padding:4px 1px 0}
@@ -186,7 +196,14 @@ input[type=range]{padding:0}
 .mx-pan .bar{position:relative;height:12px;background:#26292d;border-radius:3px;overflow:hidden}
 .mx-pan .bar::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:#8b9196}
 .mx-pan .bar i{position:absolute;top:0;bottom:0;background:var(--c)}
-.mx-fader{flex:1;min-height:110px;padding:11px 3px 11px;cursor:ns-resize;touch-action:pan-x}
+.mx-mid{flex:1;min-height:110px;display:flex}
+.mx-fader{flex:1;min-width:0;padding:11px 3px 11px;cursor:ns-resize;touch-action:pan-x}
+/* insert effects: one below the other, the names from bottom to top like on a cable */
+.mx-ins{flex:0 0 26px;display:flex;flex-direction:column;gap:2px;padding:4px 3px 4px 0;touch-action:pan-x}
+#mixer .mx-ins button{flex:1 1 0;min-height:0;width:100%;padding:0;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:4px;background:#121416;color:#7d858c;font-size:10px;font-weight:400;-webkit-touch-callout:none}
+.mx-ins span{writing-mode:vertical-rl;transform:rotate(180deg);max-height:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:1.1}
+#mixer .mx-ins .on{background:#17324a;border-color:#2f6da3;color:#d5ecff}
+#mixer .mx-ins .off{border-style:dashed;text-decoration:line-through}
 .lane{position:relative;height:100%}
 .tick{position:absolute;left:0;right:0;font-size:9px;line-height:0;color:#8b9399;pointer-events:none}
 .tick::after{content:'';position:absolute;left:15px;right:0;top:0;border-top:1px solid #2b2f33}
@@ -272,12 +289,13 @@ input[type=range]{padding:0}
 .v-both #mx-strips{position:sticky;bottom:0;z-index:4;height:var(--mxh);background:#0b0c0d;min-width:100%}
 .v-both .strip{min-height:0;container-type:size;border-top:0}
 #mixer.v-both .strip .mx-head{display:none}
-.v-both .strip .mx-fader{min-height:0}
+.v-both .strip .mx-mid{min-height:0}
 .v-both .strip[data-bus]{margin-left:78px}
-@container (max-height:460px){.mx-sends{display:none}}
-@container (max-height:392px){.mx-midi:not(.mx-out){display:none}}
-@container (max-height:278px){.strip>.mx-to{display:none}}
-@container (max-height:226px){.mx-keys{grid-template-rows:28px 28px}#mixer .mx-keys .mx-stem{display:none}}
+@container (max-height:350px){.mx-sends{display:none}}
+@container (max-height:320px){.mx-ins{display:none}}
+@container (max-height:282px){.mx-midi:not(.mx-out){display:none}}
+@container (max-height:254px){.strip>.mx-to{display:none}}
+@container (max-height:226px){.mx-keys{grid-template-rows:28px 28px}#mixer .mx-keys :is(.mx-stem,.mx-mon){display:none}}
 @container (max-height:202px){.mx-pan{display:none}}
 @container (max-height:174px){.mx-vol{display:none}}
 @container (max-height:155px){.mx-keys{display:none}}

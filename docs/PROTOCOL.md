@@ -143,6 +143,8 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 25 | audio output: 1-8 submix (tracks only), 9-24 output pair, 101-132 one output (101 = Out 1). In the picture `out` = 1 says that it works, `mono` is the number of pairs that have single outputs, 0 = unknown |
 | 26 | audio input of an audio track: 0-13 stereo pairs, 16-43 single channels, hardware first, then USB. `in` in the picture: hardware and USB input channels, 0 = unknown |
 | 27 | Send To: 0 none, else the track + 1 |
+| 35 | insert effect: value = slot (0 = first) * 2 + 1 for on, + 0 for off |
+| 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings |
 | 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
 | 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `/api/templates` lists what is there). Works with a window open too |
@@ -157,6 +159,7 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks have one more: `[monitor, input port, input channel, output port, output channel, Send To]`, `null` = not known; on audio tracks only the monitor. Send To: 0 none, the track + 1, -1 = not clear. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC` none, `FA` pads, `F9` keyboard, `F6` DIN, `FB` DAW, `F5` as input Pitch to MIDI, `F5` and `F4` as output none; any other number is a hash of the name of a connected device; `/api/ports` lists them as `{"in":{"<number>":"<name>"},"out":{...}}`. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
 | `u` | the meters in the order of `ch`, left and right, two hex digits each, 0-127 for -60 to 0 dBFS after fader and pan. `--` = none; only the right one `--` = one bar for both |
 | `st` | one character per channel in the order of `ch`: `1` armed for stem recording, `0` not, `-` no insert with that switch |
+| `fx`, `ins` | insert effects. `fx`: names, `ins`: in the order of `ch` one list per channel, a number per slot: 0 empty, else the place in `fx` from 1, negative = off; 0 instead of a list = not known. An empty name: an effect of an unknown class |
 | `stems` | the stem recorder: seconds, channels, last error (`S.stem.errs`), count of errors. Whether it runs says `rec` of the picture |
 | `master` | the same for the recorder of the outputs, without channels (`S.rec.errs`) |
 | `say` | a count and a text for the user, new when the count changes |

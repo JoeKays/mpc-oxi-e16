@@ -50,6 +50,9 @@
 //   plays is, 8 columns in each, 8 bits per column: 0-250 of its length, 255 = nothing plays there
 // Lua: oxie16_meter_vst(18, 0, 0, 0, 0) -> (status, 0, 0, 0, 0): the MPC writes all its settings into its store. Do this before
 //   engine.SetUserSetting: that loads ALL settings from the store again, and what was changed since would be lost.
+// Lua: oxie16_meter_vst(22, page, slot, nameHash1, nameHash2) -> (state, n0, n1, n2, n3): insert effect `slot` (0 = first) of the
+//   track of that page, read-only. state: number of slots | on << 8 | filled << 9, 0 = not known or another track; n = its name,
+//   32 bytes with zeros at the end. An effect of an unknown class is filled and has no name.
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -1180,6 +1183,60 @@ inline void writeSend(int page, int64_t code, int64_t h1, int64_t h2, int64_t* v
     ((void (*)(void*, void*))(uintptr_t)g_send)((void*)(uintptr_t)(r.track - kSendProperty), (void*)(uintptr_t)target);
 }
 
+// ---- insert effects ----------------------------------------------------------------------------------
+// Inserts: the effects at kSlotVec, one bit per slot at kInsertsOn (set = on). What an effect is called depends on the class of
+// its plugin; these are the places its getName() takes the name from, the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12.
+constexpr uint64_t kInsertsOn = 0x160;
+struct EffectClass { const char* mangled; int kind; uint64_t at; const char* name; };    // kind 0 = always `name`, 1 = String at `at`, 2 = char** at `at`
+constexpr EffectClass kEffects[] = {
+    { "N4juce17VSTPluginInstanceE", 1, 0x168, "" }, { "16AkaiInsertEffect", 2, 0x1a8, "" }, { "13XpandInsertFX", 1, 0x1c0, "" },
+    { "23DrumClipperInsertEffect", 0, 0, "Drum Clipper" }, { "22TouchStripInsertEffect", 0, 0, "TouchFX" },
+};
+
+inline bool isClass(uint64_t obj, const char* mangled)  // follows the type information of the object
+{
+    const uint64_t vt = peek(obj), ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
+    const size_t n = strlen(mangled) + 1;
+    char name[48] = {};
+    return np && n <= sizeof name && vstPeek(name, (const void*)(uintptr_t)np, n) && !memcmp(name, mangled, n);
+}
+
+inline void readInsert(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* vals)
+{
+    int64_t now[5] = {};
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    if (page < 0 || page >= (int)g_routes.size()) return;
+    const RouteTrack& r = g_routes[page];
+    if (!nameHashes(r.track, r.vt, now) || now[2] != h1 || now[3] != h2) return;
+    const uint64_t prog = programOf(r.track), ins = prog ? peek(prog + kProgramInserts) : 0;
+    if (!ins || !isClass(ins, "7Inserts")) return;
+    const uint64_t a = peek(ins + kSlotVec), b = peek(ins + kSlotVec + 8), bits = peek(ins + kInsertsOn);
+    if (!a || b <= a || b - a > 8 * 16 || (b - a) % 8 || !bits) return;
+    const int64_t n = (int64_t)((b - a) / 8);
+    vals[0] = n;
+    if (slot < 0 || slot >= n) return;
+    vals[0] |= (int64_t)(peek(bits) >> slot & 1) << 8;
+    const uint64_t fx = peek(a + 8 * (uint64_t)slot), plugin = fx ? peek(fx + kPluginOff) : 0;
+    if (!plugin) return;
+    vals[0] |= 1 << 9;
+    char name[33] = {};
+    for (const EffectClass& c : kEffects)
+    {
+        if (!isClass(plugin, c.mangled)) continue;
+        uint64_t at = c.kind ? peek(plugin + c.at) : 0;
+        if (c.kind == 2 && at) at = peek(at);
+        if (!c.kind) snprintf(name, sizeof name, "%s", c.name);
+        else for (int i = 0; at && i < 32; ++i)         // byte by byte: a short text may be the last thing in its page
+            if (!vstPeek(name + i, (const void*)(uintptr_t)(at + (uint64_t)i), 1) || !name[i]) break;
+        break;
+    }
+    const size_t len = strnlen(name, 32);
+    for (size_t i = 0; i < len; ++i) if ((unsigned char)name[i] < 32 || name[i] == 127) return;
+    char out[32] = {};
+    memcpy(out, name, len);
+    memcpy(vals + 1, out, 32);
+}
+
 // vals: rows, id, hash1, hash2, valid
 inline void read(int page, int64_t* vals)
 {
@@ -1243,8 +1300,14 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 21 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd == 21) trackmap::setQuantise(page, vals);
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 22 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd == 22)
+    {
+        int64_t slot = 0, h1 = 0, h2 = 0;
+        if (!lxReadInt(func, 2, &slot) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
+        trackmap::readInsert((int)page, slot, h1, h2, vals);
+    }
+    else if (cmd == 21) trackmap::setQuantise(page, vals);
     else if (cmd > 18)
     {
         int64_t row = 0;

@@ -13,10 +13,15 @@
   sets others back.
 - **Tempo, launch quantization and metronome** in the top bar of the clip pages.
 - **Follow:** the page goes to the track and the part of the matrix the MPC shows.
+- **Insert effects in the mixer**, next to the meter: names, on and off with a tap. A long press opens the list of inserts of that
+  track on the MPC.
+- **Track settings** of the MPC from the menu of a track head, in the mixer and in the clip matrix.
 - **Log** (`/log.html`, button in the editor and in the clip settings): the versions of OXIE16 and the MPC software, whether every file on the
   drive is from the same package, and the messages and errors of OXIE16.
 
 ### Changed
+- **More room for the faders:** monitor and stem share a row, the MIDI input is one line and opens a window, `-` and `+` stand next to
+  the lists of inputs and outputs.
 - On narrow screens the groups of the mixer (tracks, submixes...) are a list, so the top bar takes less room.
 
 ## v1.8.0

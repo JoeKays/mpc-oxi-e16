@@ -40,6 +40,10 @@ struct InsSecond { virtual ~InsSecond() {} uint64_t pad[5] = {}; uint64_t plugin
 struct InsertEffect : InsBase, InsSecond {};
 struct Inserts { virtual ~Inserts() {} char pad[0xb8] = {}; std::vector<InsertEffect*> slots; char tail[0x400] = {}; };
 #define V(n) virtual void v##n() {}                      // the destructor takes two places, setParameter is at +0x50
+namespace juce { struct VSTPluginInstance { virtual ~VSTPluginInstance() {} char pad[0x160] = {}; const char* name = nullptr; }; }   // +0x168
+struct AkaiInsertEffect { virtual ~AkaiInsertEffect() {} char pad[0x1a0] = {}; const char** info = nullptr; };                       // +0x1a8
+struct DrumClipperInsertEffect { virtual ~DrumClipperInsertEffect() {} };
+struct OtherEffect { virtual ~OtherEffect() {} };
 struct Program { virtual ~Program() {} V(0) V(1) V(2) V(3) V(4) V(5) V(6) V(7) virtual void setParameter(uint32_t component, uint32_t parameter, float value); char pad[0x608] = {}; int dest = 2, sub = 0; uint64_t bits = 3; char pad2[0x150] = {}; struct Outputs { char pad[0x1c] = {}; int pairs = 15; }* outputs = new Outputs; char pad3[0x2b8] = {}; Inserts* inserts = nullptr; char tail[0x400] = {}; };
 static_assert(sizeof(Program) == 0xa30 + 8 + 0x400, "route at +0x610, inserts at +0xa30");
 struct AudioProgram : Program { char more[0x3dc8 - sizeof(Program)] = {}; uint32_t monitor = 2; char more2[0x3f0c - 0x3dcc] = {}; uint32_t input = 0; char end[64] = {}; };
@@ -273,6 +277,24 @@ int main()
     seq->put<uint64_t>(0x698, 0); seq->put<uint64_t>(0x690, 0); seq->put(0x6b0, recorder); seq->put(0x6a8, metro);
     if (at(2) != 250 || v[0] != 1) { printf("clips of the other firmware\n"); return 1; }
     call(0, v, 17); if (v[0] != 1 || v[2] != 7 || v[3] != 2) { printf("settings of the other firmware\n"); return 1; }
+    }
+    // cmd 22: the insert effects
+    {
+        routes(n); int dp = -1; int64_t a = 0, b = 0;
+        for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Drum Track")) { dp = p; a = v[2]; b = v[3]; } }
+        Inserts* list = drum->x->owner->inserts; static uint64_t bits = 0x5; const char* info[1] = { "Air Reverb" };
+        auto fx = [&](int slot, void* plugin) { InsertEffect* f = new InsertEffect; f->plugin = (uint64_t)plugin; list->slots[slot] = f; };
+        call(dp, v, 22, 0, a, b); if (v[0]) { printf("inserts without their switches\n"); return 1; }
+        *(uint64_t**)((char*)list + 0x160) = &bits;
+        auto* vst = new juce::VSTPluginInstance; vst->name = "A plugin with a very long name, longer than 32"; auto* akai = new AkaiInsertEffect; akai->info = info;
+        fx(0, vst); fx(1, akai); fx(2, new DrumClipperInsertEffect); fx(3, new OtherEffect);
+        auto is = [&](int slot, int64_t state, const char* name) { call(dp, v, 22, slot, a, b); char t[33] = {}; memcpy(t, v + 1, 32); return v[0] == state && !strcmp(t, name); };
+        if (!is(0, 0x304, "A plugin with a very long name, ") || !is(1, 0x204, "Air Reverb") || !is(2, 0x304, "Drum Clipper") || !is(3, 0x204, "")) { printf("inserts: %llx %.32s\n", (long long)v[0], (char*)(v + 1)); return 1; }
+        list->slots[1] = nullptr; if (!is(1, 4, "") || !is(4, 4, "") || !is(-1, 4, "")) { printf("an empty insert: %llx\n", (long long)v[0]); return 1; }
+        akai->info = (const char**)0x4242424242; fx(1, akai); if (!is(1, 0x204, "")) { printf("a broken name\n"); return 1; }
+        call(dp, v, 22, 0, a + 1, b); if (v[0]) { printf("inserts of another track\n"); return 1; }
+        call(99, v, 22, 0, a, b); if (v[0]) { printf("inserts of no track\n"); return 1; }
+        call(0, v, 17);
     }
     // cmd 21: launch quantization
     static Project* volatile project; project = new Project; engine->at.put(0x4c0 - 8, (Project*)project); Block* prop = &project->at; const size_t q = 0xb20 - 8;
