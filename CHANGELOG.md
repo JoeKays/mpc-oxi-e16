@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased
+## v1.9.0
 
-**The clip matrix in the browser.** Guide: [docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md)
+*(Released 28.12.2026)*
+
+**The clip matrix in the browser**, alone or on one page with the mixer, and the insert effects in the mixer. Guides:
+[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md),
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+
+> **Updating from v1.8.0:** only the MPC side changed, the E16 keeps its scene.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. Open `http://<address of the MPC>:8616/#clips`, `/#mixer` or `/#both` in a browser in the same network.
+>
+> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too.
+>
+> **There is no password.** Everybody in the same network can launch and delete clips. Use it only in a network you trust.
 
 ### Added
 - **Clips in the browser** (`#clips`): launch clips, rows and the arrangement, create, rename, copy and delete clips, insert, capture,
@@ -21,6 +35,7 @@
   drive is from the same package, and the messages and errors of OXIE16.
 
 ### Changed
+- **Narrower tracks:** 11 instead of 9 fit on a tablet with 1024 pixels.
 - **More room for the faders:** monitor and stem share a row, the MIDI input is one line and opens a window, `-` and `+` stand next to
   the lists of inputs and outputs.
 - On narrow screens the groups of the mixer (tracks, submixes...) are a list, so the top bar takes less room.

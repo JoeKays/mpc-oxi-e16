@@ -54,8 +54,8 @@ launch, record arm or the metronome would jump back. So the plugin tells the MPC
   Without it, the page still shows what plays, records and stops.
 - While a window is open on the MPC, the page waits until it is closed.
 - Submixes, returns and outputs have no clips here.
-- Not there yet: the color, quantization, launch mode and legato of a single clip, the settings of a row, follow actions
-  and snapshots. Change these on the MPC.
+- Not on this page: the color and the launch settings of a single clip (`Clip settings on the MPC` in its menu opens them there),
+  the settings of a row, follow actions and snapshots.
 - Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/log.html`) shows the versions, whether all files are
   from the same package, and the messages. `Copy all` takes it along for a report.
 - There is no password. Everybody in the same network can launch and delete clips.

@@ -60,7 +60,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
   meter add-in.
 - Left and right need the OXIE16 Meter insert of v1.8.0 or newer. With an older one there is a single wide bar.
   The outputs need the meter add-in of the same version.
-- While a window is open on the MPC, the mixer waits until it is closed.
+- While a window is open on the MPC, the mixer waits until it is closed. Only the window of a single effect does not stop it.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.
 - Insert effects can be switched on and off here, not loaded or removed. The outputs show none.
