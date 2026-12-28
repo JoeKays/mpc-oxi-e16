@@ -67,13 +67,15 @@
     strips = all;
     if (M.view() === 'mixer') return;
     const ids = [...strips.keys()].filter((i) => i < 128 || M.view() === 'both').sort((a, b) => a - b), keep = new Set(ids);
-    let grown = false, last = null;
+    const side = $('cl-rows'), place = (e) => { if (last ? last.nextSibling !== e : $('cl-grid').firstChild !== e) { if (last) last.after(e); else $('cl-grid').prepend(e); } last = e; };
+    let grown = false, last = null, bus = null;
     for (const [id, c] of cols) if (!keep.has(id)) { c.el.remove(); cols.delete(id); }
     for (const id of ids) {
       if (!cols.has(id)) { cols.set(id, column(id)); grown = true; }
       const c = cols.get(id), s = strips.get(id);
-      if (last ? last.nextSibling !== c.el : $('cl-grid').firstChild !== c.el) { if (last) last.after(c.el); else $('cl-grid').prepend(c.el); }
-      last = c.el;
+      if (id > 127 && bus === null) { bus = id; place(side); }   // the rows stand right after the last track; the mixer leaves the same gap there
+      place(c.el);
+      if (s.el.hasAttribute('data-bus') !== (id === bus)) s.el.toggleAttribute('data-bus', id === bus);
       const sig = [s.title, s.hex, s.el.className, s.on.arm].join('|');
       if (sig === c.sig) continue;
       c.sig = sig;
@@ -81,6 +83,7 @@
       c.el.className = 'cl-col' + (s.el.classList.contains('first') ? ' first' : '') + (s.el.classList.contains('sel') ? ' sel' : '') + (s.on.arm ? ' arm' : '');
       c.el.style.setProperty('--c', s.hex); c.el.style.setProperty('--on', M.bright(parseInt((s.hex || '#0').slice(1), 16)) ? '#000' : '#fff');
     }
+    if (bus === null) place(side);
     if (!mix.clip) return;
     clip = mix.clip; playing = !!mix.play;
     const want = Math.max(clip.rows, 1);
@@ -192,6 +195,7 @@
     { key: 6, text: 'Show arrangement in clip matrix' },
     { key: 7, text: 'Metronome' }, { key: 8, text: 'Count-in' },
   ];
+  const QUANT = [[1, 'Off'], [2, '8 bars'], [3, '4 bars'], [4, '2 bars'], [5, '1 bar'], [7, '1/4'], [8, '1/8'], [9, '1/16']];   // the numbers of the MPC
   function put(f, x) { f.x = x; until[f.key] = performance.now() + 1200; Live.mix(OP.set, f.key, x); show(f); }
   function show(f) {
     if (f.list) { if (document.activeElement !== f.e) f.e.value = String(f.x); } else if (f.from) f.e.textContent = f.x == null ? '\u2013' : String(f.x); else f.e.checked = !!f.x;
@@ -224,6 +228,9 @@
     const bpm = clip.bpm == null ? '' : clip.bpm.toFixed(2);   // only what changed is written, this runs with every picture
     if (document.activeElement !== t && !(now < until.bpm) && t.value !== bpm) t.value = bpm;
     if (!(now < until[7]) && $('cl-met').getAttribute('aria-pressed') !== String(!!clip.met)) { $('cl-met').classList.toggle('on', !!clip.met); $('cl-met').setAttribute('aria-pressed', String(!!clip.met)); }
+    const q = $('cl-quant'), has = clip.q == null ? '' : String(clip.q);
+    if (q.disabled !== !has) { q.disabled = !has; q.title = has ? 'Launch quantization' : 'Launch quantization: needs the OXIE16 Meter plugin in the version of this page'; }
+    if (document.activeElement !== q && !(now < until[9]) && q.value !== has) q.value = has;
     if (!$('cl-set').children.length) return;
     for (const f of FIELDS) if (!(now < until[f.key])) { const x = f.key === 7 ? +!!clip.met : f.key === 8 ? +!!clip.cnt : clip.set ? clip.set[f.key] : null; if (x !== f.x) { f.x = x; show(f); } }
     const why = clip.set ? '' : clip.no === 3 ? 'Still looking for the settings of the MPC...' : clip.no === 2 ? 'The greyed out ones cannot be read: the OXIE16 Meter plugin does not know this version of the MPC software. More in the log.'
@@ -244,6 +251,9 @@
     $('cl-more').addEventListener('click', () => { if (clip) line('insert', clip.rows, 1); });
     $('cl-config').addEventListener('click', settings);
     $('cl-met').addEventListener('click', () => { const on = !$('cl-met').classList.contains('on'); $('cl-met').classList.toggle('on', on); until[7] = performance.now() + 1200; Live.mix(OP.set, 7, on ? 1 : 0); });
+    const q = $('cl-quant');
+    q.append(...QUANT.map(([x, t]) => h('option', { value: String(x) }, 'Q: ' + t))); q.value = '';
+    q.addEventListener('change', () => { const x = +q.value; q.blur(); if (clip) clip.q = x; until[9] = performance.now() + 1200; Live.mix(OP.set, 9, x); });
     const t = $('cl-bpm');
     t.addEventListener('focus', () => t.select());
     t.addEventListener('change', () => tempo(parseFloat(t.value.replace(',', '.'))));

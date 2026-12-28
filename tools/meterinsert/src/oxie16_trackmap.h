@@ -662,6 +662,41 @@ constexpr uint32_t kSaveSettingsMask[32] = {
 inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
 inline int64_t scannedEngines = 0, g_engines = 0;       // how many were found, for the log
 
+// Launch quantization of the project: a property of the sequencer, the same type as the monitor of audio tracks, so its setter has the
+// same code. We take it from the command that sets the quantization of one clip: that one calls it at word 35.
+constexpr uint64_t kQuantise = 0xb20;
+constexpr int kQuantiseCall = 35;
+inline uint64_t scannedQuantise = 0, g_quantise = 0;    // Property::set, 0 = not found
+
+inline bool isQuantise(int64_t x) { return x > 0 && x < 10 && x != 6; }      // 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16
+
+// after readRegions()
+inline uint64_t findQuantiseSetter()
+{
+#if defined(__aarch64__)
+    std::vector<unsigned char> buf(kChunk);
+    for (const uint64_t vt : findVtables("28SetClipLaunchQuantiseCommand", buf.data()))
+    {
+        const uint64_t at = peek(vt + kCommandDo) + kQuantiseCall * 4;
+        uint32_t c, v[68];
+        if ((at & 3) || !vstPeek(&c, (const void*)(uintptr_t)at, 4) || c >> 26 != 0x25) continue;
+        const int64_t words = (int64_t)(c & 0x3ffffff) - (c & 0x2000000 ? 0x4000000 : 0);
+        const uint64_t set = at + (uint64_t)(words * 4);
+        if (vstPeek(v, (const void*)(uintptr_t)set, sizeof v) && isMonitorSetter(v)) return set;
+    }
+#endif
+    return 0;
+}
+
+// the property, 0 = it does not look like one
+inline uint64_t quantiseOf(uint64_t engine, const Layout& l, int32_t& x)
+{
+    const uint64_t seq = peek(engine + l.sequencer), p = seq ? seq + kQuantise : 0;
+    int16_t busy = -1;
+    if (!p || peek(p + 0x10) < 0x10000 || !vstPeek(&busy, (const void*)(uintptr_t)(p + 0x18), 2) || busy < 0 || busy > 99) return 0;
+    return vstPeek(&x, (const void*)(uintptr_t)(p + kPropertyValue), 4) && x >= 0 && x < 16 ? p : 0;
+}
+
 struct Settings { uint8_t fixed = 9, tap = 9, arrange = 9; int32_t launch = -1, to = -1, arm = -1, bars = -1, metronome = -1; };
 
 inline bool readSettings(uint64_t engine, const Layout& l, Settings& s)
@@ -851,7 +886,23 @@ inline void settings(int cmd, int64_t* vals)
     {
         vals[1] = s.fixed | s.launch << 4 | s.to << 8 | s.arm << 12 | s.tap << 16 | s.arrange << 20;
         vals[2] = s.bars; vals[3] = s.metronome;
+        int32_t q = 0;
+        if (g_quantise && quantiseOf(g_engine, *l, q)) vals[4] = q + 1;     // 0 = unknown
     }
+    vals[0] = 1;
+}
+
+// cmd 21: sets the launch quantization. 1 done, 0 not possible here, -1 wrong thread, -2 no such value
+inline void setQuantise(int64_t to, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    const Layout* l = engineThere() ? layoutOf(g_engine) : nullptr;
+    int32_t x = 0;
+    const uint64_t p = l && g_quantise ? quantiseOf(g_engine, *l, x) : 0;
+    if (!p) return;
+    if ((pid_t)syscall(SYS_gettid) != getpid()) { vals[0] = -1; return; }
+    if (!isQuantise(to)) { vals[0] = -2; return; }
+    ((void (*)(void*, int))(uintptr_t)g_quantise)((void*)(uintptr_t)p, (int)to);
     vals[0] = 1;
 }
 
@@ -864,7 +915,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
     scannedEngines = (int64_t)engines.size();
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
-    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); }
+    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); scannedQuantise = findQuantiseSetter(); }
     if (g_hardware < 0)
     {
         char code[16] = {};
@@ -1016,7 +1067,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_routes.swap(scannedRoutes);
         g_usb = scannedUsb;
         g_monitor = scannedMonitor;
-        g_send = scannedSend;
+        g_send = scannedSend; g_quantise = scannedQuantise;
         g_engine = scannedEngine;
         g_engines = scannedEngines;
         routeState.store(0);
@@ -1191,8 +1242,9 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 20 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd > 18)
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 21 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd == 21) trackmap::setQuantise(page, vals);
+    else if (cmd > 18)
     {
         int64_t row = 0;
         if (!lxReadInt(func, 2, &row)) return 0;

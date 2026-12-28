@@ -169,6 +169,16 @@ def check(e):
     same = fn is not None and all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 32], table("kSaveSettings"), table("kSaveSettingsMask")))
     good &= same
     print("saving the settings        at %s: %s" % (hex(fn) if fn else "-", "as expected" if same else "DIFFERENT, the record settings are hidden"))
+    same = False
+    for v, top in e.vtables("28SetClipLaunchQuantiseCommand"):
+        fn = e.pointer.get(v + 0x40)
+        i = (fn - e.base) // 4 + int(re.search(r"kQuantiseCall = (\d+)", src)[1])
+        if int(c[i]) >> 26 == 0x25:
+            imm = int(c[i]) & 0x3FFFFFF
+            i += imm - (1 << 26 if imm >> 25 else 0)
+            same = all((int(x) & k) == (w & k) for x, w, k in zip(c[i:i + 68], table("kMonitorSetter"), table("kMonitorSetterMask")))
+    good &= same
+    print("launch quantization        %s" % ("as expected" if same else "DIFFERENT, it is greyed out"))
     main = [v for v, top in e.vtables("12MpcClipLanes") if top == 0]
     for what, at, n in (("kSlotCode", 0x20, 11), ("kRowCode", 0x170, 8)):
         fn = e.pointer.get(main[0] + at) if main else None

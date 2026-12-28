@@ -11,9 +11,8 @@
   fader and meters.
 - **Launch and record settings in one window**, with the values the MPC really uses. Changing one of them no longer
   sets others back.
-- **Tempo and metronome** in the top bar of the clip pages.
+- **Tempo, launch quantization and metronome** in the top bar of the clip pages.
 - **Follow:** the page goes to the track and the part of the matrix the MPC shows.
-
 - **Log** (`/log.html`, button in the editor and in the clip settings): the versions of OXIE16 and the MPC software, whether every file on the
   drive is from the same package, and the messages and errors of OXIE16.
 

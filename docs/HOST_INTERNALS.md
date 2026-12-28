@@ -273,6 +273,12 @@ All eight values have to be in their range, else the plugin says nothing, the pa
 (`clips: the settings are not known: reason 2, engines 1`; 1 no engine, 2 a value out of range, 3 the function that saves differs). The names of record launch
 are in a table at `0x7e15900`, in the order of the numbers.
 
+**Launch quantization** belongs to the project, there is no key for it. It is a `Property<ClipQuantisation>` at `[engine + sequencer]` + `0xb20`
+in all three versions (value at `+0x50`): 1 off, 2 to 5 are 8, 4, 2, 1 bars, 7 to 9 are 1/4, 1/8, 1/16; 6 is not in the list of the MPC. Found
+through `22LaunchSettingsDialogue`, whose constructor gets the property as its fifth argument and calls `Property::set(this, value)`
+(`0x174e380` in 3.11.0.12). `28SetClipLaunchQuantiseCommand` calls the same function at word 35 of its `+0x40`; cmd 21 of the plugin takes
+it from there, compares its code (the same as for the monitor of audio tracks) and runs it on the main thread.
+
 ## Clip matrix
 
 `mpc.clipMatrix` is a thin layer over `12MpcClipLanes` (vtable `0x79f3e88`), at `[engine + lanes]` (the next pointer is the one of the

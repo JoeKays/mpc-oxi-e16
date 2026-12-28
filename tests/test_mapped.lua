@@ -607,7 +607,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   local pic, todo
   -- the settings of the MPC: `now` is what counts, `disk` what was saved last. SetUserSetting loads everything from there.
   local KEYS = { "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix", "metronomePlay" }
-  local now, disk, saves, plugin, states = {}, {}, 0, true, nil
+  local now, disk, saves, plugin, states, quant = {}, {}, 0, true, nil, 5
   local function lib(_, sym)
     if sym == "oxie16_meter_vst" then return function(cmd, c, r)
       if cmd == 19 and states then
@@ -620,7 +620,8 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
         for k = 0, 23 do v[k // 8 + 2] = v[k // 8 + 2] | (states.pos[c + k] or 255) << 8 * (k % 8) end
         return 1, table.unpack(v)
       elseif cmd == 17 and plugin then
-        return 1, now[KEYS[1]] | now[KEYS[3]] << 4 | now[KEYS[4]] << 8 | now[KEYS[5]] << 12 | now[KEYS[6]] << 16 | now[KEYS[7]] << 20, now[KEYS[2]], now.metronomePlay, 0
+        return 1, now[KEYS[1]] | now[KEYS[3]] << 4 | now[KEYS[4]] << 8 | now[KEYS[5]] << 12 | now[KEYS[6]] << 16 | now[KEYS[7]] << 20, now[KEYS[2]], now.metronomePlay, quant + 1
+      elseif cmd == 21 and plugin == true then if c < 1 or c > 9 or c == 6 then return -2, 0, 0, 0, 0 end quant = c; return 1, 0, 0, 0, 0
       elseif cmd == 18 and plugin == true then saves = saves + 1; for _, k in ipairs(KEYS) do disk[k] = now[k] end return 1, 0, 0, 0, 0 end
       return 0, 0, 0, 0, 0
     end end
@@ -702,11 +703,12 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     -- the settings: one changes, all others stay
     now.clipRecordLaunch, now.metronomePlay, now.recArmMode, saves = 2, 1, 1, 0
     go(60, { 31, 0, 1 }); H.eq(saves, 1, "saved first"); H.eq(table.concat(pic.mix.clip.set, " "), "1 4 2 0 1 1 0", "fixed length on, nothing else moved"); H.eq(pic.mix.clip.met, true, "nor the metronome")
-    go(60, { 31, 1, 8 }, { 31, 3, 1 }); H.eq(table.concat(pic.mix.clip.set, " "), "1 8 2 1 1 1 0"); n = saves; go(8, { 31, 1, 8 }, { 31, 1, 0 }, { 31, 2, 4 }, { 31, 9, 1 }); H.eq(saves, n, "nothing to do, nonsense")
+    go(60, { 31, 1, 8 }, { 31, 3, 1 }); H.eq(table.concat(pic.mix.clip.set, " "), "1 8 2 1 1 1 0"); n = saves; go(8, { 31, 1, 8 }, { 31, 1, 0 }, { 31, 2, 4 }, { 31, 10, 1 }); H.eq(saves, n, "nothing to do, nonsense")
     go(60, { 31, 7, 0 }, { 31, 8, 1 }); H.eq(pic.mix.clip.met, false); H.eq(pic.mix.clip.cnt, true); H.eq(saves, n, "these have functions of their own")
+    H.eq(pic.mix.clip.q, 5, "launch quantization"); go(20, { 31, 9, 8 }); H.eq(quant, 8); H.eq(pic.mix.clip.q, 8); quant = 2; go(40); H.eq(pic.mix.clip.q, 2, "changed on the MPC"); go(8, { 31, 9, 6 }); H.eq(quant, 2, "no such value"); quant = 5; H.eq(saves, n)
     go(8, { 32, 0, 6425 }); H.eq(bpm, 128.5); go(8, { 32, 0, 100 }); H.eq(bpm, 128.5)
     plugin = "reads"; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1, "cannot save: hands off"); H.eq(pic.mix.say[2], "The MPC could not save its settings first, so nothing was changed.")
-    plugin = false; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1); H.eq(pic.mix.clip.set, nil, "an older plugin: no settings")
+    plugin = false; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1); H.eq(pic.mix.clip.set, nil, "an older plugin: no settings"); H.eq(pic.mix.clip.q, nil)
     n = #log; E.engineMode.CurrentPopup.value = "Something"; go(8, { 29, 2, 3 }, { 30, 3, 0 }, { 31, 7, 1 }, { 32, 0, 5000 }); H.eq(#log, n, "a window is open: hands off"); H.eq(bpm, 128.5); E.engineMode.CurrentPopup.value = nil
     run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix.clip, nil, "nobody looks any more"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
   end

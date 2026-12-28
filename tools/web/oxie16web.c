@@ -437,13 +437,12 @@ static int mpcpid(void) {
 	int pid = 0;
 	if (!d) return 0;
 	for (struct dirent *e; !pid && (e = readdir(d));) {
-		char p[280], n[16] = "";
+		char p[280], n[256] = "";
 		if (atoi(e->d_name) < 1) continue;
-		snprintf(p, sizeof p, "/proc/%s/comm", e->d_name);
-		int fd = open(p, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) continue;
-		if (read(fd, n, sizeof n - 1) > 0 && !strcmp(n, "MPC\n")) pid = atoi(e->d_name);
-		close(fd);
+		snprintf(p, sizeof p, "/proc/%s/exe", e->d_name);
+		if (readlink(p, n, sizeof n - 1) < 1) continue;           // not its name: a program can change that, the MPC does
+		char *end = strrchr(n, '/');
+		if (end && !strcmp(end, "/MPC")) pid = atoi(e->d_name);
 	}
 	closedir(d);
 	return pid;

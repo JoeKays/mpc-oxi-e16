@@ -31,7 +31,8 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
 - **Both:** drag the line between clips and mixer. When the mixer gets smaller, its parts go one after the other: the sends first,
   then monitor and MIDI input, output, stem, pan, the number of the volume, the buttons; fader and meters stay. A double click on
   the line makes it half and half. The browser remembers it.
-- **Tempo and metronome** are on top. Type a tempo, or use the arrow keys up and down in the field.
+- **Tempo, launch quantization and metronome** are on top. Type a tempo, or use the arrow keys up and down in the field. `Q` is the
+  `Quantization` of Launch Config: when a clip starts after the tap.
 - **Follow:** off, the page scrolls on its own. On, it goes where the MPC goes: to the part of the matrix the MPC shows, and to the
   selected track.
 
@@ -41,7 +42,7 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
 (it is the same value as `Fixed Length (Bars)`), record launch, clip record to, record arm, tapping a clip selects it, show
 arrangement in clip matrix, metronome and count-in. The page always shows what the MPC really uses, also when it is changed there.
 
-All but metronome and count-in need the OXIE16 Meter plugin of the same version on the drive, but not on a track. MPC scripts
+All but metronome and count-in, and the launch quantization on top, need the OXIE16 Meter plugin of the same version on the drive, but not on a track. MPC scripts
 can set these values, but not read them, and setting one of them makes the MPC load all of them again as they were saved last. Record
 launch, record arm or the metronome would jump back. So the plugin tells the MPC to save them first. Details:
 [HOST_INTERNALS.md](HOST_INTERNALS.md#settings)
@@ -52,7 +53,7 @@ launch, record arm or the metronome would jump back. So the plugin tells the MPC
   Without it, the page still shows what plays, records and stops.
 - While a window is open on the MPC, the page waits until it is closed.
 - Submixes, returns and outputs have no clips here.
-- Not there yet: launch quantization, the color, launch mode and legato of a clip, the settings of a row, follow actions
+- Not there yet: the color, quantization, launch mode and legato of a single clip, the settings of a row, follow actions
   and snapshots. Change these on the MPC.
 - Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/log.html`) shows the versions, whether all files are
   from the same package, and the messages. `Copy all` takes it along for a report.

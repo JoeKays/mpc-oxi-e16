@@ -172,7 +172,7 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | 28 | "somebody looks at the clips", every second, with 1; channel = first row on the screen, value = how many. The columns are those of 1 |
 | 29 | one slot: channel = column, value = row + 256 * action. 0 launch (row 0: the arrangement of the track), 1 select, 2 create, 3 delete, 4 paste, 5 rename, 6 stop the track |
 | 30 | one row: channel = row, value = action + 16 * number. 0 launch, 1 insert (number 1 or 8), 3 insert and capture, 4 clear and 5 delete (number = the count of rows on the screen, else nothing happens), 6 paste (number = the row to copy), 7 stop all |
-| 31 | a setting: channel = its place in `set`, value; 7 metronome, 8 count-in |
+| 31 | a setting: channel = its place in `set`, value; 7 metronome, 8 count-in, 9 launch quantization (as in `q`) |
 | 32 | tempo in 1/50 BPM |
 | 33 | the sum of the name of the clip on the screen, right before 29 with delete or rename. The new name comes with 22 and 24 |
 | 34 | the clip to copy: channel = column, value = row; right before 29 with paste. Never over another clip |
@@ -189,6 +189,7 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | `i` | the clips in this part: `[column, row, color, name]` |
 | `sel`, `org` | the selected slot; column and row at the top left of the screen of the MPC |
 | `bpm`, `met`, `cnt` | tempo, metronome, count-in |
+| `q` | launch quantization: 1 off, 2 8 bars, 3 4 bars, 4 2 bars, 5 1 bar, 7 1/4, 8 1/8, 9 1/16; `null` = not known |
 | `no` | why `set` is `null`: 1 no plugin or an old one, 2 the plugin does not know this version of the MPC software, 3 still looking; 0 = it is known |
 | `set` | `[fixed length, bars, record launch, clip record to, record arm, a tap selects, arrangement in the matrix]`, `null` = the plugin does not know them. Record launch: 0 clip, 1 record or clip, 2 record then clip, 3 record to selection. Clip record to: 0 overdub, 1 play. Record arm: 0 single, 1 multi |
 
