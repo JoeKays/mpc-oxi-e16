@@ -35,6 +35,8 @@ end
   it never hits another one.
 - Once `scan()` has given a number the next call starts a new scan. Keep the number.
 - `livelib.read(path)`, `write`, `exists`, `remove` and `start(program)` work on every MPC OS with Lua 5.4.
+  **They have no limits:** the MPC runs as root, so any controller script can read, change or delete any file and start any program with them.
+  Only install scripts that you trust.
 - A status is 1 = done, 0 = not in this MPC OS, -1 = wrong thread, -2 = no such thing.
 
 All functions with their values are described in [`live-library.lua`](live-library.lua). How it works inside:
