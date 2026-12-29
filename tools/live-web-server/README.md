@@ -98,6 +98,9 @@ Pages from elsewhere cannot use the API, except through MPC Gateway from its own
 
 ## Install, build and test
 
+Unpack the zip of a [release](https://github.com/JoeKays/mpc-live-web-server/releases) on the MPC and run `sh install.sh` in its folder over SSH
+(`sh uninstall.sh` removes it again); `INSTALL.md` in the zip has the details. 
+
 It is an add-in in `/data/mpc-addins/live-web-server/`. The MPC loads `live-web-server.so`, which does one thing: it starts the program next to
 it. That is a process of its own and runs as root, like everything the MPC starts. On the Live III add-ins are not loaded after a reboot, unless
 the patch *restore addins after a reboot* of OpenMPC is installed. Without it the first script with a page starts the server.

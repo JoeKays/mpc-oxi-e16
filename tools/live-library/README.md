@@ -37,9 +37,11 @@ end
 All functions with their values are described in [`live-library.lua`](live-library.lua). How it works inside:
 [`docs/HOST_INTERNALS.md`](../../docs/HOST_INTERNALS.md).
 
-## Where it is
+## Install
 
-`/data/mpc-addins/live-library/live-library.so`. The script loads it from there, so it works after a reboot too, without the patch other
+Unpack the zip of a [release](https://github.com/JoeKays/mpc-live-library/releases) on the MPC and run `sh install.sh` in its folder over SSH
+(`sh uninstall.sh` removes it again); `INSTALL.md` in the zip has the details. It goes to
+`/data/mpc-addins/live-library/live-library.so`. A script loads it from there, so it works after a reboot too, without the patch other
 add-ins need on the Live III. `INTERFACE` in `live-library.lua` is the oldest version that will do: a newer library keeps everything older
 scripts use. For a web page there is the [Live Web Server](../live-web-server/README.md).
 
