@@ -5,6 +5,7 @@
 ### Added
 - **Shift + Rec to Arrange starts and stops the recording of the outputs,** without a page or an E16. The light of the button blinks while it records.
   ([More](https://github.com/JoeKays/mpc-oxi-e16/blob/main/output-recorder/README.md))
+- **`Record Tracks` in the insert works without a script,** so the Live Track Recorder needs neither the Live Mixer nor an E16.
 - The insert shows how many tracks are ready before you start, for example `5/6 tracks armed`.
 
 ### Changed

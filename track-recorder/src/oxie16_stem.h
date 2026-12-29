@@ -25,7 +25,8 @@
 //
 // Threads: producer = the host's audio worker (an instance may migrate between
 // workers, but never runs concurrently with itself); writer = one detached
-// thread alive only while something records; control = the Lua caller.
+// thread alive only while something records; control = the Lua caller, or
+// oxie16_solo.h without a script.
 // The producer never allocates, locks or does I/O.
 #ifndef OXIE16_STEM_H
 #define OXIE16_STEM_H
@@ -96,6 +97,7 @@ struct Inst
 inline Inst                g_inst[kMax];
 inline std::atomic<uint64_t> g_epoch{0};       // epoch << kMax | seen-mask (kMax bits)
 inline std::atomic<int>    g_err{0};
+inline std::atomic<int>    g_named{1};         // 0 = the labels are still being looked up: no file is opened, the ring holds the sound until then
 inline std::atomic<int>    g_writer{0};        // writer thread alive
 #ifndef OXIE16_STEM_DEFAULT_DIR
 #define OXIE16_STEM_DEFAULT_DIR "/nvme/MPC Documents/Recordings"
@@ -449,7 +451,7 @@ inline void* writer_main(void*)
                 }
                 continue;
             }
-            if (!open_[i] && s.head.load(std::memory_order_acquire) > 0)
+            if (!open_[i] && g_named.load(std::memory_order_acquire) && s.head.load(std::memory_order_acquire) > 0)
             {
                 werr[i] = false;
                 if (!sink_open(s)) { werr[i] = true; g_err.store(E_FILE); }

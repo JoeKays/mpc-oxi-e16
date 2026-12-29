@@ -1,8 +1,8 @@
 # Live Track Recorder
 
 Records your tracks while the MPC plays, one FLAC file per track, into `MPC Documents/Recordings`. It works on tracks, submixes and returns.
-Start and stop it with `Tracks` in the Live Mixer, on an OXI E16, or with `Record Tracks` on the page of the insert. One of the two scripts,
-Live Mixer or OXIE16, has to be installed. Everything ships prebuilt.
+Start and stop it with `Record Tracks` on the page of any of the inserts, with `Tracks` in the Live Mixer or on an OXI E16. It works
+without those two. Everything ships prebuilt.
 
 Up to v1.9.3 it was called OXIE16 Meter. If you install by hand, delete the folder `JoeKays - VST - OXIE16 Meter` first: both have the same ID.
 

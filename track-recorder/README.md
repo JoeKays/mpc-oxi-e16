@@ -4,10 +4,16 @@ On the MPC the insert is called `Track Rec`, that fits on a slot. Records your t
 and returns, before the fader. The files are in `MPC Documents/Recordings`. This has nothing to do with the stem separation of the MPC.
 
 Its page says how many inserts there are and how many will record (`5/6 tracks armed`; an insert that is switched off or on a
-channel the MPC does not run does not count). Two switches: **Arm Track** (on for new inserts) and **Record Tracks**, which starts and stops all armed ones. The start needs one
-of the two scripts for now: the [Live Mixer](../docs/MIXER.md), which has buttons for it too, or OXIE16 with an E16.
+channel the MPC does not run does not count). Two switches: **Arm Track** (on for new inserts) and **Record Tracks**, which starts and stops all armed ones. It needs
+nothing else. The [Live Mixer](../docs/MIXER.md) and OXIE16 with an E16 have buttons for it too; with one of them installed the file names
+also have the number of the track (`trk03_Bass` instead of `Bass`). If the switch goes back to off by itself, nothing is armed or the disk cannot be written.
 
 Up to v1.9.3 it was called OXIE16 Meter. The ID is the same, so projects should find it under the new name.
+
+## Without a script
+
+The scripts read the inserts all the time and start the recorder when `Record Tracks` is pressed. If none has done that for 8 seconds, a thread in
+the plugin does it (`src/oxie16_solo.h`). It starts at once and looks up the names of the tracks while the sound waits in memory.
 
 ## The meter in it
 

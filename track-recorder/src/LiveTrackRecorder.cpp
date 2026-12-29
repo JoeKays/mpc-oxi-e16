@@ -84,7 +84,7 @@ std::mutex g_owner_lock;          // never taken by the audio thread
 constexpr int kArm = 0, kRun = 1, kCount = 2;
 
 // "Record Tracks" was switched by hand: 1 = stop, 2 = start. The Lua script fetches it and
-// starts or stops the recorder, so the E16 and the mixer page know about it too.
+// starts or stops the recorder, so the E16 and the mixer page know about it too. Without a script: oxie16_solo.h.
 std::atomic<int> g_run_req{0};
 std::atomic<int64_t> g_run_at{0};
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -157,7 +157,7 @@ public:
         i.name = "Track Rec";                             // short, it has to fit on an insert slot; the project is called Live Track Recorder
         i.vendor = "JoeKays";
         i.uniqueId = MPC_FOURCC('O', 'x', 'M', 't');   // == "uid" in plugin.json; never change it, projects find the plugin by it
-        i.version = 300;                                // 0.3.0
+        i.version = 310;                                // 0.3.1
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -368,8 +368,8 @@ int meter_run()
     if (req != 0)
     {
         if (now_ms() - g_run_at.load(std::memory_order_relaxed) < 100) return 0;   // a project load takes it back, see loadExtraState
-        g_run_req.store(0);
-        if ((req == 2) != runs) return req;
+        int mine = req;                                  // a script and our own thread may look at the same time
+        if (g_run_req.compare_exchange_strong(mine, 0) && (req == 2) != runs) return req;
     }
     const std::lock_guard<std::mutex> hold(g_owner_lock);
     for (MeterRec& r : g_meter)
@@ -381,6 +381,7 @@ int meter_run()
 #endif
 
 #ifdef __linux__
+  #include "oxie16_solo.h"
 OXIE16_TRACKMAP_ENTRY(LiveTrackRecorder)
 #else
 MPC_PLUGIN_ENTRY(LiveTrackRecorder)
@@ -539,7 +540,7 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     int w = 2;
     int64_t run = 0;
 #ifdef __linux__
-    if (!look) run = meter_run();
+    if (!look) { solo::g_script_at.store(now_ms(), std::memory_order_relaxed); run = meter_run(); }
 #endif
     for (int i = 0; i < kMaxMeterInstances; ++i)
     {

@@ -136,7 +136,8 @@ uses the same two ways under `/webmixer/`, with a picture of its own: `v`, `n` a
 **Next to `OXIE16.lua`.** Both scripts run in the MPC and do not talk to each other, except for one thing: reading the Live Track Recorder inserts
 takes their peaks away, so only one script may do that. `OXIE16.lua` writes a number to `/dev/shm/oxie16-script` every second. While it
 changes, the mixer calls `oxie16_meter_read` with 1 as the first argument (only look), and leaves it to `OXIE16.lua` to find the tracks of the
-inserts and to start the recorder when `Record Tracks` is pressed in one. After six seconds of silence it does all that itself. Both ask the
+inserts and to start the recorder when `Record Tracks` is pressed in one. After six seconds of silence it does all that itself. Without both scripts the insert starts the
+recorder itself, 8 seconds after the last call with 0. Both ask the
 recorders for their state, so a recording that was started on one side shows on the other. Code both need is in `shared/`,
 `tools/embed-libs.py` copies it into them.
 

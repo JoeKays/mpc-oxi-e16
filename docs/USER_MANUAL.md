@@ -305,7 +305,7 @@ Since v1.9.2 the insert is only needed on the channels you want to record, each 
 a firmware is different and these cannot be read, the insert delivers them as described here.
 
 Its page has two switches. **Arm Track** (on for new inserts): switched off, the recorder leaves this channel out.
-**Record Tracks** starts and stops it for all armed channels and is on in every insert while it runs. Next to them it says how many inserts there are and how many of them will record, for example `5/6 tracks armed`. The
+**Record Tracks** starts and stops it for all armed channels and is on in every insert while it runs, also without the E16 and the Live Mixer. Next to them it says how many inserts there are and how many of them will record, for example `5/6 tracks armed`. The
 browser mixer has buttons for both.
 
 The Live Track Recorder is a small VST2 insert plugin, called `Track Rec` on the MPC,

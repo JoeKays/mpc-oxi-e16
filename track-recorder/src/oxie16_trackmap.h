@@ -34,6 +34,7 @@ using namespace mpclib;
 struct Live { std::atomic<uint64_t> aeff{0}; std::atomic<int64_t> id{0}; };
 inline Live g_live[48];
 inline AEffectDispatcherProc g_real = nullptr;
+inline void (*g_created)() = nullptr;                   // called for every new instance, on the thread of the host
 
 inline void add(AEffect* e, int64_t id)
 {
@@ -224,6 +225,7 @@ inline const std::string& nameForId(int64_t id)
             trackmap::g_real = e->dispatcher;                                                      \
             e->dispatcher = &trackmap::dispatch;                                                   \
             trackmap::add(e, static_cast<PluginClass*>(e->object)->regId());                       \
+            if (trackmap::g_created != nullptr) trackmap::g_created();                             \
         }                                                                                          \
         return e;                                                                                  \
     }
