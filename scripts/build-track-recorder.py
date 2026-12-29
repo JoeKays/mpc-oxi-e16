@@ -17,8 +17,8 @@ What it does:
     1. Locates the SDK checkout. Default: sibling of this repo
        (<repo>/../mpc-plugin-builder-sdk). Override with --sdk PATH or the
        MPC_PLUGIN_SDK environment variable.
-    2. Verifies the SDK export map exports the two Lua-bridge symbols
-       (oxie16_meter_read / oxie16_meter_assign) and patches it if missing
+    2. Verifies the SDK export map exports the Lua-bridge symbols
+       (oxie16_meter_*) and patches it if missing
        (idempotent, preserves line endings; see track-recorder/README.md).
     3. Runs the SDK build: <sdk>/tools/build.py <repo>/track-recorder
        with all args after `--` passed through (--target, --toolchain,
@@ -42,7 +42,7 @@ import re
 import subprocess
 import sys
 
-BRIDGE_SYMBOLS = "oxie16_meter_read; oxie16_meter_assign"
+BRIDGE_SYMBOLS = "oxie16_meter_read; oxie16_meter_assign; oxie16_meter_rec; oxie16_meter_vst"
 
 
 def log(msg):
@@ -57,6 +57,8 @@ def fail(msg):
 def main(argv):
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     project = os.path.join(repo, "track-recorder")
+    if not os.path.isdir(project):                       # in its own repository: this file is build.py next to plugin.json
+        repo = project = os.path.dirname(os.path.abspath(__file__))
 
     # --- Parse our own args; everything after `--` goes to the SDK build. ---
     sdk = os.environ.get(
@@ -101,11 +103,11 @@ def main(argv):
     exports_map = os.path.join(sdk, "tools", "exports.map")
     with open(exports_map, "rb") as fh:
         text = fh.read().decode("utf-8")
-    if "oxie16_meter_read" in text:
+    if all(x in text for x in BRIDGE_SYMBOLS.split("; ")):
         log("[1/3] exports.map already exports the Lua bridge symbols")
     else:
         patched, n = re.subn(
-            r"global:\s*VSTPluginMain;",
+            r"global:\s*VSTPluginMain;(?:\s*oxie16_\w+;)*",
             "global: VSTPluginMain; %s;" % BRIDGE_SYMBOLS,
             text,
             count=1,
