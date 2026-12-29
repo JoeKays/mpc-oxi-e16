@@ -9,7 +9,7 @@
   const WORD = { 6: 'PREPARE', 7: 'RECORD', 8: 'EXIT', 9: 'PREPARE', 10: 'OVERDUB', 11: 'EXIT' };   // the words of the MPC
   const TELL = ['no slot', 'empty', 'stopped', 'prepared to play', 'playing', 'prepared to stop', 'prepared to record', 'recording', 'exiting recording', 'prepared to overdub', 'overdubbing', 'exiting recording'];
   const cols = new Map();                                     // track id -> { el, head, no, name, cells }
-  let chosen = null, first = true, M = null, clip = null, strips = null, playing = false, rows = 0, lines = [], copied = null, copiedRow = null, picked = '', pickedAt = 0;
+  let chosen = null, first = true, focused = -1e9, M = null, clip = null, strips = null, playing = false, rows = 0, lines = [], copied = null, copiedRow = null, picked = '', pickedAt = 0;
 
   const h = (...a) => M.h(...a);
   const pitch = () => (lines[0] ? lines[0].offsetHeight + 2 : 44);
@@ -22,14 +22,14 @@
     const s = strips.get(id), c = { id, cells: [], sig: '' };
     c.no = h('small', {}); c.name = h('b', {});
     c.head = h(id < 128 ? 'button' : 'div', { className: 'mx-head cl-head' }, c.no, c.name);
-    if (id < 128) { c.head.type = 'button'; c.head.title = s.head.title; M.hold(s, c.head); c.head.addEventListener('click', () => M.choose(s)); }
+    if (id < 128) { c.head.type = 'button'; c.head.title = 'Select this track on the MPC'; M.hold(s, c.head, () => track(id)); c.head.addEventListener('click', () => track(id)); }
     c.el = h('div', { className: 'cl-col' }, c.head);
     return c;
   }
   function fill() {                                           // as many cells as there are rows
     lines.slice(rows).forEach((e) => e.remove()); lines.length = Math.min(lines.length, rows);
     while (lines.length < rows) {
-      const r = lines.length, b = h('button', { type: 'button', className: 'cl-row', title: (r ? 'Launch row ' + r : 'Launch the arrangement') + '. Right click or long press: more' }, h('small', {}, r ? String(r) : 'Arrange'), h('i', {}), h('em', { ariaHidden: 'true' }));
+      const r = lines.length, b = h('button', { type: 'button', className: 'cl-row', title: (r ? 'Launch row ' + r : 'Launch the arrangement') + '. Right click or long press: only select it' }, h('small', {}, r ? String(r) : 'Arrange'), h('i', {}), h('em', { ariaHidden: 'true' }));
       b.dataset.r = r; b.setAttribute('aria-label', r ? 'Launch row ' + r : 'Launch the arrangement'); lines.push(b); $('cl-more').before(b);
     }
     for (const c of cols.values()) {
@@ -112,7 +112,7 @@
     }
     for (const c of cols.values()) { const i = c.id - clip.x; run(c, clip.p && i >= 0 && i < clip.w ? parseInt(clip.p.substr(i * 2, 2), 16) : 255); }
     deco(clip.l);
-    if (clip.sel.join() !== chosen) { if ((chosen !== null || first) && clip.sel[0] >= 0 && clip.sel[1] >= 0) { first = false; Panel.show(clip.sel[0], clip.sel[1]); } chosen = clip.sel.join(); }
+    if (clip.sel.join() !== chosen) { if ((chosen !== null || first) && performance.now() - focused > 1000 && clip.sel[0] >= 0 && clip.sel[1] >= 0) { first = false; Panel.show(clip.sel[0], clip.sel[1]); } chosen = clip.sel.join(); }
     Panel.take(clip);
     bar();
   }
@@ -123,7 +123,7 @@
   }
   const room = () => $('mx-scroll').clientHeight - (M.view() === 'both' ? $('mx-strips').offsetHeight : 0) - 40;
 
-  // ---------------------------------------------------------------- hands: tap = launch, long press or right click = menu
+  // ---------------------------------------------------------------- hands: tap = launch, long press or right click = only select
   function tap(el) {
     const r = +el.dataset.r;
     focus(el);
@@ -139,31 +139,19 @@
     let t = null, at = null, eat = 0;
     const off = () => { clearTimeout(t); t = null; };
     grid.addEventListener('click', (ev) => { const el = hit(ev), late = performance.now() - eat < 1500; eat = 0; if (el && !late) tap(el); });
-    grid.addEventListener('contextmenu', (ev) => { const el = hit(ev); if (!el) return; ev.preventDefault(); off(); if (ev.pointerType === 'touch') eat = performance.now(); menu(el); });
-    grid.addEventListener('pointerdown', (ev) => { off(); eat = 0; const el = hit(ev); if (!el || ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); menu(el); }, 550); });
+    grid.addEventListener('contextmenu', (ev) => { const el = hit(ev); if (!el) return; ev.preventDefault(); off(); if (ev.pointerType === 'touch') eat = performance.now(); pick(el); });
+    grid.addEventListener('pointerdown', (ev) => { off(); eat = 0; const el = hit(ev); if (!el || ev.pointerType === 'mouse') return; at = ev; t = setTimeout(() => { eat = performance.now(); pick(el); }, 550); });
     grid.addEventListener('pointermove', (ev) => { if (t && Math.hypot(ev.clientX - at.clientX, ev.clientY - at.clientY) > 8) off(); });
     for (const w of ['pointerup', 'pointercancel', 'pointerleave']) grid.addEventListener(w, off);
     $('mx-scroll').addEventListener('scroll', off, { passive: true });
   }
 
-  // ---------------------------------------------------------------- menus
+  // ---------------------------------------------------------------- what the panel can do
   function ask2(d, text, more, name, f) {                     // sure?
     const no = h('button', { type: 'button' }, 'Cancel'), yes = h('button', { type: 'button', className: 'danger' }, name);
     no.addEventListener('click', () => d.close()); yes.addEventListener('click', () => { d.close(); f(); });
     d.replaceChildren(h('p', { id: 'cl-menu-text' }, text), h('p', {}, more), h('div', {}, no, yes));
     no.focus();
-  }
-  function open(title, items) {                               // [text, function, class, off]
-    const d = $('cl-menu');
-    if (d.open) return;
-    const list = h('div', { className: 'list' }, ...items.filter(Boolean).map(([text, f, cls, no]) => {
-      const b = h('button', { type: 'button', className: cls || '', disabled: !!no }, text);
-      b.addEventListener('click', () => { if (f(d) !== true) d.close(); });
-      return b;
-    }));
-    const x = h('button', { type: 'button' }, 'Cancel'); x.addEventListener('click', () => d.close());
-    d.replaceChildren(h('p', { id: 'cl-menu-text' }, title), list, h('div', {}, x));
-    d.showModal(); x.focus();
   }
   function paste(id, r) { if (copied) { Live.mix(OP.from, copied[0], copied[1]); send('paste', id, r); } }
   function remove(d, id, r, name) { ask2(d, `Delete the clip ${name || label(r)}?`, 'It is removed from the project on the MPC.', 'Delete', () => { Live.mix(OP.sum, id, M.sum(name)); send('remove', id, r); }); }
@@ -184,25 +172,36 @@
     d.replaceChildren(form); box.focus(); box.select();
     return true;
   }
-  function focus(el) { Panel.show(el.classList.contains('cl-row') ? null : +el.dataset.c, +el.dataset.r); }
-  function menu(el) {
-    const r = +el.dataset.r;
+  function focus(el) { const all = el.classList.contains('cl-row'); focused = performance.now(); Panel.show(all ? null : +el.dataset.c, +el.dataset.r, all ? 'row' : 'clip'); }
+  // right click or long press: only select, nothing is launched and nothing opens
+  function pick(el) {
     focus(el);
-    if (el.classList.contains('cl-row')) {
-      const sure = (what, text, more, name) => [name, (d) => { const seen = rows; ask2(d, text, more, name, () => line(what, r, seen)); return true; }, 'danger'];
-      const copy = ['Copy', () => { copiedRow = r; }];
-      if (!r) open('Arrangement', [copy, sure('clear', 'Clear the arrangement?', 'Everything in it is removed, on all tracks.', 'Clear')]);
-      else open(label(r), [['Insert row', () => line('insert', r, 1)], ['Insert 8 rows', () => line('insert', r, 8)], ['Insert & capture what plays', () => line('capture', r)], copy,
-        [copiedRow === null ? 'Paste' : 'Paste ' + label(copiedRow).toLowerCase(), () => line('paste', r, copiedRow), '', copiedRow === null || copiedRow === r],
-        sure('clear', `Clear row ${r}?`, 'All clips in it are removed.', 'Clear'), sure('remove', `Delete row ${r}?`, 'It goes with all its clips, the rows below move up.', 'Delete')]);
-      return;
-    }
-    const id = +el.dataset.c, x = cols.get(id).cells[r], name = x.name, title = `${strips.get(id).title}, ${label(r)}`;
-    if (!r) { open(title, [['Launch the arrangement of this track', () => send('launch', id, 0)], ['Stop the clips of this track', () => send('stop', id, 0)]]); return; }
-    const from = copied && copied[2];
-    if (x.st < 2) open(title, [['Create clip', () => send('create', id, r)], [from ? `Paste "${from}"` : 'Paste', () => paste(id, r), '', !copied], ['Select', () => send('select', id, r)], ['Stop the clips of this track', () => send('stop', id, r)]]);
-    else open(name ? `${title}: ${name}` : title, [['Select', () => send('select', id, r)], ['Rename...', (d) => rename(d, id, r, name)], ['Clip settings on the MPC', () => send('window', id, r)], ['Copy', () => { copied = [id, r, name || label(r)]; }], ['Stop the clips of this track', () => send('stop', id, r)],
-      ['Delete', (d) => { remove(d, id, r, name); return true; }, 'danger']]);
+    if (el.classList.contains('cl') && +el.dataset.r) send('select', +el.dataset.c, +el.dataset.r);
+  }
+  function track(id) { M.choose(strips.get(id)); Panel.track(id); }
+  function act(what, id, r) {                                 // the buttons of the panel
+    const d = $('cl-menu'), x = cols.get(id) && cols.get(id).cells[r], s = strips.get(id), seen = rows;
+    const sure = (text, more, name, f) => { ask2(d, text, more, name, f); d.showModal(); };
+    if (d.open) return;
+    if (what === 'insert') line('insert', r, 1);
+    else if (what === 'insert8') line('insert', r, 8);
+    else if (what === 'capture') line('capture', r);
+    else if (what === 'copyRow') copiedRow = r;
+    else if (what === 'pasteRow') { if (copiedRow !== null && copiedRow !== r) line('paste', r, copiedRow); }
+    else if (what === 'clearRow') sure(r ? `Clear row ${r}?` : 'Clear the arrangement?', r ? 'All clips in it are removed.' : 'Everything in it is removed, on all tracks.', 'Clear', () => line('clear', r, seen));
+    else if (what === 'removeRow') sure(`Delete row ${r}?`, 'It goes with all its clips, the rows below move up.', 'Delete', () => line('remove', r, seen));
+    else if (what === 'stop') send('stop', id, r);
+    else if (what === 'arrange') send('launch', id, 0);
+    else if (what === 'renameTrack') M.edit(s, matchMedia('(pointer:fine)').matches, true);
+    else if (what === 'removeTrack') M.drop(s);
+    else if (what === 'trackSettings') M.show(s, 1);
+    else if (what === 'inserts') M.show(s, 0);
+    else if (!x) return;
+    else if (what === 'create' || what === 'window') send(what, id, r);
+    else if (what === 'copy') copied = [id, r, x.name || label(r)];
+    else if (what === 'paste') paste(id, r);
+    else if (what === 'rename') { d.replaceChildren(); d.showModal(); rename(d, id, r, x.name); }
+    else if (what === 'remove') { d.showModal(); remove(d, id, r, x.name); }
   }
 
   // ---------------------------------------------------------------- top bar and the settings for launching and recording
@@ -281,26 +280,28 @@
     t.addEventListener('change', () => tempo(parseFloat(t.value.replace(',', '.'))));
     t.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') t.blur(); if (ev.key === 'Escape') { bar(); t.blur(); } if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); tempo((clip ? clip.bpm : 120) + (ev.key === 'ArrowUp' ? 1 : -1)); } });
     hands();
-    Panel.start({ h, slot, reveal, here: mark, moved: () => window.dispatchEvent(new Event('resize')), act: (what, id, r) => {
-      const x = cols.get(id) && cols.get(id).cells[r], d = $('cl-menu');
-      if (!x || d.open) return;
-      if (what === 'create') send('create', id, r); else if (what === 'window') send('window', id, r); else if (what === 'copy') copied = [id, r, x.name || label(r)];
-      else if (what === 'paste') paste(id, r); else if (what === 'rename') { d.replaceChildren(); d.showModal(); rename(d, id, r, x.name); } else if (what === 'remove') { d.showModal(); remove(d, id, r, x.name); }
-    }, sure: (text, more, name, f) => { const d = $('cl-menu'); if (!d.open) { ask2(d, text, more, name, f); d.showModal(); } } });
+    Panel.start({ h, slot, reveal, here: mark, beside, act, moved: () => window.dispatchEvent(new Event('resize')),
+      sure: (text, more, name, f) => { const d = $('cl-menu'); if (!d.open) { ask2(d, text, more, name, f); d.showModal(); } } });
+  }
+  function beside(id, by) {                                   // the track left or right of it, null = none
+    const l = [...cols.values()].filter((c) => c.id < 128).sort((a, b) => a.el.offsetLeft - b.el.offsetLeft).map((c) => c.id), i = l.indexOf(id) + by;
+    return i >= 0 && i < l.length ? l[i] : null;
   }
   function slot(id, r) {                                      // for the panel
     const c = cols.get(id), x = c && c.cells[r];
-    return { there: !!x && x.st > 1, name: x ? x.name : '', track: strips && strips.get(id) ? strips.get(id).title : '', rows, copied: !!copied };
+    return { there: !!x && x.st > 1, name: x ? x.name : '', track: strips && strips.get(id) ? strips.get(id).title : '', number: id === null ? 0 : id + 1, rows, copied: copied ? copied[2] : '', copiedRow };
   }
   let here = null;
-  function mark(id, r) {                                      // the slot the panel shows
-    const e = id === null || (id === 0 && !r) ? lines[r] : cols.get(id) && cols.get(id).cells[r] ? cols.get(id).cells[r].el : null;
+  function mark(id, r, tab) {                                      // the slot the panel shows
+    const e = id === null ? lines[r] : tab === 'track' && cols.get(id) ? cols.get(id).head : cols.get(id) && cols.get(id).cells[r] ? cols.get(id).cells[r].el : null;
     if (e === here) return;
     if (here) here.removeAttribute('data-here');
     if (e) e.setAttribute('data-here', '');
     here = e;
   }
-  function reveal(id, r) { const e = id === null ? lines[r] : cols.get(id) && cols.get(id).cells[r] && cols.get(id).cells[r].el, box = $('mx-scroll'); if (!e) return; const y = r * pitch(), high = room() - pitch(); if (y < box.scrollTop) box.scrollTop = y; else if (y > box.scrollTop + high) box.scrollTop = y - high; }
+  function reveal(id, r, side) {
+    if (side) { const c = cols.get(id), b = $('mx-scroll'); if (c) { const x = c.el.offsetLeft, w = $('cl-rows').getBoundingClientRect().left - b.getBoundingClientRect().left - c.el.offsetWidth; if (x < b.scrollLeft) b.scrollLeft = x; else if (x > b.scrollLeft + w) b.scrollLeft = x - w; } return; }
+    const e = id === null ? lines[r] : cols.get(id) && cols.get(id).cells[r] && cols.get(id).cells[r].el, box = $('mx-scroll'); if (!e) return; const y = r * pitch(), high = room() - pitch(); if (y < box.scrollTop) box.scrollTop = y; else if (y > box.scrollTop + high) box.scrollTop = y - high; }
   let org = '';
   function follow(always) {                                   // go where the MPC looks, when it moves
     if (!clip) return;

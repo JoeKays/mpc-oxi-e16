@@ -192,6 +192,7 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 | 14 | row | sets the monitor of an audio track to `a`: status |
 | 15 | row | Send To: `a` = 0 none, or the row of the target + 1, with its hash1 from bit 16 up: status |
 | 16 | row | rows, 0 unknown / 1 none / 2 a track, its hash1, its hash2, valid |
+| 29 | row | the meters of up to four rows, all five values are described in `oxie16_trackmap.h` |
 
 Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value, -3 Send To
 would come back to the same track.
@@ -353,6 +354,24 @@ used. The windows of the insert effects are not opened this way, they would show
   only on the main thread and only for a slot with an effect in it. `Mixable` is `Program+0x78`; `Effects` and `EngineMode` are the
   objects of these classes the engine points to (`+0xaf0` and `+0x210` in 3.11.0.12), found by class. Without all three: the list.
 
+## Meters and notes
+
+The MPC has meters of its own for every channel, of the class `MixableMeter`. A script cannot see them, the plugin reads them (cmd 29). The places
+are the same in 3.11.0.12, 3.10.1.12 and 3.10.0.49.
+
+| Meter | Where | What |
+|---|---|---|
+| 0-3 of a `Program` | `Program + 0x468`, `0x4c0`, `0x518`, `0x570` | audio: at the input, before the inserts, after them, after fader and pan. We read the last one |
+| 0-1 of a `Track` | `Track + 0x5c8`, `0x620` (our base of the track is `Track + 0x818`) | the velocity of its notes: as played, and after volume and pan |
+
+- In a meter: left and right at `+0x34` and `+0x38` (float, 1.0 = 0 dBFS or velocity 127, they fall by themselves), on or off at `+0x4c`.
+- **A meter only measures while something shows it.** Otherwise it stands still at 0.00001. `MixableMeter::enable(bool)`, `+0x10` in the vtable,
+  sets that one atomic byte. The plugin calls it for the channels it reads, on the main thread, after a look at the class and the first five
+  instructions, and never switches off: the MPC does that itself when it leaves its mixer, and the next read switches on again. While
+  a window is open on the MPC the plugin only reads.
+- `Program` meters are fed by `0x2c3af08(Mixable, buffer, samples, number)`, the ones of a track by `0x2c399ec(MidiMixable, number, velocity)`,
+  which the players of the notes call. `TrackVuMeters` lets the ones of the tracks fall every 50 ms.
+
 ## Do it again
 
 ```sh
@@ -386,7 +405,9 @@ The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
    (`0x2025c98`), it has the offset and the function: `kAudioMonitor`, `kMonitorSetter`.
 6. **Send To is gone:** `mpcre.py class 23SetTrackMidiSendCommand`, entry `+0x40`, has both offsets and the function: `kSendCommand`,
    `kSendSetter`, `kSendProperty`, `kSendValue`.
-7. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
+7. **The meters stand still:** `mpcre.py class 12MixableMeter`, entry `+0x10`, against `kMeterEnableCode`; the places are `kProgramMeter` and
+   `kTrackNotes`.
+8. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
    a Send To with the screen of the MPC, then set each of them and listen.
 
 The tests use stand-ins with the same class names and offsets: `tools/meterinsert/tests/test_trackmap.cpp`.

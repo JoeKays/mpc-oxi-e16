@@ -6,6 +6,7 @@
 #endif
 #include "mpc_plugin.h"
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -72,6 +73,7 @@ struct Keys { V(0) V(1) V(2) V(3) virtual const void* key(uint64_t c) const { re
 static struct { void* factory; int value; uint64_t sequence; const void* key; int row; int n; } g_clip;
 static void setClip(void* f, int value, uint64_t sequence, const void* key, int row) { g_clip = { f, value, sequence, key, row, g_clip.n + 1 }; }
 static void setEnd(void* f, int value) { g_clip.factory = f; g_clip.value = value; ++g_clip.n; }
+struct MixableMeter { virtual ~MixableMeter() {} virtual void enable(bool x) { on = x; if (!x) l = r = 1e-5f; } char pad[0x2c] = {}; float l = 1e-5f, r = 1e-5f; char pad2[0x10] = {}; bool on = false; char tail[8] = {}; };
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackView;
@@ -357,6 +359,25 @@ int main()
         engine->at.put(0x720 - 8, new Effects); call(dp, v, 23, 2, a, b); if (v[0] || effects->n != 1) { printf("two of them\n"); return 1; }
         engine->at.put<uint64_t>(0x700 - 8, 0); engine->at.put<uint64_t>(0x720 - 8, 0);
         call(99, v, 22, 0, a, b); if (v[0]) { printf("inserts of no track\n"); return 1; }
+        call(0, v, 17);
+    }
+    // cmd 29: the meters of the MPC
+    {
+        routes(n); int dp = -1, sp = -1;
+        for (int p = 0; p < n; ++p) { call(p, v, 11); if (rowIs(v, "Drum Track")) dp = p; if (rowIs(v, "Submix 1")) sp = p; }
+        call(dp, v, 29, sp, -1, 999); if (v[0] != 1 || v[1] || v[2] || v[3] || v[4]) { printf("meters where there are none: %llx\n", (long long)v[1]); return 1; }
+        auto* post = new ((char*)drum->x->owner + 0x570) MixableMeter; auto* bus = new ((char*)submix->strip + 0x570) MixableMeter;
+        MixableMeter* notes[2] = { new ((char*)drum + 0x5c8) MixableMeter, new ((char*)drum + 0x620) MixableMeter };
+        call(dp, v, 29, sp, -1, -1); if (v[1] || post->on) { printf("meters without the known function\n"); return 1; }
+        trackmap::g_meterEnable = (uint64_t)(uintptr_t)+[](void* m, bool x) { ((MixableMeter*)m)->enable(x); };
+        call(dp | 1 << 16, v, 29, -1, -1, -1); if (!(v[1] >> 48 & 1) || post->on || notes[0]->on) { printf("switched on while a window is open\n"); return 1; }
+        call(dp, v, 29, sp, -1, -1); if (!post->on || !bus->on || !notes[0]->on || !notes[1]->on) { printf("meters are off\n"); return 1; }
+        post->l = 0.5f; post->r = 2.0f; notes[0]->l = 0.8f; notes[1]->r = 0.4f; bus->l = NAN; bus->r = 50.0f;
+        call(-1, v, 29, dp, sp, -1);
+        if (v[1] || v[4] || (v[2] & 0xfffff) != 50000 || (v[2] >> 20 & 0xfffff) != 200000 || (v[2] >> 40 & 0xff) != 102 || v[2] >> 48 != 3) { printf("meters: %llx\n", (long long)v[2]); return 1; }
+        if ((v[3] & 0xfffff) || (v[3] >> 20 & 0xfffff) != 1000000 || v[3] >> 40 != 1 << 8) { printf("meters of a submix: %llx\n", (long long)v[3]); return 1; }
+        notes[0]->l = 64.0f; call(dp, v, 29, -1, -1, -1); if ((v[1] >> 40 & 0xff) != 64) { printf("velocity like MIDI\n"); return 1; }
+        std::thread([&] { call(dp, v, 29, -1, -1, -1); }).join(); if (v[0] != -1 || v[1]) { printf("meters on another thread\n"); return 1; }
         call(0, v, 17);
     }
     // cmd 21: launch quantization

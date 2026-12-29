@@ -1,5 +1,32 @@
 # Changelog
 
+## v1.9.2
+
+*(Released 29.12.2026)*
+
+**Meters for every channel without an insert, and the notes of each track in the mixer.** Guide:
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+
+> **Updating from v1.9.1, v1.9.0 or v1.8.0:** only the MPC side changed, the E16 keeps its scene.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. Open `http://<address of the MPC>:8616/#mixer` in a browser in the same network and reload the page once.
+>
+> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too.
+
+### Added
+- **Meters without an insert:** the mixer and the E16 show the meters of the MPC itself, for all tracks, submixes and returns. The OXIE16 Meter insert
+  is only needed on channels you want to record as stems.
+- **Notes in the mixer:** a dashed line beside the meter goes up with every note of the track, as high as its velocity.
+- **The clip panel has tabs** for the clip, its row and its track, with everything that was in the right click menus.
+
+### Changed
+- Right click and long press on a clip or a row only select, no menu opens any more.
+
+### Fixed
+- The last tracks and the row buttons stayed behind the clip panel, the page now scrolls far enough.
+
 ## v1.9.1
 
 *(Released 29.12.2026)*

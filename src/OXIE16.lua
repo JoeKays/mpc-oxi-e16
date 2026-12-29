@@ -133,7 +133,7 @@ local meterLoaded, meterPairs = false, nil               -- MASTER METER: lazy-l
 local clipAt = {}                                        -- MASTER METER: tick of the last 0 dBFS clip per device pair (flash arm window)
 local lastFb, fbAt = -1, -1000                           -- MASTER METER: last-sent clip bitmap + its tick (change-triggered, 10-tick heal while clipping)
 -- TRACK METER: group per-slot VU, mute and fader caches under one local to stay below the MPC chunk-local limit.
-local TVU = { side = {}, tpv = {}, tpc = {}, tclip = {}, tmut = {}, spv = {}, spc = {}, smut = {}, tvol = {}, smvol = {} }
+local TVU = { nat = {}, side = {}, tpv = {}, tpc = {}, tclip = {}, tmut = {}, spv = {}, spc = {}, smut = {}, tvol = {}, smvol = {} }
 local function faderGain(v)                               -- TRACK METER: MPC fader law = the scene text() twin: dB = 40 log10(v) + 6,
 -- so the linear gain is ~ 2*v*v (0 dB at ~71 % fader, +6 dB at the top).
 -- v is the FADER POSITION, not a linear gain -- reading it as a linear gain runs up to 6 dB too quiet (device-verified)
@@ -2878,7 +2878,9 @@ do
           local i = s.type == "return" and s.index + 7 or s.index - 1
           if s.type == "track" then lv, clip, TVU.tvol[i] = TVU.tpv[i], TVU.tclip[i], f
           else lv, clip = TVU.spv[i], TVU.tclip[i + 128] end
-          if lv then lv = c.mute and 0 or lv * faderGain(type(f) == "number" and f or 1) end
+          local own = TVU.own(s.type == "track" and i or i + 128)
+          if own then lv = math.max(own[1], own[2])        -- the MPC measures after the fader
+          elseif lv then lv = c.mute and 0 or lv * faderGain(type(f) == "number" and f or 1) end
         end
         if lv then
           local x = math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))
@@ -4163,6 +4165,100 @@ do
     X.slow = X.slow % #o + 1
     look(o[X.slow], true)
   end
+  -- The meters of the MPC itself, after the fader, and the velocity of the notes: the meter plugin reads them for any channel (cmd 29 of
+  -- oxie16_trackmap.h), no insert needed. TVU.nat[id] = { left, right, velocity 0-127, tick }. Only what somebody sees is read.
+  local M = { key = {}, asked = {}, had = {}, rest = 0 }
+  local function onE16()                                   -- the channels whose level the E16 shows
+    local t, at = {}, S.mp.pages and S.mp.pages[cur]
+    if not (CFG.meterVU and connected) then return t end
+    for k = 0, 15 do
+      if at then
+        local r = S.mp.cells[k]
+        local s = r and r.meter and r.source
+        local base = s and (s.type == "track" and -1 or s.type == "submix" and 127 or s.type == "return" and 135)
+        if base and type(s.index) == "number" then t[#t + 1] = s.index + base end
+      elseif S.bp() == 13 then t[#t + 1] = k
+      elseif S.bp() == 14 and k < 12 then t[#t + 1] = 128 + k end
+    end
+    return t
+  end
+  local function pageOf(id, web)
+    local key = web and X.ch[id] and X.ch[id].key
+    if not key then
+      if M.key[id] == nil or tick % 25 == id % 25 then
+        local o = strip(id)
+        local raw = o and get(o, "Name")
+        M.key[id] = type(raw) == "string" and raw ~= "" and S.tmi and S.tmi.nameHash and string.format("%d:%d", S.tmi.nameHash(raw))
+      end
+      key = M.key[id]
+    end
+    if not key then return -1 end
+    local p = X.o.page[key]
+    if not p and not M.asked[key] then M.asked[key], M.walk, X.o.due = true, true, X.o.due or tick + 25 end
+    return p or -1
+  end
+  local function readMeters(ids, web)
+    local o, flag = X.o, M.pop and 1 << 16 or 0            -- a window is open: read, but switch nothing on
+    for i = 1, #ids, 4 do
+      local p, any = {}, false
+      for j = 1, 4 do
+        local x = ids[i + j - 1] and pageOf(ids[i + j - 1], web) or -1
+        p[j], any = x < 0 and -1 or x | flag, any or x >= 0
+      end
+      if any and o.fn then
+        local ok, r = pcall(function() return { o.fn(29, p[1], p[2], p[3], p[4]) } end)
+        if not ok or #r ~= 5 then
+          o.noMeters, TVU.nat = true, {}
+          log("mixer: the meter plugin does not know the meters of the MPC (older version?)")
+          return
+        end
+        for j = 1, r[1] == 1 and 4 or 0 do
+          local id, v = ids[i + j - 1], r[j + 1]
+          if p[j] >= 0 and v ~= 0 then
+            local n, l, s = TVU.nat[id] or {}, (v & 0xFFFFF) / 1e5, (v >> 20 & 0xFFFFF) / 1e5
+            TVU.nat[id], M.had[id] = n, true
+            if v >> 48 & 1 == 1 then n[1], n[2] = l, s else n[1], n[2] = nil, nil end
+            n[3], n[4] = v >> 49 & 1 == 1 and v >> 40 & 0xFF or nil, tick
+            if math.max(l, s) >= CFG.clipAt then TVU.tclip[id] = tick end
+            if not TVU.heard and math.max(l, s) > 0.001 then TVU.heard = true log("mixer: the meters of the MPC work, first on channel " .. id) end
+            if not M.notes and (n[3] or 0) > 0 then M.notes = true log("mixer: notes are seen, first on channel " .. id .. ", velocity " .. n[3]) end
+          elseif p[j] >= 0 and M.had[id] then              -- the track is another one now: look again
+            M.had[id], M.asked, M.walk, o.due = nil, {}, true, o.due or tick + 25
+          end
+        end
+      end
+    end
+  end
+  function TVU.own(id)                                     -- the insert is still better as long as nothing was heard here
+    local n = TVU.nat[id]
+    if n and n[1] and tick - n[4] < 100 and (TVU.heard or (id < 128 and TVU.tpv[id] or TVU.spv[id - 128]) == nil) then return n end
+  end
+  function X.meters()
+    local o, web = X.o, X.on()
+    if o.noMeters or o.off then return end
+    local e, ids = onE16(), {}
+    if not web and #e == 0 then return end
+    if M.pop == nil or tick % 5 == 0 then M.pop = popupOpen() == true end
+    if not web and M.walk and not M.pop then               -- else X.step does it
+      local was = o.page
+      X.outs()
+      if o.page ~= was and next(o.page) then M.walk = nil end
+    end
+    for i = 1 + tick % 2, #e, 2 do ids[#ids + 1] = e[i] end
+    if web then
+      local all = sorted()
+      for _ = 1, math.min(12, X.count) do                  -- what the page shows first, the rest slowly
+        M.near = ((M.near or 0) + 1) % math.max(1, X.count)
+        local id = all[X.first + M.near]
+        if id and id < 140 then ids[#ids + 1] = id end
+      end
+      for _ = 1, math.min(4, #all) do
+        M.rest = M.rest % #all + 1
+        if all[M.rest] < 140 then ids[#ids + 1] = all[M.rest] end
+      end
+    end
+    readMeters(ids, web)
+  end
   function X.set(op, id, x)
     if op == 1 then
       if not X.on() then X.find, X.pop = 0, nil end
@@ -4245,25 +4341,28 @@ do
     end
     look(id, op > 11)
   end
-  function X.json()                                        -- u = the meters, left and right, two hex digits each, -60..0 dBFS after the fader
-    local ch, u, st, ins = {}, {}, {}, {}
+  function X.json()                                        -- u = the meters, left and right, two hex digits each, -60..0 dBFS after the fader; nt = velocity
+    local ch, u, st, ins, nt = {}, {}, {}, {}, {}
     local function hex(lv) return lv and string.format("%02x", math.max(0, math.min(127, math.floor((dbfs(lv) + 60) / 60 * 127 + 0.5)))) or "--" end
     for i, id in ipairs(sorted()) do
       local c = X.ch[id]
       local s, l, r = TVU.side[id]
       if id < 128 then l = TVU.tpv[id] elseif id < 140 then l = TVU.spv[id - 128] else l = pv[id - 140] end
       if l and s then l, r = s[1], s[2] end
-      if l and id < 140 then                               -- the insert hears the channel before fader and pan
+      local own, n = id < 140 and TVU.own(id), TVU.nat[id]
+      nt[i] = n and n[3] and tick - n[4] < 100 and string.format("%02x", math.min(127, n[3])) or "--"
+      if own then l, r = own[1], own[2]
+      elseif l and id < 140 then                           -- the insert hears the channel before fader and pan
         local g, pan = c.mute and 0 or faderGain(math.max(0, c.v[1]) / FULL), c.v[2] < 0 and 0.5 or c.v[2] / FULL
         l, r = l * g * (r and math.min(1, 2 - 2 * pan) or 1), r and r * g * math.min(1, 2 * pan)
       end
       local sw = TVU.stem and TVU.stem[id]
       ch[i], u[i], st[i], ins[i] = c.json, hex(l) .. hex(r), sw and sw[2] or "-", c.ins or "0"
     end
-    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],'
+    return string.format(',"mix":{"pop":%s,"play":%s,"rec":%s,"dub":%s,"done":%s,"sel":%d,"ch":[%s],"u":"%s","nt":"%s","st":"%s","stems":[%d,%d,%d,%d],"master":[%d,0,%d,%d],"say":[%d,%s],'
       .. '"out":%d,"in":[%d,%d],"mono":%d,"fx":[%s],"ins":[%s]%s}',
       tostring(X.pop == true), tostring(X.play == true), tostring(X.Record == true), tostring(X.Overdub == true), tostring(X.done == true),
-      X.sel, table.concat(ch, ","), table.concat(u), table.concat(st),
+      X.sel, table.concat(ch, ","), table.concat(u), table.concat(nt), table.concat(st),
       S.stem.secs or 0, S.stem.count or 0, S.stem.err or 0, S.stem.fails or 0, S.rec.secs or 0, S.rec.err or 0, S.rec.fails or 0, X.said or 0, str(X.says or ""),
       X.o.set == 1 and 1 or 0, X.o.hw, X.o.usb, X.o.pairs, table.concat(X.fx, ","), table.concat(ins, ","), K.json())
   end
@@ -4699,6 +4798,8 @@ function S.HandleTimer()
     if CFG.debug and tick % 500 == 0 then              -- log diet: heartbeat only every 10 s
       log(string.format("link: connected=%s page=%d sent=%d failed=%d", tostring(connected), cur, sent, sentFail))
     end
+    local mOk, mErr = pcall(S.web.mix.meters)              -- the meters of the MPC itself, for the E16 and the web page
+    if not mOk and mErr ~= S.web.mix.mErr then S.web.mix.mErr = mErr; log("meters: " .. tostring(mErr)) end
     -- MASTER METER (oxie16-meter M2): per-pair peaks from the interposer.
     -- getPairs returns all 15 device channel pairs (each = max of the pair's
     -- two channels, scaled 1e6) plus the raw block counter, all integers via
@@ -4767,7 +4868,7 @@ function S.HandleTimer()
               -- v1.7.0: a submix/return insert clip (pre-fader, at/above
               -- CFG.clipAt) arms VOL B cell k the same way -- one bitmap,
               -- one sender, both sources
-              if k <= 11 and TVU.spv[k] ~= nil and tick - (TVU.tclip[k + 128] or -1000) < 25 then fb = fb | (1 << k) end
+              if k <= 11 and tick - (TVU.tclip[k + 128] or -1000) < 25 then fb = fb | (1 << k) end
             end
             if #cand > 1 then                        -- biggest change first: the eye follows the loudest bus
               table.sort(cand, function(a, b) return a[3] > b[3] end)
@@ -5122,9 +5223,11 @@ function S.HandleTimer()
           end
           local cand = {}
           for k = 0, 11 do
-            if TVU.spv[k] ~= nil then
+            local own = TVU.own(128 + k)
+            if own or TVU.spv[k] ~= nil then
               local x = 0
-              if not TVU.smut[k] then
+              if own then x = math.max(0, math.min(127, math.floor((dbfs(math.max(own[1], own[2])) + 60) / 60 * 127 + 0.5)))
+              elseif not TVU.smut[k] then
                 local g = faderGain(TVU.smvol[k] or 1)
                 x = math.max(0, math.min(127, math.floor((dbfs(TVU.spv[k] * g) + 60) / 60 * 127 + 0.5)))
               end
@@ -5157,9 +5260,11 @@ function S.HandleTimer()
           end
           local cand, fb = {}, 0
           for k = 0, 15 do
-            if TVU.tpv[k] ~= nil then
+            local own = TVU.own(k)
+            if own or TVU.tpv[k] ~= nil then
               local x = 0
-              if not TVU.tmut[k] then
+              if own then x = math.max(0, math.min(127, math.floor((dbfs(math.max(own[1], own[2])) + 60) / 60 * 127 + 0.5)))
+              elseif not TVU.tmut[k] then
                 local g = faderGain(TVU.tvol[k] or 1)
                 x = math.max(0, math.min(127, math.floor((dbfs(TVU.tpv[k] * g) + 60) / 60 * 127 + 0.5)))
               end
@@ -5279,7 +5384,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.9.1 V161 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
+  log("mixer v1.9.2 V162 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
       .. " VOL B VU + track VU via OXIE16 Meter, non-invasive track mapping from host objects)")
 end
 

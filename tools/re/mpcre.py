@@ -237,6 +237,12 @@ def check(e):
         hit = [i for i in where if cmd is None or makes(i) & {v for v, top in e.vtables(cmd)}]
         good &= len(hit) == 1
         print("%-26s at %s: %s" % ("set " + name, [hex(e.base + 4 * i) for i in hit], "as expected" if len(hit) == 1 else "NOT FOUND, it is greyed out"))
+    main = [v for v, top in e.vtables("12MixableMeter") if top == 0]
+    fn = e.pointer.get(main[0] + 0x10) if main else None
+    i = (fn - e.base) // 4 if fn else 0
+    same = fn is not None and [int(x) for x in c[i:i + 5]] == table("kMeterEnableCode")
+    good &= same
+    print("meters and notes           at %s: %s" % (hex(fn) if fn else "-", "as expected" if same else "DIFFERENT, only channels with the insert have a meter"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

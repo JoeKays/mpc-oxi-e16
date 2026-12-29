@@ -122,7 +122,7 @@ input[type=range]{padding:0}
 #mx-strips{display:flex;gap:2px;width:max-content;height:100%;position:relative}
 .wait #mx-scroll{opacity:.5}
 #mixer{--sw:clamp(88px,6.5vw,102px)}
-.strip{flex:0 0 var(--sw);min-width:0;height:100%;min-height:364px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
+.strip{flex:0 0 var(--sw);width:var(--sw);min-width:0;height:100%;min-height:364px;max-height:704px;display:flex;flex-direction:column;background:#151719;border-top:3px solid var(--c)}
 .here .mx-head{animation:mx-here 1.2s ease-out}
 @keyframes mx-here{0%,40%{box-shadow:inset 0 0 0 2px #fff}}
 .strip.first{margin-left:12px}
@@ -216,6 +216,7 @@ input[type=range]{padding:0}
 .meter .lit{height:100%;transform:scaleY(0);transform-origin:bottom;opacity:.9}
 .meter .top{height:2px;opacity:0}
 .muted .meter{opacity:.3}
+.notes{position:absolute;right:3px;width:6px;top:0;bottom:0;background:repeating-linear-gradient(to top,var(--c) 0 4px,transparent 4px 7px);clip-path:inset(100% 0 0 0);pointer-events:none}
 .cap{position:absolute;left:15px;right:0;height:22px;margin-bottom:-11px;pointer-events:none}
 .cap::before{content:'';position:absolute;left:0;right:6px;top:10px;height:2px;background:#fff;box-shadow:0 0 0 1px #0008}
 .cap::after{content:'';position:absolute;right:0;top:3px;width:14px;height:16px;background:#fff;border-radius:3px;box-shadow:0 0 0 1px #0008}
@@ -245,9 +246,11 @@ input[type=range]{padding:0}
 @media(max-width:1100px){#mx-go button{width:40px}#mixer #mx-go .rec{width:56px;padding:0}}
 @media(max-width:1010px){#mx-top{flex-wrap:wrap}#mx-exit{margin-left:auto}#mx-go{order:3;flex:1 0 100%}#mx-go button{flex:1}}
 @media(max-width:480px){:is(.v-clips,.v-both) :is(#cl-bar,#mx-follow,#mx-add){order:1}#mixer #cl-bpm{width:66px}#mixer #cl-quant{width:70px}#mixer :is(#cl-met,#cl-info,#cl-config,#mx-follow){width:38px}}
-#cl-grid{gap:2px;width:max-content;min-width:100%;box-sizing:border-box;padding-right:var(--side,0px);align-items:flex-start}
+#cl-grid{gap:2px;width:max-content;min-width:100%;align-items:flex-start}
+/* room for the panel at the end, a real element: Firefox forgets a padding here */
+#cl-grid::after,.v-both #mx-strips::after{content:'';flex:0 0 var(--side,0px);width:var(--side,0px);order:9}
 .v-both #cl-grid{min-height:calc(100% - var(--mxh,50%))}
-.cl-col{flex:0 0 var(--sw);min-width:0;display:flex;flex-direction:column;gap:2px;min-height:100%}
+.cl-col{flex:0 0 var(--sw);width:var(--sw);min-width:0;display:flex;flex-direction:column;gap:2px;min-height:100%}
 .cl-col.first{margin-left:12px}
 #mixer .cl-head{height:40px;border-top:3px solid var(--c);position:sticky;top:0;z-index:2}
 .cl-head b{-webkit-line-clamp:1;max-height:13px;overflow-wrap:normal}
@@ -314,6 +317,9 @@ input[type=range]{padding:0}
 #mixer.paneled:is(.v-clips,.v-both){--side:232px}
 #mixer.paneled:is(.v-clips,.v-both) #cl-panel{display:flex;flex-direction:column;position:absolute;right:0;top:0;bottom:var(--bar,0px);width:232px;box-sizing:border-box;z-index:4;background:#131517;border-left:1px solid #30343a}
 #mixer.paneled.v-both #cl-panel{bottom:calc(var(--mxh) + var(--bar,0px) + 2px)}
+.pn-tabs{display:flex;gap:4px;padding:6px 8px 2px 10px;flex:none}
+#mixer #cl-panel .pn-tabs button{flex:1;padding:0}
+#mixer #cl-panel .pn-tabs .on{background:#e8ebee;border-color:#e8ebee;color:#17191b}
 #mixer [data-here]{outline:2px dashed #e8ebee;outline-offset:-2px}
 .pn-head{display:flex;gap:2px;align-items:center;flex:none;min-height:40px;padding:0 4px 0 10px;border-bottom:1px solid #30343a}
 .pn-head>div{flex:1;min-width:0}

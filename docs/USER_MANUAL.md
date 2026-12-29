@@ -261,12 +261,10 @@ arc.
 
 What each cell group meters:
 
-- **VOL A (the tracks):** a cell whose track carries an OXIE16 Meter
-  insert meters that track, pre-fader (see below); without the insert
-  the cell keeps its value arc.
-- **The first 12 VOL B cells (submixes and returns):** the same
-  insert metering, pre-fader — these buses have no device output
-  pairs, so the insert is the only way they meter.
+- **VOL A (the tracks) and the first 12 VOL B cells (submixes and
+  returns):** the meters of the MPC itself, after the fader. They need
+  the OXIE16 Meter plugin on the drive, but no insert on the track.
+  Without the plugin the cells keep their value arcs.
 - **The last four VOL B cells (output pairs):** Out 1/2 (the main
   path), 3/4, 5/6 and 7/8, metered after the output-strip mutes by
   the metering add-in (`meter.so`, an LD_PRELOAD tap on the MPC's
@@ -284,13 +282,16 @@ output-strip mutes):
   assigned pair, so a muted "silent" project can still tick on
   pair 0.
 
-### The OXIE16 Meter insert (track, submix and return VU)
+### The OXIE16 Meter insert (stem recording)
+
+Since v1.9.2 the insert is only needed on the channels you want to record as stems. The levels come from the MPC itself. Only if
+a firmware is different and these cannot be read, the insert delivers them as described here.
 
 Its page has two switches. **Arm Track** (on for new inserts): switched off, the stem recorder leaves this channel out.
 **Record Stems** starts and stops the stem recorder for all armed channels and is on in every insert while it runs. The
 browser mixer has buttons for both.
 
-The levels come from the OXIE16 Meter, a small VST2 insert plugin
+The OXIE16 Meter is a small VST2 insert plugin
 shipped prebuilt in the release zip's `meter-insert/` folder (its
 README covers the two install ways). The plugin is a pass-through:
 no sound of its own, nothing written to disk. It sits pre-fader and
@@ -338,8 +339,8 @@ journal logs one `track meter: registry unavailable` hint.
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
 | The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
-| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The OXIE16 Meter insert is not installed (journal: `track meter: registry unavailable`) | Optional: install the zip's `meter-insert/` folder and insert OXIE16 Meter on the tracks; verify with `journalctl -u acvs \| grep "track meter"` → `registry loaded` |
-| One track's VOL A cell never meters, others do | No OXIE16 Meter insert on that track, or the sync gave up (track muted or silent since load) | Insert it (the FX rack preset makes this one click) and PLAY the track once; the journal's give-up message names the reason |
+| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The OXIE16 Meter plugin is not installed (journal: `track meter: registry unavailable`) | Optional: install the zip's `meter-insert/` folder, no insert on the tracks is needed; verify with `journalctl -u acvs \| grep "track meter"` → `registry loaded` |
+| One track's VOL A cell never meters, others do | Another channel has the same name | Rename one of them |
 | VOL B meters frozen while music plays | E16 not on VOL B, or the meter add-in died | Meters only render on VOL B; check the journal line above |
 
 ## Field-test checklist

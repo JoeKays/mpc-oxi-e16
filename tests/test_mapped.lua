@@ -371,12 +371,32 @@ H.test("turning and pressing in the live view reaches the MPC and the E16", func
   w.turn(0, 2); w.ticks(30); H.eq(e16(0) ~= nil, true); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("the E16 shows the level of a track without the meter insert", function()
+  local asked = 0
+  local function lib(_, sym)
+    if sym == "oxie16_meter_vst" then return function(cmd, page, b)
+      if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
+      if cmd == 11 then
+        local a, c = 2166136261, 5381
+        for i = 1, #"Track 3" do local x = ("Track 3"):byte(i); a, c = ((a ~ x) * 16777619) & 0xffffffff, (c * 33 + x) & 0xffffffff end
+        return 1, 0, a, c, page == 0 and 1 or 0
+      end
+      if cmd == 29 then return 1, page == 0 and 10000 | 100000 << 20 | 1 << 48 or 0, b == 0 and 10000 | 100000 << 20 | 1 << 48 or 0, 0, 0 end
+      return 0, 0, 0, 0, 0
+    end end
+    if sym == "oxie16_meter_read" then return function() local v = { 0x4F584D31, 0 } for i = 3, 242 do v[i] = 0 end return table.unpack(v, 1, 242) end end
+  end
+  local w = pair({ ntracks = 8, lib = lib }); w.ticks(60); w.page(13); w.ticks(500)
+  H.eq(w.m.last(9, 2), 127, "track 3: the louder side, 0 dB, without the page and without an insert"); H.eq(w.m.last(9, 1) or 0, 0); H.eq(w.errors(), nil, "no errors")
+  local n = asked; w.ticks(1500); H.eq(asked, n, "no search again and again")
+end)
+
 H.test("the mixer of the web page: all channels, with and without an E16", function()
   local pic, todo, sides
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch
   local blocks = 0
-  local opened, noWin = {}, nil
+  local opened, noWin, own = {}, nil, nil
   local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
@@ -414,6 +434,11 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
         assert(x == 0 or sums(t[1]) == x >> 16, "the target goes along"); assert(sums(routes[page + 1][1]) == h1)
         if not deaf then sends[routes[page + 1][1]] = t and t[1] or "" end
         return 1, 0, 0, 0, 0
+      end
+      if cmd == 29 and own then
+        local v = {}
+        for i, p in ipairs({ page, x, h1, h2 }) do local r = p >= 0 and routes[(p & 0xFFFF) + 1]; if p >> 16 & 1 == 1 and p >= 0 then own.quiet = true end; v[i] = r and own[r[1]] or 0 end
+        return 1, v[1], v[2], v[3], v[4]
       end
       if cmd ~= 11 then return 0, 0, 0, 0, 0 end
       if page < 0 then
@@ -522,6 +547,14 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       local function run(n) for _ = 1, n // 40 do go(40) end end
       run(800)
       H.eq(ch(0)[14], 1, "Sub 1"); H.eq(ch(6)[14], nil, "two of one name: nothing is said")
+      -- the meters of the MPC itself: no insert needed, after the fader, with the velocity of the notes
+      local function nt(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return pic.mix.nt:sub(2 * i - 1, 2 * i) end end end
+      H.eq(#pic.mix.nt, 2 * #pic.mix.ch); H.eq(nt(0), "--", "nothing known"); H.eq(select(2, ch(0)), "----")
+      own = { ["Track 1"] = 100000 | 10000 << 20 | 102 << 40 | 3 << 48, ["Track 2"] = 64 << 40 | 2 << 48 }
+      run(80); H.eq(select(2, ch(0)), "7f55", "0 dB and -20 dB, whatever the fader says"); H.eq(nt(0), "66", "velocity 102")
+      H.eq(select(2, ch(1)), "----", "notes only"); H.eq(nt(1), "40"); H.eq(own.quiet, nil)
+      E.engineMode.CurrentPopup.value = "Something"; run(40); H.eq(own.quiet, true, "a window is open: only read"); E.engineMode.CurrentPopup.value = nil; run(40)
+      own = nil; run(200); H.eq(nt(0), "--", "gone"); H.eq(select(2, ch(0)), "----")
       local n = scans
       routes[1][2] = 10; run(400); H.eq(ch(0)[14], 10, "a new output shows"); H.eq(scans, n, "without a scan")
       H.eq(pic.mix.out, 1, "they can be set")

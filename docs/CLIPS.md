@@ -25,11 +25,9 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
 - **Tap an empty slot** to stop the clip of that track, as on the MPC. On a track with record arm on, `Record launch` in the settings
   decides whether the tap records. **Tap it twice** to create a clip.
 - **The strip on the left of a row button** has the color of the row, `↴` means a follow action, `◉` a snapshot.
-- **Right click or a long press on a slot:** select, rename, copy, delete, stop the clips of the track. `Clip settings on the
-  MPC` selects the clip and opens that window on the MPC. On an empty one: create, paste.
-- **Right click or a long press on a row:** insert a row or 8, insert and capture what plays, copy, paste, clear, delete.
-  `+ Row` adds one at the end. You are asked again before something is deleted or cleared.
-- **Tap the head of a track** to make it the active one, press it longer to rename or delete it. A red dot means record arm.
+- **Right click or a long press on a slot** only selects it, nothing is launched. On a row button it shows the row in the panel. What you
+  can do with a clip, a row or a track is in [the clip panel](#the-clip-panel). `+ Row` adds a row at the end.
+- **Tap the head of a track** to make it the active one and to show it in the panel. A red dot means record arm.
 - **Both:** drag the line between clips and mixer. When the mixer gets smaller, its parts go one after the other: the sends first,
   then monitor and MIDI input, output, stem, pan, the number of the volume, the buttons; fader and meters stay. A double click on
   the line makes it half and half. The browser remembers it.
@@ -41,9 +39,12 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
 ## The clip panel
 
 The button with the split window on top opens it, right of the row buttons; on a phone held upright it is at the bottom. It shows the slot
-you tapped last, or the one selected on the MPC, marked with a dashed frame in the matrix. The arrows at the top go to the slot above and
-below. A tap launches as always; the
-arrows, a right click or a long press show a slot without launching it. The button of a row shows only the row, `Arrange` in that column shows the arrangement.
+you tapped last, or the one selected on the MPC, marked with a dashed frame in the matrix. A tap launches as always; the arrows at the
+top, a right click or a long press show a slot without launching it.
+
+It has three tabs: `Clip`, `Row` (`Arrange` for the arrangement on top) and `Track`. A slot opens the first, a row button the second, the head of
+a track the third. The arrows go to the slot above and below, in `Track` to the track before and after. You are asked again before
+something is deleted or cleared.
 
 Positions are `bar.beat.tick`, 960 ticks for a quarter. Type `3`, `3.2` or `3.2.480`; `-` and `+` go to the bar before and after.
 
@@ -57,7 +58,7 @@ Positions are `bar.beat.tick`, 960 ticks for a quarter. Type `3`, `3.2` or `3.2.
 | Legato | goes on from the place where the clip before it was |
 | Color | one of the list, any other, or `As track` |
 | Time signature | shown here, `Change...` opens Clip Settings on the MPC |
-| Rename, Copy, Delete | as in the menu of the slot |
+| Rename, Copy, Delete | the clip. `Paste` is in the panel of an empty slot |
 | Edit clip, Grid View, To arrangement | open the editor, Grid View or Copy Clip To Arrangement on the MPC |
 | Flatten, Flatten Elastique | audio tracks only |
 
@@ -72,11 +73,14 @@ An empty slot has `Create clip` and `Paste` instead.
 | Follow action | what comes after the row: the next, the one before, the one that played before, any, a certain one, back to the arrangement, or stop |
 | Action time | after how many bars, beats and ticks, at least 120 ticks |
 | For all rows, Clear all | copies the follow action of this row to all, or removes all |
+| Edit | insert a row or 8, insert one with the clips that play now, copy, paste, clear, delete |
 | Snapshot | `Take` keeps the automation parameters as they are now, they come back when the row is launched. `Clear` forgets them |
 
 The name of a row is shown; scripts cannot change it, so rename it on the MPC.
 
-**The arrangement:** loop on or off, its start and end, punch in and out for recording.
+**The arrangement:** loop on or off, its start and end, punch in and out for recording, copy and clear.
+
+**The track:** stop its clips, launch its arrangement, rename or delete it, and open its settings or insert effects on the MPC.
 
 What you change here can be undone on the MPC wherever the MPC itself has an undo for it. The values need the OXIE16 Meter plugin of the same
 version on the drive.

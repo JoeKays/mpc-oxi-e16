@@ -59,6 +59,9 @@
 // Lua: oxie16_meter_vst(24, column, row, 0, 0), (25, row, 0, 0, 0), (26, row, 0, 0, 0), (27, 0, 0, 0, 0): a clip, a row, its name and the
 //   arrangement; oxie16_meter_vst(28, what, column | row << 16, value, extra) -> (status, 0, 0, 0, 0): sets something there. See clip(),
 //   row(), arrangement() and change() below
+// Lua: oxie16_meter_vst(29, page, page2, page3, page4) -> (status, m1, m2, m3, m4): the meters of up to four tracks, page -1 = none.
+//   m = left | right << 20, after the fader, 1.0 = 100000 | velocity of the notes 0-127 << 40 | 1 << 48 if there is audio | 1 << 49
+//   if there are notes. 0 = not known. A page with bit 16 set is only read. status 1 = fine, -1 not the main thread
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
@@ -245,6 +248,14 @@ inline bool isProgram(uint64_t obj)
     size_t n = sizeof name - 1;
     while (np && n >= 8 && !vstPeek(name, (const void*)(uintptr_t)np, n)) n /= 2;
     return strstr(name, "Program") != nullptr;
+}
+
+inline bool isClass(uint64_t obj, const char* mangled)  // follows the type information of the object
+{
+    const uint64_t vt = peek(obj), ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
+    const size_t n = strlen(mangled) + 1;
+    char name[48] = {};
+    return np && n <= sizeof name && vstPeek(name, (const void*)(uintptr_t)np, n) && !memcmp(name, mangled, n);
 }
 
 // ---- the scan ----------------------------------------------------------------------------------------
@@ -1196,6 +1207,61 @@ inline void writeSend(int page, int64_t code, int64_t h1, int64_t h2, int64_t* v
     ((void (*)(void*, void*))(uintptr_t)g_send)((void*)(uintptr_t)(r.track - kSendProperty), (void*)(uintptr_t)target);
 }
 
+// ---- meters ------------------------------------------------------------------------------------------
+// The meters of the mixer of the MPC. Every Mixable has four of the class MixableMeter: at the input, before and after the inserts, and
+// after the fader. Every Track has two more for its notes, fed with their velocity, before and after the volume. The MPC lets
+// them fall by itself. They only measure while something shows them: MixableMeter::enable(bool), virtual, sets one atomic byte.
+// We switch on what we read and never off, the MPC does that when it leaves its mixer.
+constexpr uint64_t kProgramMeter = 0x570;               // Mixable at +0x78, its fourth meter at +0x4f8
+constexpr uint64_t kTrackNotes[2] = { 0x250, 0x1f8 };   // before our base of the Track: +0x5c8 and +0x620
+constexpr uint64_t kMeterLevel = 0x34, kMeterOn = 0x4c, kMeterEnable = 0x10;    // float left, float right; byte; place in the vtable
+constexpr uint32_t kMeterEnableCode[5] = { 0xd503245f, 0x12001c21, 0x91013002, 0x089ffc41, 0x36000041 };
+
+inline uint64_t g_meterVt = 0, g_meterEnable = 0;       // the class once it was seen, and its function if the code is the known one
+
+inline bool readMeter(uint64_t m, bool enable, float& l, float& r)
+{
+    const uint64_t vt = peek(m);
+    if (!vt) return false;
+    if (vt != g_meterVt)
+    {
+        if (!isClass(m, "12MixableMeter")) return false;
+        g_meterVt = vt;
+#if defined(__aarch64__)
+        uint32_t c[5];
+        const uint64_t fn = peek(vt + kMeterEnable);
+        g_meterEnable = fn && !(fn & 3) && vstPeek(c, (const void*)(uintptr_t)fn, sizeof c) && !memcmp(c, kMeterEnableCode, sizeof c) ? fn : 0;
+#endif
+    }
+    struct { float l, r; } v = {};
+    unsigned char on = 0;
+    if (!g_meterEnable || !vstPeek(&v, (const void*)(uintptr_t)(m + kMeterLevel), sizeof v) || !vstPeek(&on, (const void*)(uintptr_t)(m + kMeterOn), 1) || on > 1) return false;
+    if (!on && enable) ((void (*)(void*, bool))(uintptr_t)g_meterEnable)((void*)(uintptr_t)m, true);
+    l = v.l > 0.0f && v.l < 1e6f ? v.l : 0.0f;          // not for NaN either
+    r = v.r > 0.0f && v.r < 1e6f ? v.r : 0.0f;
+    return true;
+}
+
+inline void meters(const int64_t* pages, int64_t* vals)
+{
+    vals[0] = (pid_t)syscall(SYS_gettid) == getpid() ? 1 : -1;
+    if (vals[0] < 0) return;
+    for (int i = 0; i < 4; ++i)
+    {
+        const int64_t page = pages[i] & 0xffff;
+        if (pages[i] < 0 || page >= (int64_t)g_routes.size() || peek(g_routes[page].track) != g_routes[page].vt) continue;
+        const uint64_t track = g_routes[page].track, prog = programOf(track);
+        const bool enable = !(pages[i] >> 16 & 1);
+        float l = 0, r = 0, notes = 0;
+        if (prog && readMeter(prog + kProgramMeter, enable, l, r))
+            vals[i + 1] = (int64_t)(std::min(l, 10.0f) * 100000.0f + 0.5f) | (int64_t)(std::min(r, 10.0f) * 100000.0f + 0.5f) << 20 | (int64_t)1 << 48;
+        for (const uint64_t at : kTrackNotes)
+            if (readMeter(track - at, enable, l, r)) { notes = std::max(notes, std::max(l, r)); vals[i + 1] |= (int64_t)1 << 49; }
+        if (notes > 1.001f) notes /= 127.0f;            // in case a firmware counts like MIDI
+        vals[i + 1] |= (int64_t)(std::min(notes, 1.0f) * 127.0f + 0.5f) << 40;
+    }
+}
+
 // ---- insert effects ----------------------------------------------------------------------------------
 // Inserts: the effects at kSlotVec, one bit per slot at kInsertsOn (set = on). What an effect is called depends on the class of
 // its plugin; these are the places its getName() takes the name from, the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12.
@@ -1205,14 +1271,6 @@ constexpr EffectClass kEffects[] = {
     { "N4juce17VSTPluginInstanceE", 1, 0x168, "" }, { "16AkaiInsertEffect", 2, 0x1a8, "" }, { "13XpandInsertFX", 1, 0x1c0, "" },
     { "23DrumClipperInsertEffect", 0, 0, "Drum Clipper" }, { "22TouchStripInsertEffect", 0, 0, "TouchFX" },
 };
-
-inline bool isClass(uint64_t obj, const char* mangled)  // follows the type information of the object
-{
-    const uint64_t vt = peek(obj), ti = vt ? peek(vt - 8) : 0, np = ti ? peek(ti + 8) : 0;
-    const size_t n = strlen(mangled) + 1;
-    char name[48] = {};
-    return np && n <= sizeof name && vstPeek(name, (const void*)(uintptr_t)np, n) && !memcmp(name, mangled, n);
-}
 
 inline void readInsert(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* vals)
 {
@@ -1756,7 +1814,7 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 28 || !lxReadInt(func, 1, &page)) return 0;
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 29 || !lxReadInt(func, 1, &page)) return 0;
     if (cmd > 23)
     {
         int64_t a = 0, b = 0, c = 0;
@@ -1764,6 +1822,7 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
         if (cmd == 24) trackmap::clip(page, a, vals);
         else if (cmd < 27) trackmap::row((int)cmd, page, vals);
         else if (cmd == 27) trackmap::arrangement(vals);
+        else if (cmd == 29) { const int64_t pages[4] = { page, a, b, c }; trackmap::meters(pages, vals); }
         else trackmap::change(page, a, b, c, vals);
     }
     else if (cmd > 21)

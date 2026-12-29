@@ -31,11 +31,12 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Insert effects** are next to the meter, slot 1 on top. As on the MPC, a tap selects the track and opens that
   effect on the MPC, a long press or right click switches it on or off. Blue is on, dashed and struck through is off, dark is empty.
   `FX` below them (or a tap on an empty slot) opens the list of all inserts of the track. On submixes and returns only the long press
-  works. The names need the
-  OXIE16 Meter plugin on the drive, but not on the track. Without your meter insert the channel has no meter.
+  works. The names need the OXIE16 Meter plugin on the drive, but not on the track.
+- **Meters and notes:** the bars are the meters of the MPC itself, left and right, after the fader. The dashed line beside them goes up with every note
+  the track plays or gets, as high as its velocity. Both need the OXIE16 Meter plugin on the drive, but not on the track.
 - **Rename or delete a track, or open its settings on the MPC:** right click on its head, on a tablet press it longer. You are
-  asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. The heads
-  of the clip matrix have the same menu.
+  asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. With the
+  clips on the page the same is in the tab `Track` of [the clip panel](CLIPS.md#the-clip-panel).
 - **More channels:** swipe sideways, or use the buttons on top. The heads of the chosen group light up for a moment.
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Follow:** the page scrolls to the track that is selected on the MPC.
@@ -56,10 +57,10 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 
 ## Good to know
 
-- Tracks, submixes and returns have a meter when the OXIE16 Meter insert is on insert slot 4. Outputs need only the
-  meter add-in.
-- Left and right need the OXIE16 Meter insert of v1.8.0 or newer. With an older one there is a single wide bar.
-  The outputs need the meter add-in of the same version.
+- The OXIE16 Meter insert is only needed on channels you want to record with **Stems**, on insert slot 4. If a firmware is different and the
+  meters of the MPC cannot be read, a channel with the insert still has its meter from there.
+- Two channels of the same name have no meter, rename one of them.
+- The outputs need the meter add-in.
 - While a window is open on the MPC, the mixer waits until it is closed. Only the window of a single effect does not stop it.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.

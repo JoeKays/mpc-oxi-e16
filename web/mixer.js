@@ -108,7 +108,8 @@
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
     s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
     s.side = [0, 1].map(() => { const lit = h('i', { className: 'lit' }), top = h('i', { className: 'top' }); s.meter.append(h('div', {}, lit, top)); return { lit, top, u: null, level: 0, peak: 0, peakAt: 0 }; });
-    s.lane = h('div', { className: 'lane' }, s.meter, s.cap);
+    s.notes = { el: h('i', { className: 'notes' }), v: 0, level: 0 };    // the notes of the track: a dashed line as high as their velocity
+    s.lane = h('div', { className: 'lane' }, s.meter, s.notes.el, s.cap);
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
     const fader = h('div', { className: 'mx-fader' }, s.lane);
     s.vol = h('div', { className: 'mx-vol' });
@@ -140,7 +141,16 @@
   function sum(name) { let n = 0; for (const b of bytes(name)) n = (n * 31 + b) % 16381; return n; }
   const PLAIN = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };   // SetName of the MPC garbles everything that is not ASCII
   function clean(t) { t = [...t.normalize('NFC').replace(/[äöüÄÖÜß]/g, (c) => PLAIN[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^ -~]/g, ' ').trim()]; while (bytes(t.join('')).length > NAME_MAX) t.pop(); return t.join('').trim(); }
-  function edit(s, typing) {                                  // typing = false on a touch screen: no keyboard before it is wanted
+  function drop(s) {                                          // delete a track, asked again
+    const d = $('mx-edit'), name = s.title;
+    if (!name) return;
+    const no = h('button', { type: 'button' }, 'Cancel'), yes = h('button', { type: 'button', className: 'danger' }, 'Delete track');
+    no.addEventListener('click', () => d.close()); yes.addEventListener('click', () => { d.close(); Live.mix(OP.remove, s.id, sum(name)); });
+    d.replaceChildren(h('p', { id: 'mx-edit-text' }, `Delete track ${s.id + 1} `, h('b', {}, name), '?'), h('p', {}, 'It is removed from the project on the MPC, with everything recorded on it.'), h('div', {}, no, yes));
+    if (!d.open) d.showModal();
+    no.focus();
+  }
+  function edit(s, typing, bare) {                                  // typing = false on a touch screen: no keyboard before it is wanted
     const d = $('mx-edit'), name = s.title;
     if (d.open || !name) return;
     const button = (text, cls, f) => { const b = h('button', { type: 'button', className: cls }, text); b.addEventListener('click', f); return b; };
@@ -148,12 +158,8 @@
     const box = h('input', { type: 'text', value: name, maxLength: NAME_MAX, ariaLabel: 'Name of the track', autocomplete: 'off', spellcheck: false });
     const save = h('button', { type: 'submit', className: 'go' }, 'Rename');
     const jump = (text, x) => button(text, '', () => { d.close(); Live.mix(OP.mpc, s.id, x); });
-    const form = h('form', {}, h('p', { id: 'mx-edit-text' }, `Track ${s.id + 1}`), box, h('div', { className: 'mx-jump' }, h('small', {}, 'Open on the MPC'), jump('Track settings', 1), jump('Insert effects', 0)), h('div', {}, button('Delete...', 'danger', () => {
-      const no = cancel();
-      d.replaceChildren(h('p', { id: 'mx-edit-text' }, `Delete track ${s.id + 1} `, h('b', {}, name), '?'), h('p', {}, 'It is removed from the project on the MPC, with everything recorded on it.'),
-        h('div', {}, no, button('Delete track', 'danger', () => { d.close(); Live.mix(OP.remove, s.id, sum(name)); })));
-      no.focus();
-    }), h('span', {}), cancel(), save));
+    const form = h('form', {}, h('p', { id: 'mx-edit-text' }, `Track ${s.id + 1}`), box, ...(bare ? [] : [h('div', { className: 'mx-jump' }, h('small', {}, 'Open on the MPC'), jump('Track settings', 1), jump('Insert effects', 0))]),
+      h('div', {}, ...(bare ? [] : [button('Delete...', 'danger', () => drop(s)), h('span', {})]), cancel(), save));
     form.addEventListener('submit', (ev) => {
       ev.preventDefault();
       const t = clean(box.value);
@@ -414,6 +420,7 @@
       const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
       s.meter.classList.toggle('mono', s.side[1].u === null);
+      s.notes.v = parseInt((mix.nt || '').substr(i * 2, 2), 16) / 127 || 0;
       if (!(now < s.until.fx)) { const x = mix.ins && mix.ins[i]; s.fx = x ? x.map((k) => k && [mix.fx[Math.abs(k) - 1] || '', k > 0]) : null; inserts(s); }
       const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
       if (sig === s.sig && !s.again) return;
@@ -465,6 +472,8 @@
         m.lit.style.transform = `scaleY(${level.toFixed(4)})`;
         m.top.style.bottom = (m.peak * 100).toFixed(2) + '%'; m.top.style.opacity = m.peak > 0.03 ? 1 : 0;
       }
+      const n = s.notes, v = live ? n.v : 0, to = v > n.level ? v : Math.max(v, n.level - dt * 1.6);
+      if (to !== n.level) { n.level = to; n.el.style.clipPath = `inset(${((1 - to) * 100).toFixed(1)}% 0 0 0)`; }
     }
     requestAnimationFrame(frame);
   }
@@ -510,7 +519,7 @@
   function near(id) {                                         // bring a track onto the screen, if it is not there
     const list = view === 'clips' ? Clips.list() : [...strips.values()].map((s) => s.el), e = list[[...strips.keys()].sort((a, b) => a - b).indexOf(id)], box = $('mx-scroll');
     if (!e) return;
-    const room = box.clientWidth - (view === 'mixer' ? 0 : $('cl-rows').offsetWidth);
+    const room = box.clientWidth - (view === 'mixer' ? 0 : $('cl-rows').offsetWidth + (parseFloat(getComputedStyle($('mixer')).getPropertyValue('--side')) || 0));
     if (e.offsetLeft < box.scrollLeft || e.offsetLeft + e.offsetWidth > box.scrollLeft + room) box.scrollLeft = Math.max(0, e.offsetLeft - room / 3);
   }
   function split(px) {                                        // height of the mixer below the clips
@@ -567,7 +576,7 @@
   }
   function start(v) {
     if (!$('mx-groups').children.length) {
-      Clips.start({ h, hold, choose, bright, number, sum, bytes, clean, NAME_MAX, view: () => view });
+      Clips.start({ h, hold, choose, edit, drop, show: (s, x) => Live.mix(OP.mpc, s.id, x), bright, number, sum, bytes, clean, NAME_MAX, view: () => view });
       $('mx-view').append(...[['clips', 'Clips'], ['both', 'Both'], ['mixer', 'Mixer']].map(([x, t]) => { const b = h('button', { type: 'button', title: VIEWS[x] }, t); b.dataset.view = x; b.addEventListener('click', () => { location.hash = x; }); return b; }));
       const f = $('mx-follow'), mark = () => { f.classList.toggle('on', follow); f.setAttribute('aria-pressed', String(follow)); };
       f.addEventListener('click', () => { follow = !follow; save('oxie16-follow', follow ? '1' : '0'); mark(); if (follow) { if (view !== 'mixer') Clips.follow(true); if (Live.data && Live.data.mix) near(Live.data.mix.sel); } });
