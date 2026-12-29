@@ -8,7 +8,7 @@ D=${1:?usage: pack-addin.sh <folder>}
 rm -rf "$D"; mkdir -p "$D"
 cp tools/mpclib/build/mpclib.so "$D/mpclib.so"
 cp build/web/mpcweb.arm64 "$D/mpcweb"
-cp tools/mpcweb/mpcweb.conf web/* "$D/"
+cp tools/mpcweb/mpcweb.conf web/* tools/mpcweb/page/* "$D/"
 # the installer of the add-ins is Sidekick's (the shared one of Open MPC)
 cp tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh tools/sidekick-addin/addin-lib.sh "$D/"
 echo '{"type": "bridge", "arch": "aarch64"}' > "$D/mpc-plugin.json"
@@ -17,7 +17,7 @@ ADDIN_ID=oxie16
 ADDIN_NAME="OXIE16 Web Page and Library"
 ADDIN_SO=mpclib.so
 ADDIN_CONF=mpcweb.conf
-ADDIN_FILES="mpcweb $(cd web && echo *) build.txt"
+ADDIN_FILES="mpcweb $(cd web && echo *) $(cd tools/mpcweb/page && echo *) build.txt"
 ADDIN_WEB_PORT=8616
 ADDIN_WEB_PATH=/oxie16/
 EOF

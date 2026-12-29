@@ -70,6 +70,7 @@ struct MeterRec
     std::atomic<int64_t> blocks;  // process() calls; frozen = host-bypassed/suspended
     std::atomic<int64_t> peak;    // max |L/R| sample x1e6 since the last read
     std::atomic<int64_t> left, right;   // the same for each side
+    std::atomic<int64_t> seenLeft, seenRight;   // and once more for the script that only looks: each one has its own "since the last read"
     std::atomic<int64_t> slot;    // track index assigned by the Lua side, -1 = unknown
     std::atomic<int> armed;       // the parameter "Arm Track": the stem recorder takes this instance
     OXIE16Meter* owner;           // to set the parameters from Lua; only under g_owner_lock
@@ -98,6 +99,8 @@ MeterRec* meter_register()
             r.peak.store(0, std::memory_order_relaxed);
             r.left.store(0, std::memory_order_relaxed);
             r.right.store(0, std::memory_order_relaxed);
+            r.seenLeft.store(0, std::memory_order_relaxed);
+            r.seenRight.store(0, std::memory_order_relaxed);
             r.slot.store(-1, std::memory_order_relaxed);
             r.armed.store(1, std::memory_order_relaxed);
             g_reg_ok.fetch_add(1);
@@ -246,8 +249,8 @@ public:
         if (m_rec != nullptr)
         {
             raise(m_rec->peak, pl > pr ? pl : pr);
-            raise(m_rec->left, pl);
-            raise(m_rec->right, inR != nullptr ? pr : pl);
+            raise(m_rec->left, pl); raise(m_rec->seenLeft, pl);
+            raise(m_rec->right, inR != nullptr ? pr : pl); raise(m_rec->seenRight, inR != nullptr ? pr : pl);
         }
 
         // Pass-through. In-place (the MPC host contract for effects) means the
@@ -475,6 +478,8 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     //   (x1e6, at most 24 bits; older builds: always 0). 1 << 49 = there is a
     //   "Arm Track" switch, 1 << 50 = it is on. 1 << 51 / 1 << 52, once: "Record
     //   Stems" was switched off / on by hand on some instance.
+    // First argument 1 = only look: peak and that "once" stay for the script in charge, which calls with 0. The sides are counted for
+    // both on their own (OXIE16.lua and WebMixer.lua run side by side), so neither misses a peak the other one read.
     constexpr int kN = 2 + kMaxMeterInstances * 5;
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
@@ -483,6 +488,9 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
         LxValue v;
         if (!lxPeek(&v, func + 16 * (i + 1), sizeof v) || !lxIsNumber(v.tt)) return 0;
     }
+    int64_t mode = 0;
+    const bool look = lxReadInt(func, 0, &mode) && mode == 1;
+    const auto take = [](std::atomic<int64_t>& x) { return x.exchange(0, std::memory_order_relaxed); };
 
     int64_t vals[kN];
     vals[0] = kMeterMagic;
@@ -490,20 +498,20 @@ extern "C" MPC_EXPORT int oxie16_meter_read(void* L)
     int w = 2;
     int64_t run = 0;
 #ifdef __linux__
-    run = meter_run();
+    if (!look) run = meter_run();
 #endif
     for (int i = 0; i < kMaxMeterInstances; ++i)
     {
         const int64_t id = g_meter[i].id.load(std::memory_order_relaxed);
         vals[w] = id;
         vals[w + 1] = (id != 0) ? g_meter[i].blocks.load(std::memory_order_relaxed) : 0;
-        vals[w + 2] = (id != 0) ? g_meter[i].peak.exchange(0, std::memory_order_relaxed) : 0;
+        vals[w + 2] = (id != 0) ? (look ? g_meter[i].peak.load(std::memory_order_relaxed) : take(g_meter[i].peak)) : 0;
         vals[w + 3] = (id != 0) ? g_meter[i].slot.load(std::memory_order_relaxed) : -1;
         vals[w + 4] = 0;
         if (id != 0)
         {
             const int64_t top = (1 << 24) - 1;
-            const int64_t l = g_meter[i].left.exchange(0, std::memory_order_relaxed), r = g_meter[i].right.exchange(0, std::memory_order_relaxed);
+            const int64_t l = take(look ? g_meter[i].seenLeft : g_meter[i].left), r = take(look ? g_meter[i].seenRight : g_meter[i].right);
             vals[w + 4] = (int64_t)(g_meter[i].armed.load(std::memory_order_relaxed) ? 7 : 3) << 48 | run << 51 | (l < top ? l : top) << 24 | (r < top ? r : top);
             run = 0;
         }

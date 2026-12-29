@@ -324,12 +324,11 @@ function M.new(cfg)
   }
 
   local name = "OXIE16"
-  function m.loadscript(path, spare)                       -- spare: as scripts/spare-script.sh makes it, without a port
-    if spare then
-      local src, n = ("\n" .. H.readfile(path)):gsub('\nlocal NAME = "OXIE16"', '\nlocal NAME = "OXIE16Web"')
-      assert(n == 1); name = "OXIE16Web"
-      assert(load(src, "@" .. path, "t", env))()
-      env.OXIE16Web.timer = timermock
+  function m.loadscript(path, other)                       -- other: the name of a script that is not OXIE16
+    if other then
+      name = other
+      H.loadscript(path, env)
+      env[name].timer = timermock
       return
     end
     H.loadscript(path, env)
@@ -439,7 +438,7 @@ end
 function M.lib(o)
   local copy, sig
   local function call(cmd, ...)
-    if cmd == 0 then return 1, 2, 0, 0, 0 end
+    if cmd == 0 then return 1, 3, 0, 0, 0 end
     if o.call then return o.call(cmd, ...) end
     return 0, 2, 0, 0, 0
   end
@@ -476,8 +475,8 @@ end
 function M.page(pic, want, o)
   o = o or {}
   o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("mpcweb$") ~= nil end
-  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/oxie16/live.json" and #text <= 32000); pic(text) return true end
-  o.read = function(path) if path == "/dev/shm/mpcweb/oxie16/do" then return want and want() end return path:find("track-template", 1, true) and "x" or nil end
+  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/" .. (o.app or "oxie16") .. "/live.json" and #text <= 32000); pic(text) return true end
+  o.read = function(path) if path == "/dev/shm/mpcweb/" .. (o.app or "oxie16") .. "/do" then return want and want() end return not o.none and path:find("track-template", 1, true) and "x" or nil end
   return M.lib(o)
 end
 

@@ -350,7 +350,7 @@ journal logs one `track meter: registry unavailable` hint.
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
 | The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
-| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `mixer: no outputs, inserts, meters and clip settings`) | Run OXI E16 Setup again, or `sh install.sh -y` in the zip's `mode-sync/oxie16/` folder |
+| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `no meters of the MPC`) | Run OXI E16 Setup again, or `sh install.sh -y` in the zip's `mode-sync/oxie16/` folder |
 | The web page works, the E16 shows NO MPC | The MPC did not find the E16 again after it was unplugged | Wait ten seconds. If it stays, restart the MPC with the E16 connected |
 | The web page does not open, the E16 works | The page is closed for the network (`bind=127.0.0.1` in `/data/mpc-addins/oxie16/mpcweb.conf`), or the web server is missing (journal: `web:`) | [Who can open the page](EDITOR.md#who-can-open-the-page), or run OXI E16 Setup again |
 | One track's VOL A cell never meters, others do | Another channel has the same name | Rename one of them |

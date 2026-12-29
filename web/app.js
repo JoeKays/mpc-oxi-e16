@@ -1,12 +1,13 @@
 // app.js -- the editor page. Rules and simulation live in core.js; this file only draws and edits.
 (function () {
   'use strict';
-  const C = window.Core, Live = window.Live, Mixer = window.Mixer, QL = window.QLay, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping', QKEY = 'oxie16-qlinks';
+  const C = window.Core, Live = window.Live, QL = window.QLay, $ = (id) => document.getElementById(id), KEY = 'oxie16-mapping', QKEY = 'oxie16-qlinks';
   const MIX = '\u0001';                                      // "the selected encoders differ"
 
   // ---------------------------------------------------------------- state
   let map = load(), qmap = loadQ();                          // the mapping and the Q-Link layouts: two files, one history
   const sim = C.createSim(); sim.signal = false;               // the meters only move when asked for
+  let mixer = false;                                          // is the mixer on this MPC too?
   const ui = { pos: map.pages[0] ? map.pages[0].e16page : 13, sel: new Set([0]), multi: false, play: false, live: false, order: false, qedit: null, qsel: 0, picker: false, tab: 'enc', dir: 'up',
     fill: { type: 'track', start: 1, param: 'volume' }, offset: 4 };
   const undo = [], redo = [];
@@ -159,8 +160,7 @@
     }
     $('top').replaceChildren(h('h1', {}, 'OXIE16 Editor'),
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
-      location.protocol === 'file:' ? '' : btn('Clips', () => { location.hash = 'clips'; }, { title: 'The clip matrix of the MPC, alone or with the mixer below' }),
-      location.protocol === 'file:' ? '' : btn('Mixer', () => { location.hash = 'mixer'; }, { title: 'All channels of the MPC: faders, meters, pan and sends' }),
+      ...(!mixer ? [] : [['Clips', 'The clip matrix of the MPC'], ['Mixer', 'All channels of the MPC: faders, meters, pan and sends']].map(([t, title]) => btn(t, () => { location.href = '../webmixer/#' + t.toLowerCase(); }, { title }))),
       location.protocol === 'file:' ? '' : btn('Log', () => { window.open((Live.where() ? Live.where() + '/oxie16/' : '') + 'log.html', 'oxie16-log'); }, { title: 'Versions and messages of OXIE16 on the MPC' }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
@@ -380,7 +380,6 @@
   }
   let clock = performance.now();
   function frame(now) {                                       // the E16 ticks every 20 ms
-    if (Mixer.isOpen()) { clock = now; requestAnimationFrame(frame); return; }
     let n = Math.min(10, Math.floor((now - clock) / 20));
     if (now - clock > 1000) clock = now; else clock += n * 20;
     while (n-- > 0) C.step(sim);
@@ -558,7 +557,7 @@
     if (box && !document.contains(a)) { const t = [...box.querySelectorAll('button,select,input')].find((e) => (e.getAttribute('aria-label') || e.textContent) === name); if (t) t.focus({ preventScroll: true }); }
   }
   document.addEventListener('keydown', (ev) => {
-    if (Mixer.isOpen() || !(ev.ctrlKey || ev.metaKey) || (ev.target.matches && ev.target.matches('input[type=text],input[type=number]'))) return;
+    if (!(ev.ctrlKey || ev.metaKey) || (ev.target.matches && ev.target.matches('input[type=text],input[type=number]'))) return;
     const k = ev.key.toLowerCase();
     if (k === 'z' || k === 'y') { ev.preventDefault(); if (k === 'y' || ev.shiftKey) travel(redo, undo); else travel(undo, redo); }
   });
@@ -591,8 +590,8 @@
   }
   function liveHint() {
     if (Live.status === 'off') return 'Enter the address of the MPC on the right to see here what the E16 shows.';
-    if (Live.status === 'connecting') return 'Looking for the MPC...';
-    if (Live.status === 'lost') return 'No data from the MPC. It is tried again all the time; a restarting MPC takes a moment.';
+    if (Live.status === 'connecting') return Live.onMpc ? 'Waiting for the E16. The MPC sends this picture only while an E16 is connected; everything under "Edit" works without it.' : 'Looking for the MPC...';
+    if (Live.status === 'lost') return 'No data from the MPC. Is the E16 connected? It is tried again all the time; a restarting MPC takes a moment.';
     return Live.data.on ? (Live.data.mb ? 'The MPC does not use the mapping file: ' + Live.data.mb : 'This is the real mixer: scroll or drag up/down to turn, click to press, keep pressed to hold. Shift and the pages on the side change the page on the E16. "Edit" changes the mapping.') : 'The MPC answers, but it does not hear the E16.';
   }
   let rows = [];
@@ -699,21 +698,10 @@
     if (!knobs.some((k) => k.el.classList.contains('away'))) render();   // not under somebody's finger
   }
 
-  // ---------------------------------------------------------------- mixer and clips are pages of their own: .../#mixer, #clips, #both
-  function route() {
-    const v = ['mixer', 'clips', 'both'].find((x) => location.hash === '#' + x), on = !!v;
-    document.body.classList.toggle('mixing', on);
-    if (on === Mixer.isOpen()) { if (on) Mixer.view(v); return; }
-    if (!on) { Mixer.stop(); Live.close(); render(); return; }
-    mode('edit');
-    Mixer.start(v);
-    if (Live.onMpc) Live.connect(); else if (Live.address) Live.connect(Live.address);
-  }
-  $('mx-exit').addEventListener('click', () => { location.hash = ''; });
-  window.addEventListener('hashchange', route);
+  // ---------------------------------------------------------------- mixer and clips are a page of their own (mixer/web); up to v1.9.3 they were here
+  if (['#mixer', '#clips', '#both'].includes(location.hash)) location.replace('../webmixer/' + location.hash);
 
   Live.listen((what) => {
-    if (Mixer.isOpen()) { Mixer.update(what); return; }
     orderData();
     if (!ui.live) return;
     if (what === 'data') { liveList(); return; }
@@ -721,7 +709,7 @@
     if (document.activeElement && document.activeElement.getAttribute('aria-label') === 'Address of the MPC' && what === 'status') { renderKnobs(); return; }
     renderPages(); renderKnobs(); renderInspector();
   });
-  Live.detect().then((yes) => { if (yes) renderTop(); if (Live.where() !== null) fromMpc(false); route(); });
+  Live.detect().then(async (yes) => { if (yes) { mixer = await Live.there('webmixer'); renderTop(); } if (Live.where() !== null) fromMpc(false); });
 
   buildKnobs();
   buildShift();

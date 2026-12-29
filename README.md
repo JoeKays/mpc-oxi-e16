@@ -17,11 +17,11 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ## Highlights
 
 - **Mapping editor** - since v1.7.0 the MPC serves an editor for the browser at
-  `http://<address of the MPC>:8616`: any channel, parameter or Q-Link on any
+  `http://<address of the MPC>:8616/oxie16/`: any channel, parameter or Q-Link on any
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
   mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
 - **Mixer in the browser** - since v1.8.0 at
-  `http://<address of the MPC>:8616/oxie16/#mixer`, made for tablets: faders, stereo
+  `http://<address of the MPC>:8616/webmixer/`, made for tablets: faders, stereo
   meters, pan, sends, insert effects, MIDI routing, transport and the recorders
   for all channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
 - **Clip matrix in the browser** - since v1.9.0: `#clips`, or `#both` with the mixer below:
@@ -97,7 +97,7 @@ everything from the MPC touchscreen — no SSH, no terminal:
 5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
    within ~320 ms.
 
-The launcher installs the controller script, all three LD_PRELOAD add-ins
+The launcher installs the controller script, the script and page of mixer and clips, all three LD_PRELOAD add-ins
 (Sidekick, Meter, Web Page and Library), the OXIE16 Meter VST2 insert plugin, and
 the addin-restore patch. If you already use
 [MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
@@ -113,7 +113,7 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
 ### Your own mapping (optional)
 
-Open `http://<address of the MPC>:8616` in a browser in the same network, change
+Open `http://<address of the MPC>:8616/oxie16/` in a browser in the same network, change
 what you like and press `Save to MPC`. [`docs/EDITOR.md`](docs/EDITOR.md) explains
 it step by step. There is no password: everybody in the same network can open the
 editor and save, so use it only in a network you trust, or
@@ -253,6 +253,8 @@ oxie16/
 ├── CHANGELOG.md                  ← one entry per release tag (vX.Y.Z)
 ├── CONTRIBUTING.md               ← build, sign, verify, test workflow
 ├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
+├── mixer/                         mixer and clips: WebMixer.lua and its page
+├── shared/                        closures both MPC scripts use (tools/embed-libs.py)
 ├── src/
 │   └── OXIE16.lua                ← MPC-side device script
 ├── script/

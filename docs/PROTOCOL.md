@@ -106,17 +106,15 @@ web server is [mpcweb](../tools/mpcweb/README.md), a process of its own that the
 the E16: `web/web.conf` names the files, everything else goes through `/oxie16/api/events` and `/oxie16/api/do`. Without the server the
 script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
 
-**Without an E16.** The MPC loads a controller script when the port in its `.ini` appears, at the start or later. The installer therefore
-puts the same script on the MPC a second time, `Devices/OXIE16Web/`, with an `.ini` that names no port. The first one writes a number to
-`/dev/shm/oxie16-script` every second. The second one reads it and does nothing while it changes; when it stands still for six seconds the
-second one starts the server and serves the page, and stops again when the number moves.
+**Without an E16** there is no such picture: the MPC loads a controller script when the port in its `.ini` appears, at the start or later.
+The page and its files work anyway, because `WebMixer.lua` starts the server too (next chapter).
 
 When the E16 is unplugged the MPC calls `OnUnload` but keeps the script with all its state. The script stops its timer there and starts it
 again on the next `OnLoad`, or, if that does not come, after five heartbeats of the E16 with the timer standing still.
 
 | Field | Meaning |
 | --- | --- |
-| `v`, `n` | 1; a counter of seconds, so that an idle mixer still shows a sign of life |
+| `v`, `n` | 1; a counter of seconds, so that an idle picture still shows a sign of life |
 | `on`, `page`, `map` | the E16 is there; its page 1-16; a mapped page |
 | `ms`, `mb` | signature of the mapping file read last, `<size>:<FNV-1a>`, also the ETag of `api/file/mapping`; why it is not used |
 | `qs`, `qb`, `lay` | the same two for `qlinks.json` (`api/file/qlinks`), and the id of the Q-Link layout in use |
@@ -131,8 +129,16 @@ The way back, lines to `api/do`: `+t<encoder 0-15> <detents>`, `+f<encoder> <fin
 
 ## Mixer
 
-The mixer of the web page (`web/mixer.js`) uses the same two ways. It sends
-`=m<what>.<channel> <value>`, and `=m1 <channel> <value>`; the server keeps only the newest of each. These work without an E16.
+`mixer/WebMixer.lua` is a script of its own for the page in `mixer/web/`. Its `.ini` names no port, so the MPC loads it at every start. It
+uses the same two ways under `/webmixer/`, with a picture of its own: `v`, `n` and `rec` as above, and `mix`. The page sends
+`=m<what>.<channel> <value>`, and `=m1 <channel> <value>`; the server keeps only the newest of each.
+
+**Next to `OXIE16.lua`.** Both scripts run in the MPC and do not talk to each other, except for one thing: reading the OXIE16 Meter inserts
+takes their peaks away, so only one script may do that. `OXIE16.lua` writes a number to `/dev/shm/oxie16-script` every second. While it
+changes, the mixer calls `oxie16_meter_read` with 1 as the first argument (only look), and leaves it to `OXIE16.lua` to find the tracks of the
+inserts and to start the recorder when `Record Stems` is pressed in one. After six seconds of silence it does all that itself. Both ask the
+recorders for their state, so a recording that was started on one side shows on the other. Code both need is in `shared/`,
+`tools/embed-libs.py` copies it into them.
 
 | What | Meaning |
 | --- | --- |
@@ -152,7 +158,7 @@ The mixer of the web page (`web/mixer.js`) uses the same two ways. It sends
 | 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings, 2-9 the effect in slot 1-8 |
 | 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
-| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `api/dir/templates` lists what is there). Works with a window open too |
+| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `WebMixer.lua`; `api/dir/templates` lists what is there). Works with a window open too |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
 
@@ -163,6 +169,7 @@ Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The 
 | `done`, `sel` | all channels were looked for once; the selected track, -1 = not known |
 | `ch` | per channel `[id, name, color, type, volume, pan, send 1, 2, 3, 4, flags, automation]`, -1 = does not exist. Tracks have one more: `[monitor, input port, input channel, output port, output channel, Send To]`, `null` = not known; on audio tracks only the monitor. Send To: 0 none, the track + 1, -1 = not clear. Input channel: 0 = all, 1-16. Output channel: 0-15, 16 = off. Ports: `0x7FFFFFFE` global, `FD` all, `FC` none, `FA` pads, `F9` keyboard, `F6` DIN, `FB` DAW, `F5` as input Pitch to MIDI, `F5` and `F4` as output none; any other number is a hash of the name of a connected device; `/api/ports` lists them as `{"in":{"<number>":"<name>"},"out":{...}}`. Flags: 1 mute, 2 solo, 4 arm; 8, 16, 32 = the channel has that switch |
 | `u` | the meters in the order of `ch`, left and right, two hex digits each, 0-127 for -60 to 0 dBFS after fader and pan. `--` = none; only the right one `--` = one bar for both |
+| `cl` | overload in the order of `ch`: `1` for half a second after a level of 0 dBFS or more, else `0` |
 | `nt` | the notes in the order of `ch`, two hex digits each: velocity 0-127, falling. `--` = not known |
 | `st` | one character per channel in the order of `ch`: `1` armed for stem recording, `0` not, `-` no insert with that switch |
 | `fx`, `ins` | insert effects. `fx`: names, `ins`: in the order of `ch` one list per channel, a number per slot: 0 empty, else the place in `fx` from 1, negative = off; 0 instead of a list = not known. An empty name: an effect of an unknown class |
@@ -174,7 +181,7 @@ Reading is spread out: per tick at most a few channels, those on the screen firs
 
 ### Clips
 
-The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 = the arrangement.
+The clip pages (`mixer/web/clips.js`) use the same lines. Column = track 0-127, row 0 = the arrangement.
 
 | What | Meaning |
 | --- | --- |

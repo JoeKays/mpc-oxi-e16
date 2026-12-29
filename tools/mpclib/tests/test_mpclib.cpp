@@ -410,6 +410,15 @@ int main()
     std::thread([&] { call(5, v, 21); }).join(); if (v[0] != -1) { printf("quantization on another thread\n"); return 1; }
     prop->put<int>(q + 0x50, 5000); call(5, v, 21); if (v[0]) { printf("something else there\n"); return 1; }
     prop->put<int>(q + 0x50, 5); engine->at.put(0x4c0 - 8, seq); call(5, v, 21); if (v[0]) { printf("set in another class\n"); return 1; }
+    {   // a second script scans: everybody keeps their places
+        using R = mpclib::RouteTrack;
+        const auto is = [](const std::vector<R>& a, std::initializer_list<uint64_t> b) { size_t i = 0; if (a.size() != b.size()) return false; for (uint64_t x : b) if (a[i++].track != x) return false; return true; };
+        const std::vector<R> a = mpclib::keepPlaces({}, {{10, 7}, {20, 7}, {30, 8}, {40, 7}});
+        if (!is(a, {10, 20, 30, 40}) || !is(mpclib::keepPlaces(a, {{40, 7}, {30, 8}, {20, 7}, {10, 7}}), {10, 20, 30, 40})) { printf("places moved\n"); return 1; }
+        if (!is(mpclib::keepPlaces(a, {{40, 7}, {10, 7}}), {10, 0, 0, 40}) || !is(mpclib::keepPlaces(a, {{10, 7}, {20, 7}}), {10, 20})) { printf("tracks gone\n"); return 1; }
+        if (!is(mpclib::keepPlaces(a, {{50, 7}, {40, 7}, {60, 7}, {10, 7}, {70, 7}}), {10, 50, 60, 40, 70}) || !is(mpclib::keepPlaces(a, {}), {})) { printf("new tracks\n"); return 1; }
+        mpclib::g_routes = {{0, 1}}; call(0, v, 11); if (v[0] != 1 || v[4] != 2) { printf("an empty place\n"); return 1; }
+    }
     printf("mpclib: ok\n");
     return 0;
 }

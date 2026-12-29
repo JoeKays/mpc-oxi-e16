@@ -4,11 +4,15 @@
 
 ### Changed
 - **The web server is a program of its own now** ([tools/mpcweb](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpcweb/README.md)) that other
-  scripts and add-ins can use for their pages too. The page of OXIE16 moved to `http://<address of the MPC>:8616/oxie16/`. The old address leads there,
-  as long as there is no second page on the MPC. The E16 works without the server.
+  scripts and add-ins can use for their pages too. The page of OXIE16 moved to `http://<address of the MPC>:8616/oxie16/`. The old address
+  shows a list of all pages. The E16 works without the server.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
-- **The web page works without an E16.** Until now the MPC did not even load the script when none was connected at its start. The installer puts a
-  second script, `OXIE16Web`, on the MPC for that. You can connect the E16 later.
+- **Mixer and clips are a script and a page of their own** and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
+  load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings
+  both and copies the track templates to `Devices/WebMixer/`. [What belongs to it](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md#what-belongs-to-it)
+- **Fixed:** a new track kept the name `track-template` when the MPC asked for missing samples while it loaded the template.
+- The meters in the browser show an overload in red, as the E16 does.
+- A recording that was started in the browser shows on the E16 too, and the other way round.
 - **Fixed: an E16 that was unplugged and plugged in again.** It showed NO MPC, its pages no longer switched the Q-Links and the web page said
   that no E16 is connected, until the MPC was restarted.
 - **Fixed: a new layout for the page the E16 shows** left old tracks on encoders that are empty now, until the page was opened again.

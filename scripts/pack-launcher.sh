@@ -5,6 +5,7 @@
 #
 # Populates release/launcher/pkg/ with everything launch.sh installs:
 #   pkg/OXIE16.lua + OXIE16.ini          signed controller pair
+#   pkg/WebMixer.lua + .ini, webmixer/     mixer and clips: signed script and page
 #   pkg/sidekick/                         Sidekick panel add-in
 #   pkg/metering/                         OXIE16 Meter ALSA add-in
 #   pkg/oxie16/                           library, web server and page (scripts/pack-addin.sh)
@@ -38,8 +39,10 @@ if grep -qi "checksum=PLACEHOLDER" build/trackmap/OXIE16.ini 2>/dev/null; then
     echo "pack-launcher: OXIE16.ini is unsigned (checksum=PLACEHOLDER)" >&2; err=1
 fi
 
-need build/trackmap/OXIE16Web.lua         # bash scripts/spare-script.sh build/trackmap
-need build/trackmap/OXIE16Web.ini
+# --- mixer and clips
+need build/trackmap/WebMixer.lua          # MPC_BIN=... bash scripts/pack-mixer.sh build/trackmap
+need build/trackmap/WebMixer.ini
+need build/trackmap/webmixer/web.conf
 
 # --- sidekick panel add-in
 need tools/sidekick-addin/panel.so
@@ -63,7 +66,8 @@ need tools/sidekick-addin/addin-restore-patch.sh
 [ "$err" = 0 ] || { echo "pack-launcher: aborting — fix the missing files above" >&2; exit 1; }
 
 # 1. signed controller pair
-cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini build/trackmap/OXIE16Web.lua build/trackmap/OXIE16Web.ini "$PKG/"
+cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini build/trackmap/WebMixer.lua build/trackmap/WebMixer.ini "$PKG/"
+cp -r build/trackmap/webmixer "$PKG/"
 
 # 2. sidekick panel add-in
 mkdir -p "$PKG/sidekick"

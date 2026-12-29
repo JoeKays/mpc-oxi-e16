@@ -235,8 +235,8 @@
         f.e = h('input', { type: 'checkbox' }); f.e.addEventListener('change', () => put(f, f.e.checked ? 1 : 0)); f.all = [f.e];
         return h('label', {}, h('span', {}, f.text), f.e);
       });
-      const x = h('button', { type: 'button' }, 'Close'), log = h('button', { type: 'button', title: 'Versions and messages of OXIE16 on the MPC' }, 'Log');
-      x.addEventListener('click', () => d.close()); log.addEventListener('click', () => window.open((Live.where() ? Live.where() + '/oxie16/' : '') + 'log.html', 'oxie16-log'));
+      const x = h('button', { type: 'button' }, 'Close'), log = h('button', { type: 'button', title: 'Versions and messages of the mixer on the MPC' }, 'Log');
+      x.addEventListener('click', () => d.close()); log.addEventListener('click', () => window.open('log.html', 'webmixer-log'));
       d.append(h('p', { id: 'cl-set-text' }, h('b', {}, 'Launch and record settings')), ...list, h('p', { id: 'cl-set-why' }), h('div', {}, log, x));
       d.addEventListener('click', (ev) => { if (ev.target === d) d.close(); });
     }

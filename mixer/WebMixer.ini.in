@@ -1,6 +1,6 @@
 [info]
-device=OXIE16 Web Page
+device=Web Mixer
 manufacturer=JoeKays
-script=OXIE16Web.lua
+script=WebMixer.lua
 scriptVersion=1.0
 checksum=PLACEHOLDER

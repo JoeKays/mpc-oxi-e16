@@ -65,30 +65,21 @@
     return (mark + t).slice(0, 24);
   }
   // hands on the MPC: what is turned here while a request is under way goes with the next one
-  let turns = new Map(), acts = [], mixes = new Map(), busy = false;
+  let turns = new Map(), acts = [], busy = false;
   async function send() {
-    if (busy || L.status !== 'on' || (!turns.size && !acts.length && !mixes.size)) return;
+    if (busy || L.status !== 'on' || (!turns.size && !acts.length)) return;
     busy = true;
-    const body = [...[...turns].map(([k, n]) => `+${k & 1 ? 'f' : 't'}${k >> 1} ${n}`), ...acts.splice(0, 8), ...[...mixes.values()].slice(0, 60)].join('\n') + '\n';
-    turns = new Map(); [...mixes.keys()].slice(0, 60).forEach((k) => mixes.delete(k));
-    try { await fetch(base + APP + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); mixes = new Map(); }
+    const body = [...[...turns].map(([k, n]) => `+${k & 1 ? 'f' : 't'}${k >> 1} ${n}`), ...acts.splice(0, 8)].join('\n') + '\n';
+    turns = new Map();
+    try { await fetch(base + APP + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); }
     busy = false;
     send();
   }
   function turn(e16, n, fine) { const k = e16 * 2 + (fine ? 1 : 0); turns.set(k, (turns.get(k) || 0) + n); send(); }
   function act(what, n) { acts.push(`!${what} ${n}`); send(); }
 
-  function mix(op, id, x) { mixes.set(op === 1 ? 1 : op * 1000 + id, op === 1 ? `=m1 ${id} ${x}` : `=m${op}.${id} ${x}`); send(); }   // the mixer: only the newest of each counts
 
-  async function list(what) { try { return await (await fetch(base + what)).json(); } catch (e) { return null; } }
-  const KINDS = { xtd: 'Drum', xty: 'Keygroup', xtp: 'Plugin', xtm: 'MIDI', xtc: 'CV', xta: 'Audio' };   // KINDS in OXIE16.lua
-  const ports = () => list(APP + '/api/ports');
-  async function templates() {                               // the kinds of tracks there is a template of
-    const have = await list(APP + '/api/dir/templates');
-    return have && Object.keys(KINDS).filter((e) => have.includes('track-template.' + e)).map((e) => KINDS[e]);
-  }
-
-  window.Live = Object.assign(L, { ports, templates, connect, close, turn, act, mix, cell, title, url, listen: (f) => { onchange = f; },
+  window.Live = Object.assign(L, { connect, close, turn, act, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
     qlinks: () => (L.status === 'on' ? L.data.q : []),
     recognized: () => (L.status === 'on' && L.data.lay) || '', number: () => (L.data && L.data.mode) || 15,
@@ -110,5 +101,6 @@
       if (!r.ok) throw new Error(r.status === 413 ? 'the mapping is too big' : await r.text());
       return r.headers.get('ETag');
     },
+    there: (app) => (L.onMpc ? fetch('../' + app + '/api/info').then((r) => r.json()).then((i) => i.app === app).catch(() => false) : Promise.resolve(false)),   // another page on the same MPC
     detect: () => (/^http/.test(location.protocol) ? fetch('api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'oxie16'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
 })();

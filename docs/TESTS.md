@@ -69,8 +69,9 @@ USB re-enumeration. The mocks prove our logic, not the API contract.
 ```bash
 bash tests/run_tests.sh          # everything
 lua5.4 tests/test_mpc.lua        # layer 3 only
-python3 tests/static_check.py src/OXIE16.lua script/e16mixer.lua
-luacheck src/OXIE16.lua script/e16mixer.lua   # gate on the device scripts
+lua5.4 tests/test_mixer.lua      # mixer and clips, alone and next to OXIE16
+python3 tests/static_check.py src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+luacheck src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua   # gate on the device scripts
 ```
 
 CI: the `tests` job in `.github/workflows/ci.yml` (docs/DEPLOY_TOOLCHAIN.md)

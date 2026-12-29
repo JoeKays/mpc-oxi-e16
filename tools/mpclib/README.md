@@ -28,7 +28,7 @@ end
 ```
 
 - Call it from the script only (that is the main thread of the MPC). Status -1 means it was another thread.
-- A row is a number of the last scan. `mpclib.key(name)` makes the key of a track from its name; what changes a track wants both, so
+- A row is a number of the last scan. A track keeps it in later scans, also when another script scans; a row can be empty. `mpclib.key(name)` makes the key of a track from its name; what changes a track wants both, so
   it never hits another one.
 - Once `scan()` has given a number the next call starts a new scan. Keep the number.
 - `mpclib.read(path)`, `write`, `exists`, `remove` and `start(program)` work on every MPC OS with Lua 5.4.

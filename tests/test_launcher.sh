@@ -24,7 +24,8 @@ setup() {   # name
              "$D/usr/lib/systemd/system" "$D/run/systemd/system" "$A"
     printf '[Service]\nExecStart=/bin/true\n' > "$D/usr/lib/systemd/system/acvs.service"
     tr -d '\r' < scripts/launcher/launch.sh > "$L/launch.sh"
-    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"; echo web > "$L/pkg/OXIE16Web.lua"; echo checksum=2 > "$L/pkg/OXIE16Web.ini"
+    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"; echo mix > "$L/pkg/WebMixer.lua"; echo checksum=2 > "$L/pkg/WebMixer.ini"
+    mkdir "$L/pkg/webmixer"; echo page > "$L/pkg/webmixer/web.conf"
     fake_so "$L/pkg/meter-insert/JoeKays - VST - OXIE16 Meter/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
@@ -56,7 +57,8 @@ check "fresh: our panel add-in is installed" cmp -s "$L/pkg/sidekick/panel.so" "
 for x in sidekick/panel.so oxie16-meter/meter.so oxie16/mpclib.so; do check "fresh: $x registered" preloads "$x"; done
 check "fresh: the web server is installed and may run" test -x "$A/oxie16/mpcweb"
 check "fresh: the library is installed" cmp -s "$L/pkg/oxie16/mpclib.so" "$A/oxie16/mpclib.so"
-check "fresh: the script without a port" grep -qx web "$D/nvme/MPC Documents/Devices/OXIE16Web/OXIE16Web.lua"
+check "fresh: the script of mixer and clips" grep -qx mix "$D/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
+check "fresh: and its page" grep -qx page "$A/webmixer/web.conf"
 check "fresh: with its page" test -f "$A/oxie16/web.conf"
 check "fresh: the add-in has its uninstaller" test -f "$A/oxie16/uninstall.sh"
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/x.so"
@@ -91,6 +93,19 @@ echo bind=127.0.0.1 > "$A/oxie16/mpcweb.conf"; run
 check "an update keeps them" grep -qx bind=127.0.0.1 "$A/oxie16/mpcweb.conf"
 check "bridge: also from the list" sh -c "! grep -rqs oxie16bridge '$D/etc' '$D/run'"
 for x in sidekick/panel.so oxie16-meter/meter.so oxie16/mpclib.so; do check "bridge: $x registered" preloads "$x"; done
+
+echo "-- mixer and clips were a part of OXIE16"
+setup moved; V="$D/nvme/MPC Documents/Devices"; mkdir -p "$V/OXIE16" "$V/OXIE16Web" "$V/WebMixer" "$A/webmixer"
+echo old > "$V/OXIE16/track-template.xtd"; echo old > "$V/OXIE16/track-template.xtp"; echo mine > "$V/WebMixer/track-template.xtp"
+S="track-template_[TrackData]"; mkdir -p "$V/OXIE16/$S/more" "$V/WebMixer/$S"; echo old > "$V/OXIE16/$S/Kick 1.wav"; echo old > "$V/OXIE16/$S/more/b.wav"; echo old > "$V/OXIE16/$S/c.wav"; echo mine > "$V/WebMixer/$S/c.wav"
+echo x > "$V/OXIE16Web/OXIE16Web.lua"; echo x > "$V/OXIE16Web/OXIE16Web.ini"; echo x > "$A/webmixer/gone.js"; run
+check "moved: install ok" status_ok
+check "moved: the templates come along" grep -qx old "$V/WebMixer/track-template.xtd"
+check "moved: over no newer one" grep -qx mine "$V/WebMixer/track-template.xtp"
+check "moved: with their samples" test "$(cat "$V/WebMixer/$S/Kick 1.wav" "$V/WebMixer/$S/more/b.wav" "$V/WebMixer/$S/c.wav" | tr "\n" " ")" = "old old mine "
+check "moved: and stay where they were" test -f "$V/OXIE16/track-template.xtd"
+check "moved: the script it replaces is gone" test ! -e "$V/OXIE16Web"
+check "moved: no old files in the page" test ! -e "$A/webmixer/gone.js" -a ! -e "$A/webmixer.new"
 
 echo "-- update (our trimmed copy, libraries in use)"
 setup update; run

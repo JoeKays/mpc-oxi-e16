@@ -2,10 +2,10 @@
 
 All channels of the MPC on a tablet, phone or computer: tracks, submixes, returns and outputs. Open
 
-    http://<address of the MPC>:8616/oxie16/#mixer
+    http://<address of the MPC>:8616/webmixer/
 
-in a browser in the same network, or press `Mixer` in the editor. It works without an E16 too, and
-you can plug one in or out at any time.
+in a browser in the same network, or press `Mixer` in the editor. Mixer and clips are a script and a page of their own, they need no
+E16. If you have one, both work side by side and show the same. `Editor` on top leads back to the editor.
 
 The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
 
@@ -33,7 +33,8 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
   effect on the MPC, a long press or right click switches it on or off. Blue is on, dashed and struck through is off, dark is empty.
   `FX` below them (or a tap on an empty slot) opens the list of all inserts of the track. On submixes and returns only the long press
   works. The names need the library.
-- **Meters and notes:** the bars are the meters of the MPC itself, left and right, after the fader. The dashed line beside them goes up with every note
+- **Meters and notes:** the bars are the meters of the MPC itself, left and right, after the fader. A red mark on top
+  means overload, 0 dB or more, as the red flash on the E16. The dashed line beside them goes up with every note
   the track plays or gets, as high as its velocity. Both need the library, but no insert on the track.
 - **Rename or delete a track, or open its settings on the MPC:** right click on its head, on a tablet press it longer. You are
   asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. With the
@@ -56,6 +57,21 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Send To** (in the same window, not on audio tracks): the track that also gets the MIDI of this one. Tracks that would send back to it are not
   in the list. It needs the library, like the audio output.
 
+## What belongs to it
+
+`OXIE16Setup` installs all of it. By hand:
+
+| What | Where on the MPC | Without it |
+| --- | --- | --- |
+| `WebMixer.lua`, `WebMixer.ini` | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
+| the page, `webmixer/` | `/data/mpc-addins/webmixer/` | the address does not open |
+| [library](../tools/mpclib/README.md) and [web server](../tools/mpcweb/README.md) | `/data/mpc-addins/oxie16/` | the address does not open |
+| OXIE16 Meter add-in | `/data/mpc-addins/oxie16-meter/` | no `Master` button, no meters of the outputs |
+| OXIE16 Meter insert | `/nvme/VST2 Plugins/` | no `Stems` button |
+
+The templates of `+ Track` are in `MPC Documents/Devices/WebMixer/`, their samples in the folder `track-template_[TrackData]` there. The installer copies those from the folder of OXIE16, where they
+were up to v1.9.3.
+
 ## Good to know
 
 - The OXIE16 Meter insert is only needed on channels you want to record with **Stems**, on insert slot 4. If a firmware is different and the
@@ -67,4 +83,5 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.
 - Insert effects can be switched on and off here, not loaded or removed. The outputs show none.
 - Changes of audio inputs, outputs, audio monitors and Send To cannot be taken back with Undo on the MPC.
+- Something does not work? `Log` in the `Settings` of the clips, or `http://<address of the MPC>:8616/webmixer/log.html`, shows the versions and messages.
 - There is no password. Everybody in the same network can move the faders and delete tracks. [How to lock it](EDITOR.md#who-can-open-the-page).

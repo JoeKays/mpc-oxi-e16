@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the library closures into src/OXIE16.lua (the MPC loads ONE signed script, there is no require).
+"""Copy the library closures into the scripts (the MPC loads ONE signed file per script, there is no require).
 
     python tools/embed-libs.py           rewrite the marked blocks
     python tools/embed-libs.py --check   exit 1 if a block is out of date (CI)
@@ -11,8 +11,10 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIBS = {"S.lib": "tools/mpclib/mpclib.lua", "S.host": "tools/mpcweb/mpcweb.lua", "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
-        "S.qm": "modular_track_name_matching/qmatch.lua"}
+BOTH = {"S.lib": "tools/mpclib/mpclib.lua", "S.host": "tools/mpcweb/mpcweb.lua", "S.newtrack": "shared/newtrack.lua", "S.levels": "shared/levels.lua"}
+LIBS = {"src/OXIE16.lua": {**BOTH, "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
+                           "S.qm": "modular_track_name_matching/qmatch.lua"},
+        "mixer/WebMixer.lua": BOTH}
 
 
 def read(path):
@@ -21,23 +23,24 @@ def read(path):
 
 
 def main():
-    target = ROOT / "src/OXIE16.lua"
-    text, crlf = read(target)
-    new = text
-    for name, src in LIBS.items():
-        body = read(ROOT / src)[0]
-        body = body[body.index("\nreturn (function()") + len("\nreturn "):].rstrip("\n")
-        pattern = re.compile(r"(-- BEGIN %s [^\n]*\n).*?(-- END %s\n)" % (re.escape(src), re.escape(src)), re.S)
-        new, n = pattern.subn(lambda m: "%s%s = %s\n%s" % (m.group(1), name, body, m.group(2)), new)
-        if n != 1:
-            sys.exit("embed-libs: %s: %d marked blocks in OXIE16.lua, expected 1" % (src, n))
-    if "--check" in sys.argv:
-        if new != text:
-            sys.exit("embed-libs: src/OXIE16.lua is out of date, run python tools/embed-libs.py")
-        print("embed-libs: up to date")
-    elif new != text:
-        target.write_bytes((new.replace("\n", "\r\n") if crlf else new).encode("utf-8"))
-        print("embed-libs: updated")
+    for script, libs in LIBS.items():
+        target = ROOT / script
+        text, crlf = read(target)
+        new = text
+        for name, src in libs.items():
+            body = read(ROOT / src)[0]
+            body = body[body.index("\nreturn (function()") + len("\nreturn "):].rstrip("\n")
+            pattern = re.compile(r"(-- BEGIN %s[^\n]*\n).*?(-- END %s\n)" % (re.escape(src), re.escape(src)), re.S)
+            new, n = pattern.subn(lambda m: "%s%s = %s\n%s" % (m.group(1), name, body, m.group(2)), new)
+            if n != 1:
+                sys.exit("embed-libs: %s: %d marked blocks in %s, expected 1" % (src, n, script))
+        if new == text:
+            print("embed-libs: %s is up to date" % script)
+        elif "--check" in sys.argv:
+            sys.exit("embed-libs: %s is out of date, run python tools/embed-libs.py" % script)
+        else:
+            target.write_bytes((new.replace("\n", "\r\n") if crlf else new).encode("utf-8"))
+            print("embed-libs: %s updated" % script)
 
 
 if __name__ == "__main__":

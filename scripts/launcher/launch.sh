@@ -3,12 +3,13 @@
 # Started from the mode menu; MPC runs it with /bin/sh (BusyBox ash), cwd and
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
-#      and the same script without a port -> /nvme/MPC Documents/Devices/OXIE16Web/
+#      and the one of mixer and clips     -> /nvme/MPC Documents/Devices/WebMixer/
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
 #   3. the OXIE16 Meter add-in            -> /data/mpc-addins/oxie16-meter/
 #   4. the library mpclib.so, the web server and its page
 #                                          -> /data/mpc-addins/oxie16/
+#      and the page of mixer and clips     -> /data/mpc-addins/webmixer/
 #   5. the OXIE16 Meter VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
 #   7. one `systemctl restart acvs` at the very end
@@ -61,11 +62,24 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     else
         fail "could not copy the controller script to $DEVDIR"
     fi
-    WEBDIR="$ROOT/nvme/MPC Documents/Devices/OXIE16Web"       # the same script without a port, for the web page without an E16
-    if mkdir -p "$WEBDIR" && cp "$PKG/OXIE16Web.lua" "$PKG/OXIE16Web.ini" "$WEBDIR/"; then
-        ok "script of the web page copied to $WEBDIR"
+    MIXDIR="$ROOT/nvme/MPC Documents/Devices/WebMixer"        # it names no port, so the MPC loads it without an E16 too
+    if mkdir -p "$MIXDIR" && cp "$PKG/WebMixer.lua" "$PKG/WebMixer.ini" "$MIXDIR/"; then
+        ok "script of mixer and clips copied to $MIXDIR"
+        for f in "$DEVDIR"/track-template.*; do               # up to v1.9.3 they were there; the old ones stay
+            [ ! -f "$f" ] || [ -f "$MIXDIR/${f##*/}" ] || cp "$f" "$MIXDIR/" || log "WARN: could not copy $f"
+        done
+        T="track-template_[TrackData]"                        # their samples; without them the MPC asks where they are
+        if [ -d "$DEVDIR/$T" ]; then
+            (cd "$DEVDIR/$T" && find . -type f) | while IFS= read -r f; do
+                [ -f "$MIXDIR/$T/$f" ] || { mkdir -p "$(dirname "$MIXDIR/$T/$f")" && cp "$DEVDIR/$T/$f" "$MIXDIR/$T/$f"; } || log "WARN: could not copy $T/$f"
+            done
+        fi
+        # its place in test versions between v1.9.3 and this one; with both, two scripts would do the same work
+        OLDWEB="$ROOT/nvme/MPC Documents/Devices/OXIE16Web"
+        rm -f "$OLDWEB/OXIE16Web.lua" "$OLDWEB/OXIE16Web.ini"
+        [ ! -d "$OLDWEB" ] || rmdir "$OLDWEB" 2>/dev/null || log "WARN: $OLDWEB is not empty, left there"
     else
-        fail "could not copy the script of the web page to $WEBDIR"
+        fail "could not copy the script of mixer and clips to $MIXDIR"
     fi
 fi
 
@@ -115,6 +129,14 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
         fi
     fi
     addin oxie16 oxie16 "OXIE16 web page and library"
+    # The page of mixer and clips is files only, no library: a new folder beside it, then the swap
+    NEW="$ADDINS/webmixer.new"
+    rm -rf "$NEW"
+    if [ -f "$PKG/webmixer/web.conf" ] && cp -r "$PKG/webmixer" "$NEW" && rm -rf "$ADDINS/webmixer" && mv "$NEW" "$ADDINS/webmixer"; then
+        ok "page of mixer and clips copied to $ADDINS/webmixer"
+    else
+        fail "could not copy the page of mixer and clips to $ADDINS/webmixer"
+    fi
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

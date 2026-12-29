@@ -428,7 +428,7 @@ def locals_check(path, chunk_locals, limit=160):
     return True
 
 
-def check_file(path, is_mpc):
+def check_file(path, kind):
     src = open(path, encoding="utf-8").read()
     if src.lstrip().startswith("---"):            # Markdown frontmatter of working copies
         src = re.sub(r"\A---\n.*?\n---\n", "", src, count=1, flags=re.S)
@@ -437,10 +437,12 @@ def check_file(path, is_mpc):
     toks = tokenize(stripped)
     uses, chunk_locals = build_scopes(toks)
     res.append(q_scope_check(path, toks, uses))
-    if is_mpc:
+    if kind == "MPC":
         res.append(q_coverage(path, src, stripped))
         res.append(qpal_check(path, src))
         res.append(mpc_constants(path, src))
+        res.append(locals_check(path, chunk_locals))
+    elif kind == "mixer":                       # nothing to do with the wire of the E16
         res.append(locals_check(path, chunk_locals))
     else:
         res.append(e16_constants(path, src))
@@ -457,9 +459,9 @@ def main():
     for f in args.files:
         base = f.rsplit("/", 1)[-1]
         # OXIE16.lua = MPC script; OXIE16-launcher.lua = E16 script
-        is_mpc = "OXIE16" in base and "launcher" not in base
-        print("-- %s (%s)" % (f, "MPC" if is_mpc else "E16"))
-        good = check_file(f, is_mpc) and good
+        kind = "mixer" if base == "WebMixer.lua" else "MPC" if "OXIE16" in base and "launcher" not in base else "E16"
+        print("-- %s (%s)" % (f, kind))
+        good = check_file(f, kind) and good
         print()
     if good:
         print("ALL STATIC CHECKS PASSED")

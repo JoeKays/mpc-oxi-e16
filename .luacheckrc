@@ -22,6 +22,10 @@ files["src/OXIE16.lua"] = {
   globals = { "mpc", "print", "collectgarbage" },
 }
 
+files["mixer/WebMixer.lua"] = {
+  globals = { "mpc", "print" },
+}
+
 files["script/e16mixer.lua"] = {
   globals = {
     "launcher", "midi", "controller", "page", "system",

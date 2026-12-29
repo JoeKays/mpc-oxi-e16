@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OXIE16 Log</title>
+<title>Log</title>
 <style>
 body{margin:0;background:#0b0c0d;color:#cfd4d8;font:14px/1.45 system-ui,sans-serif}
 header{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#15171a;border-bottom:1px solid #2a2e32}
@@ -15,7 +15,7 @@ button,label{min-height:36px;padding:0 12px;border:1px solid #33383d;border-radi
 </style>
 </head>
 <body>
-<header><h1>OXIE16 Log</h1><span id="state" role="status"></span><label><input type="checkbox" id="only">Problems only</label><button type="button" id="copy">Copy all</button><button type="button" id="again">Refresh</button></header>
+<header><h1>Log</h1><span id="state" role="status"></span><label><input type="checkbox" id="only">Problems only</label><button type="button" id="copy">Copy all</button><button type="button" id="again">Refresh</button></header>
 <div id="versions"></div><div id="log"></div>
 <script>
 'use strict';
@@ -42,6 +42,7 @@ $('copy').addEventListener('click', () => {                 // the clipboard API
   const ok = document.execCommand('copy'); t.remove(); $('state').textContent = ok ? 'Copied' : 'Not copied';
 });
 get();
+fetch('api/info').then((r) => r.json()).then((i) => { document.title = document.querySelector('h1').textContent = 'Log: ' + i.app; }).catch(() => {});
 </script>
 </body>
 </html>

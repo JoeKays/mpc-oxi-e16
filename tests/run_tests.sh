@@ -13,9 +13,11 @@ command -v "$lua" >/dev/null 2>&1 || {
   exit 1
 }
 
-bash "$root/scripts/check-balance.sh" "$root/src/OXIE16.lua" "$root/script/e16mixer.lua"
+bash "$root/scripts/check-balance.sh" "$root/src/OXIE16.lua" "$root/mixer/WebMixer.lua" "$root/script/e16mixer.lua"
 "$lua" "$here/test_mpc.lua"
 "$lua" "$here/test_e16.lua"
-python3 "$here/static_check.py" "$root/src/OXIE16.lua" "$root/script/e16mixer.lua"
+"$lua" "$here/test_mapped.lua"
+"$lua" "$here/test_mixer.lua"
+python3 "$here/static_check.py" "$root/src/OXIE16.lua" "$root/mixer/WebMixer.lua" "$root/script/e16mixer.lua"
 
 echo "ALL TEST LAYERS PASSED"

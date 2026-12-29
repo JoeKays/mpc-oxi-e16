@@ -12,9 +12,9 @@ a mapping the 16 default pages are in use.
 
 **From the MPC (recommended).** Install this version with `OXIE16Setup`, connect the MPC to your network and open
 
-    http://<address of the MPC>:8616
+    http://<address of the MPC>:8616/oxie16/
 
-in a browser in the same network. The address is in the network settings of the MPC and looks like `192.168.1.20`.
+in a browser in the same network. Without the last part you get a list of all pages on the MPC. The address is in the network settings of the MPC and looks like `192.168.1.20`.
 The editor loads the mapping that is on the MPC, if there is one.
 
 **Without the MPC.** Unpack the release zip and open `editor/index.html`. `Save for MPC` gives you a `mapping.json`. Copy
@@ -32,7 +32,7 @@ This is about the whole web page: editor, mixer, clips and log. The E16 itself w
 | --- | --- | --- |
 | Open, as installed | `http://<address of the MPC>:8616` | no |
 | Closed | not from the network | - |
-| Through MPC Gateway | `https://<address of the MPC>/oxie16/` | yes, and encrypted |
+| Through MPC Gateway | `https://<address of the MPC>/oxie16/`, `.../webmixer/` | yes, and encrypted |
 
 **Close it,** for example for a gig. You need a root shell on the MPC:
 
@@ -81,7 +81,7 @@ your computer.
 ## Live
 
 `Live` shows what the E16 shows right now, with the full names of the 16 Q-Links next to it. Turn, press, hold and page
-changes there reach the MPC and the E16: it is the real mixer, not a preview.
+changes there reach the MPC and the E16: it is the real mixer, not a preview. It needs a connected E16, everything else on the page does not.
 
 `Live`, `Q-Links` with the MPC and `Save to MPC` need the editor that the MPC serves. The one from the zip
 cannot connect, use `Save for MPC` there.
@@ -111,7 +111,7 @@ It needs the [library](../tools/mpclib/README.md) on the MPC, which the installe
 | What you see | What helps |
 | --- | --- |
 | The address does not open | Is the MPC in the same network, and is this version installed? After an update let the MPC restart once |
-| `The MPC answers, but it does not hear the E16` | Check the MIDI connection, start the scene on the E16 |
+| `Waiting for the E16` or `it does not hear the E16` | Check the MIDI connection, start the scene on the E16 |
 | Labels or pages are wrong after an update | The MPC script and the scene `e16mixer.lua` must be from the same version |
 | The mapping is not used | `Live` shows the reason below the picture. The last good mapping stays in use |
 | Back to the default | Delete or rename `mapping.json` on the MPC |

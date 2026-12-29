@@ -117,7 +117,9 @@ if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   # the same add-in for an installation by hand
   mkdir -p "$rel/mode-sync"; cp -r release/launcher/pkg/oxie16 "$rel/mode-sync/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
-  mkdir -p "$rel/OXIE16Web"; cp build/trackmap/OXIE16Web.lua build/trackmap/OXIE16Web.ini "$rel/OXIE16Web/"
+  # and mixer and clips by hand: WebMixer/ for Devices, webmixer/ for the add-ins
+  mkdir -p "$rel/mixer/WebMixer"; cp build/trackmap/WebMixer.lua build/trackmap/WebMixer.ini "$rel/mixer/WebMixer/"
+  cp -r release/launcher/pkg/webmixer "$rel/mixer/"
 else
   echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
 fi

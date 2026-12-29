@@ -8,7 +8,8 @@
 // Lua: mpclib_call(11, page, 0, 0, 0) -> (rows, output, nameHash1, nameHash2, valid)
 //   The audio output of every track, read-only, for tracks without a meter too. page -1 starts a scan and
 //   reports rows = -1 until it is finished. The other pages read the memory of that moment, so a new output
-//   shows without a scan; valid = 0: the track is gone, scan again.
+//   shows without a scan; valid = 0: the track is gone, scan again; 2: nothing is at this place, that is fine.
+//   A track keeps its page in every later scan, so scripts that use this side by side do not disturb each other.
 //   Program +0x610: int destination (1 submix, 2 outputs), int number, uint64 channels (1 left, 2 right).
 // Lua: mpclib_call(12, page, output, nameHash1, nameHash2) -> (status, 0, 0, 0, 0)
 //   Sets the output of the track of that page (output 1-24, 101-132 as in cmd 11) with the function of the MPC that its own screen uses.
@@ -62,7 +63,7 @@
 
 namespace mpclib {
 
-constexpr int64_t kInterface = 2;                       // goes up with every new command. What is there never changes its meaning
+constexpr int64_t kInterface = 3;                       // goes up with every new command. What is there never changes its meaning
 
 // A std::shared_ptr<void> as the MPC returns it (libstdc++: object, control block, its use count an int at +8). Written out here, so
 // the C++ library this file is built with does not matter. The last reference is never ours; if it were, the object is kept.
@@ -682,9 +683,28 @@ inline void workRoutes()
     routeState.store(2, std::memory_order_release);
 }
 
+// A track that is still there keeps its place, new ones fill the holes: several scripts remember these places, and any of them may scan
+inline std::vector<RouteTrack> keepPlaces(std::vector<RouteTrack> old, const std::vector<RouteTrack>& now)
+{
+    std::vector<RouteTrack> add;
+    std::vector<bool> stays(old.size());
+    for (const RouteTrack& t : now)
+    {
+        size_t i = 0;
+        while (i < old.size() && (old[i].track != t.track || old[i].vt != t.vt)) ++i;
+        if (i < old.size()) stays[i] = true; else add.push_back(t);
+    }
+    size_t next = 0;
+    for (size_t i = 0; i < old.size(); ++i)
+        if (!stays[i]) old[i] = next < add.size() ? add[next++] : RouteTrack{0, 1};      // no memory at 0, so this one is never valid
+    old.insert(old.end(), add.begin() + (long)next, add.end());
+    while (!old.empty() && !old.back().track) old.pop_back();
+    return old;
+}
+
 inline void takeScan(bool tracks)                       // without the tracks the pages of cmd 11 stay what they were
 {
-    if (tracks) g_routes.swap(scannedRoutes);
+    if (tracks) g_routes = keepPlaces(std::move(g_routes), scannedRoutes);
     g_usb = scannedUsb;
     g_monitor = scannedMonitor;
     g_send = scannedSend; g_quantise = scannedQuantise; g_open = scannedOpen; memcpy(g_set, scannedSet, sizeof g_set); memcpy(g_q, scannedQ, sizeof g_q);
@@ -717,6 +737,7 @@ inline void readRoutes(int page, int64_t* vals)
     vals[0] = (int64_t)g_routes.size();
     if (page < 0 || page >= (int)g_routes.size()) return;
     const RouteTrack& r = g_routes[page];
+    if (!r.track) { vals[4] = 2; return; }
     char s[129] = {};
     const uint64_t np = peek(r.track) == r.vt ? peek(r.track + kNameOff) : 0;
     size_t want = 128;

@@ -6,7 +6,7 @@ firmware update.
 
 - Code: [`tools/mpclib`](../tools/mpclib/README.md), the library for scripts. "The library" below is `src/mpclib.h` in there, a cmd is
   one of its commands. The OXIE16 Meter plugin has only the search for its own track left (`tools/meterinsert/src/oxie16_trackmap.h`),
-  `X.outs` and `X.output` in `src/OXIE16.lua`, `output` and `input` in `web/mixer.js`
+  `X.outs` and `X.output` in `mixer/WebMixer.lua`, `output` and `input` in `mixer/web/mixer.js`
 - Tool: [`tools/re/mpcre.py`](../tools/re/mpcre.py), looks things up in the MPC program
 - Addresses are those of the program of MPC 3.10.0.49 (arm64, stripped, position independent). They only help to find the
   place again: the library uses no fixed address.
@@ -123,7 +123,7 @@ last ones, so the mixer lists them too.
 
 The other models are left out because their number of channels is not known, and with it where the single ones start. The input
 is not shown there. To add one, compare its list with the raw values (cmd 11, bits 16-23) and extend
-`hardwareInputs()` and `isInput()`, `inReal()` in `web/mixer.js`.
+`hardwareInputs()` and `isInput()`, `inReal()` in `mixer/web/mixer.js`.
 
 ## The monitor of audio tracks
 
@@ -187,7 +187,7 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 |---|---|---|
 | 0 | 0 | 1, version of the interface |
 | 11 | -1 | scan: rows, or -1 while it runs |
-| 11 | row | rows, output code + (input + 1) << 16 + (monitor + 1) << 24, hash1, hash2, valid |
+| 11 | row | rows, output code + (input + 1) << 16 + (monitor + 1) << 24, hash1, hash2, valid (2 = nothing in this row). A track keeps its row in later scans |
 | 12 | -1 | status, hardware inputs, USB inputs, output pairs |
 | 12 | row | sets the output to `a`: status |
 | 13 | row | sets the input to `a`: status |

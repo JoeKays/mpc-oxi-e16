@@ -44,7 +44,7 @@ Client 130 : "Boutons Pistes" [User Legacy]
 EOF
 sh tools/mpcweb/build.sh && cp build/web/mpcweb "$T/" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/mpclib/exports.map tools/mpclib/src/mpclib.cpp -o "$T/mpclib.so" -ldl -lpthread || exit 1
 M="$T/MPC Documents"; A="$T/addins"; mkdir -p "$M" "$A/oxie16" "$A/sidekick"
-cp web/* "$A/oxie16/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" web/web.conf > "$A/oxie16/web.conf"
+cp web/* tools/mpcweb/page/* "$A/oxie16/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" web/web.conf > "$A/oxie16/web.conf"
 # the server with the folders of this test, as the script starts it
 printf '#!/bin/sh\nexec "%s/mpcweb" -d "%s/d" -a "%s"\n' "$T" "$T" "$A" > "$T/start"; chmod +x "$T/start"
 cat > "$T/b.lua" <<'EOF'
@@ -76,7 +76,7 @@ check "exactly one runs" is "$(pgrep -fc "^$T/mpcweb")" 1
 PID=$(pgrep -f "^$T/mpcweb")
 check "it holds no foreign files" is "$(ls -l /proc/$PID/fd | grep -c mpclib.so)" 0
 check "the editor" is "$(code $U/)" 200
-for f in web/*.html web/*.js web/*.css; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
+for f in web/*.html web/*.js web/*.css tools/mpcweb/page/*; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
 loc() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$1"; }
 check "the only app opens by itself" is "$(loc $H/)" "302 $U/"
 check "also without the last slash" is "$(loc $U)" "302 $U/"
@@ -102,10 +102,14 @@ cat > "$T/h.cpp" <<'EOF'
 int main(int, char **a) { printf("%d", (int)std::hash<std::string>()(a[1])); }
 EOF
 g++ -o "$T/h" "$T/h.cpp"
+mkdir "$A/webmixer"; cp mixer/web/* tools/mpcweb/page/* "$A/webmixer/"; sed "s#/nvme/MPC Documents/Devices/WebMixer#$M#" mixer/web/web.conf > "$A/webmixer/web.conf"
 touch "$M/track-template.xtp" "$M/track-template.xtd" "$M/other.xtd"
 "$T/mpcweb" -f -p 8627 -d "$T/s" -a "$A" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
-PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/oxie16/api/dir/templates); kill $SP; wait $SP 2>/dev/null
+PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/webmixer/api/dir/templates); kill $SP; wait $SP 2>/dev/null
 check "the track templates" is "$TPLS" '["track-template.xtd","track-template.xtp"]'; rm "$M"/*
+for f in mixer/web/*.html mixer/web/*.js mixer/web/*.css; do check "same $f" cmp -s "$f" <(curl -s "$H/webmixer/$(basename "$f")"); done
+check "two apps: the first page lists them" is "$(curl -s -L $H/ | grep -o "href='/[a-z0-9]*/'" | sort | tr '\n' ' ')" "href='/oxie16/' href='/webmixer/' "
+rm -r "$A/webmixer"
 w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "${3:-$1}"; }
 D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"; U1="USB MIDI Port 1"; U2="USB MIDI Port 2"; J="JUCE Virtual MIDI"
 check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input "MPC 1"),$(w "$U1" Input),$(w "$U2" Input),$(w "$E1" Input),$(w Keys Input),$(w "$J Input 2" Input Remote),$(w "$B1" Input)},\"out\":{$(w "$D1" Output "MPC A"),$(w "$U1" Output),$(w "$U2" Output),$(w "$E1" Output),$(w "$J Output 2" Output Remote),$(w "$B1" Output)}}"

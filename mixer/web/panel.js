@@ -188,13 +188,13 @@
   }
   function toggle(x) {
     open = x === undefined ? !open : x; asked = performance.now();
-    try { localStorage.setItem('oxie16-panel', open ? '1' : '0'); } catch (e) { /* private mode */ }
+    try { localStorage.setItem('webmixer-panel', open ? '1' : '0'); } catch (e) { /* private mode */ }
     mark(); look(); draw(); C.moved(); if (!open) C.here(-1, 0);
   }
   function mark() { $('mixer').classList.toggle('paneled', open); $('cl-info').classList.toggle('on', open); $('cl-info').setAttribute('aria-pressed', String(open)); }
   function start(clips) {
     C = clips; h = clips.h;
-    let s = null; try { s = localStorage.getItem('oxie16-panel'); } catch (e) { /* private mode */ }
+    let s = null; try { s = localStorage.getItem('webmixer-panel'); } catch (e) { /* private mode */ }
     open = s === null ? window.innerWidth >= 1000 : s === '1';
     build(); mark(); $('cl-info').addEventListener('click', () => toggle());
   }

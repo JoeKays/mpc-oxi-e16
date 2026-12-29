@@ -6,7 +6,7 @@
 -- A key is made from a track's name (M.key), so a changed list of tracks never hits the wrong one. A status is a number: 1 = done,
 -- 0 = not in this MPC OS, -1 = wrong thread, -2 = no such thing (another track, clip or value), -3 see there.
 return (function()
-  local M = { INTERFACE = 2, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
   local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
@@ -96,12 +96,14 @@ return (function()
   end
   -- What can be set here -> status, hardware inputs, USB inputs, output pairs (0 = not known)
   function M.routing() return table.unpack(raw(12, -1), 1, 4) end
-  -- One row -> key, route; nil = the track is gone, scan again. route = output | input + 1 << 16 | monitor + 1 << 24.
+  -- A track keeps its row in later scans, no matter which script scans.
+  -- One row -> key, route; nil = the track is gone, scan again; nil, true = nothing is in this row, go on. route = output | input + 1 << 16 | monitor + 1 << 24.
   --   output: 1-8 submix, 9-24 output pair, 101-132 one output, 0 none of these. Input and monitor are 0 except on audio tracks.
   --   input: first the stereo pairs, then the single channels, hardware before USB. monitor: 0 off, 1 in, 2 auto, 3 merge
   function M.track(row)
     local r = raw(11, row)
     if r[5] == 1 then return r[3] .. ":" .. r[4], r[2] end
+    return nil, r[5] == 2
   end
   -- what = "output", "input" or "monitor" -> status. The MPC does it a moment later, look at the route then.
   function M.setRoute(what, row, key, value) return raw(what == "output" and 12 or what == "input" and 13 or 14, row, value, halves(key))[1] end

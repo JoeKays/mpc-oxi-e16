@@ -2,7 +2,7 @@
 // The data comes with the live picture (live.js, "mix"), docs/PROTOCOL.md "Mixer" describes it.
 (function () {
   'use strict';
-  const Live = window.Live, C = window.Core, Clips = window.Clips, $ = (id) => document.getElementById(id), FULL = 16383;
+  const Live = window.Live, Clips = window.Clips, $ = (id) => document.getElementById(id), FULL = 16383;
   const OP = { window: 1, volume: 2, pan: 3, send1: 4, send2: 5, send3: 6, send4: 7, mute: 8, solo: 9, arm: 10, select: 11, auto: 12, monitor: 13, go: 14, inCh: 15, outCh: 16, low: 17, mid: 18, high: 19, stem: 20, remove: 21, text: 22, rename: 23, textEnd: 24, output: 25, input: 26, sendTo: 27, insert: 35, mpc: 36 };
   const AT = { volume: 4, pan: 5, send1: 6, send2: 7, send3: 8, send4: 9 }, SENDS = ['send1', 'send2', 'send3', 'send4'];
   const AUTO = ['Off', 'Read', 'Write'], MON = ['Off', 'In', 'Auto', 'Merge'];
@@ -21,9 +21,15 @@
   }
   const number = (id) => (id < 128 ? String(id + 1) : id < 136 ? 'Sub ' + (id - 127) : id < 140 ? 'Ret ' + (id - 135) : 'Out');
   const midi = (s) => /midi/i.test(s.type);
+  function db(x) {
+    if (x <= 0) return '-inf';
+    const t = Math.floor((40 * Math.log10(x / FULL) + 6) * 10 + 0.5), a = Math.abs(t);
+    return (t < 0 ? '-' : t > 0 ? '+' : '') + Math.floor(a / 10) + (a >= 100 ? '' : '.' + a % 10);
+  }
+  function panText(x) { const d = Math.floor((x - 8191.5) / 8191.5 * 50 + 0.5); return d === 0 ? 'C' : d < 0 ? 'L' + -d : 'R' + d; }
   function valueText(s, what, x) {
-    if (what === 'volume') { if (midi(s)) return String(Math.round(x / FULL * 127)); const t = C.valueText('db', x); return x > 0 ? t.replace(/^[+-]0\.0$/, '0.0') : t; }
-    return what === 'pan' ? C.valueText('pan', x) : String(Math.round(x / FULL * 100));
+    if (what === 'volume') { if (midi(s)) return String(Math.round(x / FULL * 127)); return db(x); }
+    return what === 'pan' ? panText(x) : String(Math.round(x / FULL * 100));
   }
 
   // ---------------------------------------------------------------- one control: relative, so a touch never makes it jump
@@ -108,6 +114,7 @@
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
     s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
     s.side = [0, 1].map(() => { const lit = h('i', { className: 'lit' }), top = h('i', { className: 'top' }); s.meter.append(h('div', {}, lit, top)); return { lit, top, u: null, level: 0, peak: 0, peakAt: 0 }; });
+    s.over = { el: h('i', { className: 'over', title: 'Overload: 0 dB or more' }), at: -1e9, on: false }; s.meter.append(s.over.el);
     s.notes = { el: h('i', { className: 'notes' }), v: 0, level: 0 };    // the notes of the track: a dashed line as high as their velocity
     s.lane = h('div', { className: 'lane' }, s.meter, s.notes.el, s.cap);
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
@@ -136,7 +143,7 @@
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
   }
   // Rename and delete: right click or a long press on the head of a track. The sum of the name on the screen goes along,
-  // so that OXIE16.lua never touches another track.
+  // so that WebMixer.lua never touches another track.
   const bytes = (t) => new TextEncoder().encode(t), NAME_MAX = 40;
   function sum(name) { let n = 0; for (const b of bytes(name)) n = (n * 31 + b) % 16381; return n; }
   const PLAIN = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };   // SetName of the MPC garbles everything that is not ASCII
@@ -316,7 +323,7 @@
     oc: () => range(16, (i) => [i, 'Ch ' + (i + 1)]),
   };
   let tpls = '';
-  const KINDS = ['Drum', 'Keygroup', 'Plugin', 'MIDI', 'CV', 'Audio'];   // as in OXIE16.lua
+  const KINDS = ['Drum', 'Keygroup', 'Plugin', 'MIDI', 'CV', 'Audio'];   // as in shared/newtrack.lua
   function menu(have) {                                       // new tracks: from the templates there are
     const o = (value, text) => h('option', { value: String(value) }, text);
     $('mx-add').replaceChildren(o('', '+ Track'), ...KINDS.map((k, i) => have.includes(k) && o(8 + i, `New ${k} track from the template`)).filter(Boolean), o(7, 'Save the selected track as template'));
@@ -420,6 +427,7 @@
       const s = strips.get(d[0]), stem = (mix.st || '')[i] || '-', sig = d.join('|') + (mix.sel === d[0]) + stem + rolling + namesSig;
       s.side.forEach((m, n) => { const u = mix.u.substr(i * 4 + n * 2, 2); m.u = u === '--' ? null : parseInt(u, 16); });
       s.meter.classList.toggle('mono', s.side[1].u === null);
+      if ((mix.cl || '')[i] === '1') s.over.at = now;
       s.notes.v = parseInt((mix.nt || '').substr(i * 2, 2), 16) / 127 || 0;
       if (!(now < s.until.fx)) { const x = mix.ins && mix.ins[i]; s.fx = x ? x.map((k) => k && [mix.fx[Math.abs(k) - 1] || '', k > 0]) : null; inserts(s); }
       const wait = Object.values(s.c).some((c) => c.ptr !== null || now < c.until) || Object.values(s.until).some((t) => now < t) || now < chosen;
@@ -472,6 +480,8 @@
         m.lit.style.transform = `scaleY(${level.toFixed(4)})`;
         m.top.style.bottom = (m.peak * 100).toFixed(2) + '%'; m.top.style.opacity = m.peak > 0.03 ? 1 : 0;
       }
+      const over = live && now - s.over.at < 1500;             // long enough to be seen
+      if (over !== s.over.on) { s.over.on = over; s.over.el.classList.toggle('on', over); }
       const n = s.notes, v = live ? n.v : 0, to = v > n.level ? v : Math.max(v, n.level - dt * 1.6);
       if (to !== n.level) { n.level = to; n.el.style.clipPath = `inset(${((1 - to) * 100).toFixed(1)}% 0 0 0)`; }
     }
@@ -514,7 +524,7 @@
   // ---------------------------------------------------------------- the three views, the divider between clips and mixer, follow
   const VIEWS = { mixer: 'Mixer', clips: 'Clips', both: 'Clips and mixer' };
   let view = 'mixer', high = 0, follow = false, selected = null;
-  try { high = +localStorage.getItem('oxie16-split') || 0; follow = localStorage.getItem('oxie16-follow') === '1'; } catch (e) { /* private mode */ }
+  try { high = +localStorage.getItem('webmixer-split') || 0; follow = localStorage.getItem('webmixer-follow') === '1'; } catch (e) { /* private mode */ }
   const save = (k, x) => { try { localStorage.setItem(k, x); } catch (e) { /* private mode */ } };
   function near(id) {                                         // bring a track onto the screen, if it is not there
     const list = view === 'clips' ? Clips.list() : [...strips.values()].map((s) => s.el), e = list[[...strips.keys()].sort((a, b) => a - b).indexOf(id)], box = $('mx-scroll');
@@ -535,16 +545,16 @@
     let from = null;
     e.addEventListener('pointerdown', (ev) => { if (ev.button) return; e.setPointerCapture(ev.pointerId); from = { y: ev.clientY, h: $('mx-strips').offsetHeight }; });
     e.addEventListener('pointermove', (ev) => { if (from) high = split(from.h + from.y - ev.clientY); });
-    for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) e.addEventListener(w, () => { if (from) { from = null; save('oxie16-split', high); keep(); } });
-    e.addEventListener('dblclick', () => { high = 0; split(0); save('oxie16-split', 0); keep(); });
-    e.addEventListener('keydown', (ev) => { const d = { ArrowUp: 24, ArrowDown: -24 }[ev.key]; if (!d) return; ev.preventDefault(); high = split($('mx-strips').offsetHeight + d); save('oxie16-split', high); keep(); });
+    for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) e.addEventListener(w, () => { if (from) { from = null; save('webmixer-split', high); keep(); } });
+    e.addEventListener('dblclick', () => { high = 0; split(0); save('webmixer-split', 0); keep(); });
+    e.addEventListener('keydown', (ev) => { const d = { ArrowUp: 24, ArrowDown: -24 }[ev.key]; if (!d) return; ev.preventDefault(); high = split($('mx-strips').offsetHeight + d); save('webmixer-split', high); keep(); });
     new ResizeObserver(() => split(high)).observe($('mx-scroll'));
   }
   function setView(v) {
     view = v; since = performance.now(); selected = null; Clips.reset();
     for (const x of Object.keys(VIEWS)) $('mixer').classList.toggle('v-' + x, x === v);
     for (const b of $('mx-view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', String(b.dataset.view === v)); }
-    document.title = 'OXIE16 ' + VIEWS[v];
+    document.title = VIEWS[v];
     split(high);
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
     if (open) ask();
@@ -560,8 +570,8 @@
   }
   function note() {
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && (!mix || view !== 'mixer' && !Clips.there()) && performance.now() - since > 4000;
-    const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
-      : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script OXIE16.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix ? '' : 'Reading the channels...';
+    const text = st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
+      : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script WebMixer.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix ? '' : 'Reading the channels...';
     if (failed && performance.now() - failedAt > 10000) failed = '';
     const say = text || failed;
     if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
@@ -579,7 +589,7 @@
       Clips.start({ h, hold, choose, edit, drop, show: (s, x) => Live.mix(OP.mpc, s.id, x), bright, number, sum, bytes, clean, NAME_MAX, view: () => view });
       $('mx-view').append(...[['clips', 'Clips'], ['both', 'Both'], ['mixer', 'Mixer']].map(([x, t]) => { const b = h('button', { type: 'button', title: VIEWS[x] }, t); b.dataset.view = x; b.addEventListener('click', () => { location.hash = x; }); return b; }));
       const f = $('mx-follow'), mark = () => { f.classList.toggle('on', follow); f.setAttribute('aria-pressed', String(follow)); };
-      f.addEventListener('click', () => { follow = !follow; save('oxie16-follow', follow ? '1' : '0'); mark(); if (follow) { if (view !== 'mixer') Clips.follow(true); if (Live.data && Live.data.mix) near(Live.data.mix.sel); } });
+      f.addEventListener('click', () => { follow = !follow; save('webmixer-follow', follow ? '1' : '0'); mark(); if (follow) { if (view !== 'mixer') Clips.follow(true); if (Live.data && Live.data.mix) near(Live.data.mix.sel); } });
       mark(); divider();
       $('mx-groups').append(...GROUPS.map(([t, g]) => { const b = h('button', { type: 'button' }, t); b.addEventListener('click', () => jump(g)); return b; }));
       $('mx-jump').append(...GROUPS.map(([t], i) => h('option', { value: String(i) }, t)));
@@ -597,7 +607,12 @@
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
   }
-  function stop() { open = false; document.title = 'OXIE16 Editor'; Clips.stop(); $('mx-edit').close(); $('mx-route').close(); clearInterval(timer); }
-
-  window.Mixer = { start, stop, update, view: setView, isOpen: () => open };
+  // ---------------------------------------------------------------- the address says which view: #mixer, #clips, #both
+  const wanted = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'mixer');
+  window.addEventListener('hashchange', () => setView(wanted()));
+  $('mx-exit').addEventListener('click', () => { location.href = '../oxie16/'; });
+  Live.there('oxie16').then((yes) => { $('mx-exit').hidden = !yes; });
+  Live.listen(update);
+  start(wanted());
+  Live.connect();
 })();
