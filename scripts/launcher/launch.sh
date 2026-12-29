@@ -130,6 +130,18 @@ retire() {   # its-folder its-library what
     fi
 }
 
+# Libraries of older versions that are still in LD_PRELOAD although their add-in is gone. Addin Restore up to 1.3.0 lists the first .so of a folder,
+# and that was not always the one that its uninstall.sh takes out.
+unlist() {   # library...
+    (
+        set +u; cd "$PKG/live-library" || exit 1
+        die() { echo "error: $*"; exit 1; }
+        . ./addin-lib.sh
+        DIR="$ADDINS/live-library"; SVC=$(mpc_service); resolve_dropin_root "$SVC"; check_lib "$SVC"
+        for so in "$@"; do [ -f "$ADDINS/$so" ] || preload_remove "$SVC" "$ADDINS/$so"; done
+    ) >> "$LOG" 2>&1 || log "WARN: could not clean the list of libraries"
+}
+
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "2/$STEPS Sidekick panel add-in -> $ADDINS/sidekick/"
     SK="$ADDINS/sidekick"
@@ -173,6 +185,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     addin webmixer webmixer "Live Web Mixer"
     addin e16layout e16layout "Live Web E16"
     addin oxi-e16 oxi-e16 "OXI E16 for MPC"                   # keeps the script of step 1 in its place, updates come from the catalog
+    unlist oxie16/oxie16bridge.so oxie16/mpclib.so oxie16-meter/meter.so
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

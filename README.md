@@ -133,6 +133,15 @@ Enhancements > Unverified Controller Scripts`, because this script has no checks
 
 **Coming from v1.9.3 or older?** Run `OXIE16Setup` once first. It removes the old web server and the old names, the add-ins alone do not.
 
+**Going back to v1.9.3?** Remove the new add-ins first, its setup does not know them and they would put the new script back at every start. On the MPC, as root:
+
+```sh
+for i in oxi-e16 webmixer e16layout live-web-server live-library live-output-recorder; do sh /data/mpc-addins/$i/uninstall.sh -y -n; done
+rm -r "/nvme/VST2 Plugins/JoeKays - VST - Track Rec"
+```
+
+Then run the setup of v1.9.3. Your mapping and your layouts stay.
+
 **Updating from an older version?** Always do both, the `OXIE16Setup` tile and
 the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 

@@ -105,6 +105,15 @@ for v in "bridge oxie16bridge.so oxie16web -" "test mpclib.so mpcweb mpcweb.conf
     for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "$1: $x registered" preloads "$x"; done
 done
 
+echo "-- Addin Restore listed the other library of the old add-in"
+setup listed; old_addin oxie16bridge.so mpclib.so ""
+F=$(grep -rls LD_PRELOAD= "$D/etc" "$D/run" | head -n 1); sed -i 's#/oxie16/oxie16bridge.so#/oxie16/mpclib.so:/data/mpc-addins/other/other.so#' "$F"
+check "listed: it was there" preloads oxie16/mpclib.so
+run; check "listed: install ok" status_ok
+check "listed: it is gone" sh -c "! grep -rqs 'addins/oxie16/' '$D/etc' '$D/run'"
+check "listed: other add-ins stay" preloads /data/mpc-addins/other/other.so
+for x in live-library/live-library.so oxi-e16/oxi-e16.so; do check "listed: $x registered" preloads "$x"; done
+
 echo "-- another MIDI port"
 setup port; O="$D/nvme/MPC Documents/Devices/OXIE16"; mkdir -p "$O"; printf 'input=My & | Port\r\noutput=Out\r\nchecksum=9\r\n' > "$O/OXIE16.ini"
 printf 'input=E16\noutput=E16\nchecksum=1\n' > "$L/pkg/OXIE16.ini"; run
