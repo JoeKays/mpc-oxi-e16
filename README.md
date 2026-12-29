@@ -14,6 +14,22 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 
 ![The mapping editor](https://raw.githubusercontent.com/JoeKays/mpc-oxi-e16/main/docs/images/editor.png)
 
+## The parts
+
+Since v2.0.0 every part is a project of its own. Take only what you need, they find each other on the MPC.
+
+| Project | What it does | Needs |
+| --- | --- | --- |
+| **OXI E16 for MPC** (this one) | the E16 as a controller for mixer and Q-Links | Live Library |
+| [Live Web E16](https://github.com/JoeKays/mpc-live-web-e16) | the layout editor for the E16, in the browser | Live Web Server |
+| [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) | mixer and clips of the MPC in the browser, no E16 needed | Live Library, Live Web Server |
+| [Live Track Recorder](https://github.com/JoeKays/mpc-live-track-recorder) | an insert that records tracks, one file each | - |
+| [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) | records the outputs, and gives the E16 their meters | - |
+| [Live Library](https://github.com/JoeKays/mpc-live-library) | what the script API of the MPC does not offer, for scripts | - |
+| [Live Web Server](https://github.com/JoeKays/mpc-live-web-server) | one web server for the pages of all of them | - |
+
+`OXIE16Setup` in the release zip installs all of them at once, see [Installation](#installation).
+
 ## Highlights
 
 - **Mapping editor** - since v1.7.0 the MPC serves an editor for the browser at
@@ -97,9 +113,8 @@ everything from the MPC touchscreen — no SSH, no terminal:
 5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
    within ~320 ms.
 
-The launcher installs the controller script, the script and page of the Live Web Mixer, all three LD_PRELOAD add-ins
-(Sidekick, Live Output Recorder, library with web server), the Live Track Recorder VST2 insert plugin, and
-the addin-restore patch. If you already use
+The launcher installs all [parts](#the-parts), Sidekick, and the addin-restore patch. Newer versions from the Open MPC catalog stay as they are.
+If you already use
 [MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
 its settings are left untouched. After every power cycle the MPC **restarts once
 automatically** (the display goes dark for a few seconds): the addin-restore
@@ -107,6 +122,16 @@ patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.
 
 Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
+
+The setup opens the pages of the web server for your network, without a password. [How to close them](docs/EDITOR.md#who-can-open-the-page)
+
+### Only the E16, as an add-in
+
+`OXI-E16-for-MPC-<version>-mpc-aarch64.zip` of the release has only the controller script, for people who want to choose the parts themselves. You need root
+access over SSH and the [Live Library](https://github.com/JoeKays/mpc-live-library). Unpack it on the MPC and run `sh install.sh` in its folder. Then switch on `Preferences >
+Enhancements > Unverified Controller Scripts`, because this script has no checksum. `e16mixer.lua` for the E16 is in the zip too.
+
+**Coming from v1.9.3 or older?** Run `OXIE16Setup` once first. It removes the old web server and the old names, the add-ins alone do not.
 
 **Updating from an older version?** Always do both, the `OXIE16Setup` tile and
 the new `e16mixer.lua` on the E16. The two sides must be from the same version.

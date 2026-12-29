@@ -4891,7 +4891,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.9.3 V162 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
+  log("mixer v2.0.0 V163 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
       .. " VOL B VU + track VU via Live Track Recorder, non-invasive track mapping from host objects)")
 end
 

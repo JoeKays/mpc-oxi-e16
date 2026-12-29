@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**Every part is a project of its own now:** mixer, layout editor, recorders, library and web server can be installed one by one and used without the others.
+[Which part does what](https://github.com/JoeKays/mpc-oxi-e16#the-parts)
+
+> **Updating:**
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save your project and press
+>    **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts. Do this once even if you want to use the Open MPC catalog later: it removes the old
+>    web server and the plugin and add-ins with the old names. Your mapping, your layouts and your settings stay.
+> 2. Copy `e16mixer.lua` to `/scripts` on the E16.
+> 3. Reload the pages in the browser.
+
 ### Added
 - **Shift + Rec to Arrange starts and stops the recording of the outputs,** without a page or an E16. The light of the button blinks while it records.
   ([More](https://github.com/JoeKays/mpc-oxi-e16/blob/main/output-recorder/README.md))
