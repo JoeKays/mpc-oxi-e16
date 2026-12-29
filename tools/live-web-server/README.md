@@ -19,6 +19,14 @@ ADDIN_WEB_PORT=8616
 ADDIN_WEB_PATH=/<id>/
 ```
 
+## Who uses it
+
+- **Live Web Mixer**: the mixer and the clip matrix of the MPC in the browser
+- **Live Web E16**: the layout editor for the OXI E16
+
+Both are made in [mpc-oxi-e16](https://github.com/JoeKays/mpc-oxi-e16) and get releases of their own; the ones for this server are not out yet.
+Yours is missing? Open an issue.
+
 ## Make an app
 
 Put these into your add-in folder, `/data/mpc-addins/<id>/` (all files side by side, as `ADDIN_FILES` of the Open MPC installer wants it):

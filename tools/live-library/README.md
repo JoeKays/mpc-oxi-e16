@@ -7,6 +7,9 @@ clip matrix with its rows and settings, the Q-Link mode and LEARN, and files, wh
 > OS that does not fit you get `nil` or status 0 instead of a guess. The offsets of the data cannot be checked that way. Tested on an
 > MPC Live III with 3.11.0.12, the code is the same in 3.10.0.49 and 3.10.1.12. Save your project before you try something new.
 
+> **With another firmware it will probably not work.** It is made for MPC OS 3.10 and 3.11. After an update of the MPC most functions may
+> do nothing until there is a new version of the library; only the ones for files do not depend on it.
+
 ## Use it
 
 Two files: `live-library.so`, installed once for all scripts, and `live-library.lua`, which goes into yours. The MPC loads one signed script and has no `require`, so
