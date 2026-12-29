@@ -17,7 +17,7 @@ a mapping the 16 default pages are in use. The E16 needs neither the editor nor 
 in a browser in the same network. Without the last part you get a list of all pages on the MPC. The address is in the network settings of the MPC and looks like `192.168.1.20`.
 The editor loads the mapping that is on the MPC, if there is one.
 
-By hand: copy `web/e16layout/` of the zip to `/data/mpc-addins/`. It also needs the [library](../tools/live-library/README.md) and the
+By hand: run `install.sh` in `web/e16layout/` of the zip on the MPC. It also needs the [library](../tools/live-library/README.md) and the
 [web server](../tools/live-web-server/README.md), which starts with the MPC. If it does not run, a script starts it: `OXIE16.lua` does while an E16 is connected, the
 [mixer](MIXER.md) always.
 

@@ -164,9 +164,10 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
         for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt mpcweb mpcweb.conf oxie16web; do rm -f "$OLD/$f"; done
     fi
     page oxie16 "the old address of the editor"
-    [ -f "$ADDINS/webmixer/live-web-mixer.so" ] || rm -rf "${ADDINS:?}/webmixer"        # it was only a page in older versions
+    [ -f "$ADDINS/webmixer/live-web-mixer.so" ] || rm -rf "${ADDINS:?}/webmixer"        # they were only pages in older versions
+    [ -f "$ADDINS/e16layout/live-web-e16.so" ] || rm -rf "${ADDINS:?}/e16layout"
     addin webmixer webmixer "Live Web Mixer"
-    page e16layout "the layout editor"
+    addin e16layout e16layout "Live Web E16"
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

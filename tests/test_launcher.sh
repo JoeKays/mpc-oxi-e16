@@ -29,13 +29,13 @@ setup() {   # name
     fake_so "$L/pkg/track-recorder/JoeKays - VST - Track Rec/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
-    for a in sidekick:sidekick:panel.so:sidekick.conf output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so:; do
+    for a in sidekick:sidekick:panel.so:sidekick.conf output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so:; do
         IFS=: read -r dir id so conf <<< "$a"
         mkdir -p "$L/pkg/$dir"
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
         printf 'ADDIN_ID=%s\nADDIN_NAME="%s"\nADDIN_SO=%s\nADDIN_CONF=%s\n' "$id" "$id" "$so" "$conf" > "$L/pkg/$dir/addin.manifest"
         echo ADDIN_VERSION=1.10.0 >> "$L/pkg/$dir/addin.manifest"
-        [ $dir != webmixer ] || echo 'ADDIN_FILES="web.conf"' >> "$L/pkg/$dir/addin.manifest"
+        [ $dir != webmixer -a $dir != e16layout ] || echo 'ADDIN_FILES="web.conf"' >> "$L/pkg/$dir/addin.manifest"
         fake_so "$L/pkg/$dir/$so" "new-$id"
         [ $dir != live-web-server ] || { fake_so "$L/pkg/$dir/live-web-server" web; echo bind=127.0.0.1 > "$L/pkg/$dir/live-web-server.conf"; printf 'ADDIN_CONF=live-web-server.conf\nADDIN_FILES="live-web-server"\n' >> "$L/pkg/$dir/addin.manifest"; }
         [ -z "$conf" ] || echo "bind=127.0.0.1" > "$L/pkg/$dir/$conf"
@@ -114,6 +114,7 @@ echo '{ "version": "1.11.0" }' > "$V/plugin.json"; echo '{ "version": "1.10.0" }
 run; check "newer: install ok" status_ok
 check "newer: the recorder stays" cmp -s "$W/live-output-recorder.so" "$A/live-output-recorder/live-output-recorder.so"
 check "newer: the mixer stays" cmp -s "$W/webmixer.so" "$A/webmixer/live-web-mixer.so"
+check "newer: the same version of the editor is installed" preloads e16layout/live-web-e16.so
 check "newer: the plugin stays" test -f "$V/mine"
 check "newer: 1.9 is older than 1.10" cmp -s "$L/pkg/live-library/live-library.so" "$A/live-library/live-library.so"
 for x in live-output-recorder/live-output-recorder.so webmixer/live-web-mixer.so live-library/live-library.so; do check "newer: $x registered" preloads "$x"; done

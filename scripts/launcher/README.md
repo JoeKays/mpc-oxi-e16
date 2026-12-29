@@ -14,7 +14,7 @@ mode menu (page after the last mode page).
 | 3 | Live Output Recorder (VU rings, dBFS, clip flash) | `/data/mpc-addins/live-output-recorder/` (LD_PRELOAD drop-in) |
 | 1 | Live Web Mixer: `WebMixer.lua` + `WebMixer.ini` | `/nvme/MPC Documents/Devices/WebMixer/` |
 | 4 | Live Library and Live Web Server | `/data/mpc-addins/live-library/`, `/data/mpc-addins/live-web-server/` (LD_PRELOAD drop-in) |
-| 4 | The page of the layout editor and the add-in Live Web Mixer | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
+| 4 | The add-ins Live Web E16 (layout editor) and Live Web Mixer | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
 | 5 | Live Track Recorder VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - Track Rec/` |
 | 6 | Addin Restore patch (reboot persistence) | `/nvme/MPC Documents/Devices/Addin Restore/` |
 | 7 | `systemctl restart acvs` (once, at the end) | -- |

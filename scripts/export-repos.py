@@ -71,6 +71,28 @@ for f in ("MIXER.md", "CLIPS.md"):
 t = (MIXER / "docs/MIXER.md").read_text(encoding="utf-8")
 a, b = t.index("## What belongs to it"), t.index("## Good to know")
 (MIXER / "docs/MIXER.md").write_bytes((t[:a] + "## What belongs to it\n\nSee [Install](../README.md#install). The templates of `+ Track` are in `MPC Documents/Devices/WebMixer/`, their samples in the folder\n`track-template_[TrackData]` there.\n\n" + t[b:]).encode("utf-8"))
-for d in (TRACK, OUTPUT, LIBRARY, SERVER, MIXER):
+EDITOR = HERE.parent / "mpc-live-web-e16"
+shutil.rmtree(EDITOR / "web", ignore_errors=True)
+for f in sorted((HERE / "editor/web").iterdir()):
+    put(f.relative_to(HERE), EDITOR / "web" / f.name, ("tools/live-web-server", "mpc-live-web-server"), ("docs/PROTOCOL.md", "docs/PROTOCOL.md in mpc-oxi-e16"), loose=True)
+put("tools/live-web-server/page/log.html", EDITOR / "web/log.html")
+for f in ("starter.c", "remove.sh", "build.sh", "test_starter.sh", "addin.manifest"):
+    put("editor/" + f, EDITOR / f)
+for f in ("templates/default.json", "tests/mapping_vectors.json"):
+    put(f, EDITOR / f)
+put("modular_track_name_matching/screen.example.json", EDITOR / "tests/screen.example.json")
+put("tests/test_web_core.js", EDITOR / "tests/test_web_core.js", ("../editor/web/", "../web/"))
+put("tests/test_qlinks.js", EDITOR / "tests/test_qlinks.js", ("../editor/web/", "../web/"), ("(editor/web/", "(web/"), ("modular_track_name_matching/screen.example.json", "tests/screen.example.json"))
+E16 = HUB + "mpc-oxi-e16"
+put("docs/EDITOR.md", EDITOR / "docs/EDITOR.md", ("../tools/live-library/README.md", HUB + "mpc-live-library"), ("../tools/live-web-server/README.md", HUB + "mpc-live-web-server"),
+    ("(MIXER.md)", "(" + HUB + "mpc-live-web-mixer)"), ("Install this version with `OXIE16Setup`, connect", "[Install it](../README.md#install), connect"),
+    ("The one from the zip"+chr(10)+"cannot connect", "One opened as a file"+chr(10)+"cannot connect"), (" on the MPC, which the installer puts there.", " on the MPC, and the script of the E16."), loose=True)
+t = (EDITOR / "docs/EDITOR.md").read_text(encoding="utf-8")
+a, b = t.index("By hand: run"), t.index("> There is no password.")
+t = t[:a] + "**Without the MPC.** Open `web/index.html` of this repository on a computer. `Save for MPC` gives you a `mapping.json`. Copy it to\n`MPC Documents/Devices/OXIE16/` on the MPC. This editor cannot connect to the MPC.\n\n" + t[b:]
+a, b = t.index("## Who can open the page"), t.index("## Your first own page")
+t = t[:a] + "## Who can open the page\n\nThat is a setting of the web server, for all pages at once: [who can open the pages](" + HUB + "mpc-live-web-server#who-can-open-the-pages).\n\n" + t[b:]
+(EDITOR / "docs/EDITOR.md").write_bytes(t.encode("utf-8"))
+for d in (TRACK, OUTPUT, LIBRARY, SERVER, MIXER, EDITOR):
     put("LICENSE", d / "LICENSE")
-print("done:", TRACK.name, OUTPUT.name, LIBRARY.name, SERVER.name, MIXER.name)
+print("done:", TRACK.name, OUTPUT.name, LIBRARY.name, SERVER.name, MIXER.name, EDITOR.name)
