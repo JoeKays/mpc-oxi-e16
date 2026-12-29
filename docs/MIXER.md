@@ -2,9 +2,10 @@
 
 All channels of the MPC on a tablet, phone or computer: tracks, submixes, returns and outputs. Open
 
-    http://<address of the MPC>:8616/#mixer
+    http://<address of the MPC>:8616/oxie16/#mixer
 
-in a browser in the same network, or press `Mixer` in the editor. It works without an E16 too.
+in a browser in the same network, or press `Mixer` in the editor. It works without an E16 too, and
+you can plug one in or out at any time.
 
 The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
 
@@ -66,4 +67,4 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.
 - Insert effects can be switched on and off here, not loaded or removed. The outputs show none.
 - Changes of audio inputs, outputs, audio monitors and Send To cannot be taken back with Undo on the MPC.
-- There is no password. Everybody in the same network can move the faders.
+- There is no password. Everybody in the same network can move the faders and delete tracks. [How to lock it](EDITOR.md#who-can-open-the-page).

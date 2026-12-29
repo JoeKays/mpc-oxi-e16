@@ -86,7 +86,7 @@ local function pair(cfg)
         m.cc(c.ch, c.cc, c.val)
         collect()
       end
-      S.HandleTimer()
+      if not m.stopped then S.HandleTimer() end
       collect()
     end
   end
@@ -246,8 +246,7 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   rename("old")
   local modes, due = {}, nil
   local function lib(_, sym)
-    if sym ~= "oxie16_cmd" then return nil end
-    return function(_, line) modes[#modes + 1] = line; due = { at = w.t + 18, s = line:match("4$") and "one" or "two" } return true end
+    return MM.lib({ write = function(_, t) local line = t:match("%d+ ([^\n]*)\n$"); modes[#modes + 1] = line; due = { at = w.t + 18, s = line:match("4$") and "one" or "two" } return true end })(_, sym)
   end
   w = pair({ ntracks = 12, qlinks = ql, lib = lib, delay = 2 })
   local function run(n) for _ = 1, n do if due and w.t >= due.at then rename(due.s); due = nil end w.ticks(1) end end
@@ -279,18 +278,18 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
 end)
 
 H.test("the live view for the editor shows what the E16 shows", function()
-  local ql, watched, pic, n, started = {}, false, nil, 0, 0
+  local ql, watched, pic, n, started, page = {}, false, nil, 0, 0, nil
   for i = 0, 15 do ql[i] = MM.qlink({ name = i < 12 and "Param \"" .. string.char(65 + i) .. "\\" or "", text = i .. " %", pos = i * 8, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end
   local function lib(_, sym)
-    if sym == "oxie16_live" then return function(d, s, m) assert(m == 0 and #s <= 32000); if s ~= "" then n = n + 1; pic = J.decode(s) end return d, s, watched and 1 or 0 end end
-    if sym == "oxie16_web" then return function(p, d) started = started + 1; return p, d, 0 end end
+    page = page or MM.page(function(t) n = n + 1; pic = J.decode(t) end, nil, { watched = function() return watched end, start = function() started = started + 1 return 0 end })
+    return page(_, sym)
   end
   local w = pair({ ntracks = 12, qlinks = ql, lib = lib })
   local mp = map(); mp.pages[#mp.pages + 1] = { id = "q", e16page = 2, title = "Q", qlinkMode = "track", slots = { { e16 = 4, source = { type = "qlink", index = 9 } }, slot(5, "track", 2, "volume") } }
   w.load(mp); w.ticks(300)
   H.eq(started, 1, "the server is started once"); H.eq(n, 0, "nobody looks: nothing is made")
   watched = true; w.ticks(60)
-  H.eq(pic.ms, "", "no file yet"); w.S.mp.sig, w.S.mp.bad = "9:1", "why"; w.ticks(6); H.eq(pic.ms .. pic.mb, "9:1why", "the file in use"); w.S.mp.sig, w.S.mp.bad = nil, nil
+  H.eq(pic.ms, "none", "no file yet"); w.S.mp.sig, w.S.mp.bad = "9:1", "why"; w.ticks(6); H.eq(pic.ms .. pic.mb, "9:1why", "the file in use"); w.S.mp.sig, w.S.mp.bad = nil, nil
   local seen = {}
   local function same(what)
     H.eq(pic.page, w.e.pg, what .. ": page"); H.eq(pic.on, true, what .. ": connected")
@@ -333,19 +332,15 @@ H.test("turning and pressing in the live view reaches the MPC and the E16", func
   flag.Twist = function(d) flag.ValueString.value = d > 60 and "On" or d < -60 and "Off" or flag.ValueString.value return true end
   ql[9] = flag
   local pic
-  local function lib(_, sym)
-    if sym == "oxie16_live" then return function(d, s) if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
-    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
-  end
+  local lib = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end)
   local w = pair({ ntracks = 12, qlinks = ql, lib = lib })
   w.load(map()); w.ticks(330)
   local function make(turns, fine, acts)
     local b = {}
-    for i = 1, 64 do b[i] = 0 end
-    for k, n in pairs(turns or {}) do b[k + 1] = n end
-    for k, n in pairs(fine or {}) do b[k + 17] = n end
-    for i, a in ipairs(acts or {}) do b[31 + 2 * i], b[32 + 2 * i] = a[1]:byte(), a[2] end
-    todo = string.pack(("i1"):rep(64), table.unpack(b))
+    for k, n in pairs(turns or {}) do b[#b + 1] = "+t" .. k .. " " .. n end
+    for k, n in pairs(fine or {}) do b[#b + 1] = "+f" .. k .. " " .. n end
+    for _, a in ipairs(acts or {}) do b[#b + 1] = "!" .. a[1] .. " " .. a[2] end
+    todo = table.concat(b, "\n") .. "\n"
   end
   local function e16(k) return w.e.env and w.S and w.m.value(k) end
   local v0 = w.m.tracks[2].Volume.value
@@ -374,7 +369,7 @@ end)
 H.test("the E16 shows the level of a track without the meter insert", function()
   local asked = 0
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, page, b) if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if sym == "mpclib_call" then return function(cmd, page, b) if cmd == 0 then return 1, 2, 0, 0, 0 end
       if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
       if cmd == 11 then
         local a, c = 2166136261, 5381
@@ -399,8 +394,9 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local opened, noWin, own = {}, nil, nil
   local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
+  local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end)
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, page, x, h1, h2) if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if sym == "mpclib_call" then return function(cmd, page, x, h1, h2) if cmd == 0 then return 1, 2, 0, 0, 0 end
       if cmd >= 12 and cmd <= 14 then
         if page < 0 then return 1, 2, 24, 2, 0 end
         wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
@@ -463,8 +459,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
       if cmd == 3 then stem = b; armed[#armed + 1] = a elseif cmd == 1 then if stem == 9 then return 0, 0, 0, 0, 0, 8 end busy = 2 elseif cmd == 2 then busy = 0 end
       return busy, 1, 65, 0, 0, 0
     end end
-    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
-    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+    return page(_, sym)
   end
   for _, gone in ipairs({ false, true }) do
     sides = nil; routes, scans, waiting = { { "Track 1", 1 }, { "Track 2", 9 }, { "Track 7", 2 }, { "Track 7", 3 } }, 0, 0
@@ -614,9 +609,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
     E.tracks.SetAutomationFilterType = function(n, v) assert(v == "Off" or v == "Read" or v == "Write"); auto[n] = v end
     local function run(n) if gone then for _ = 1, n do w.S.HandleTimer() end else w.ticks(n) end end
     local function make(...)
-      local b = ("\0"):rep(48)
-      for i = 1, 4 do local o = select(i, ...) or { 0, 0, 0 }; b = b .. string.pack("<BBH", o[1], o[2], o[3]) end
-      todo = b
+      todo = MM.mixops(...)
     end
     local function go(n, ...) make({ 1, 0, 8 }, ...); run(n) end
     function ch(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return c, pic.mix.u:sub(4 * i - 3, 4 * i) end end end
@@ -672,8 +665,9 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   -- the settings of the MPC: `now` is what counts, `disk` what was saved last. SetUserSetting loads everything from there.
   local KEYS = { "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix", "metronomePlay" }
   local now, disk, saves, plugin, states, quant = {}, {}, 0, true, nil, 5
+  local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end)
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, c, r) if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if sym == "mpclib_call" then return function(cmd, c, r) if cmd == 0 then return 1, 2, 0, 0, 0 end
       if cmd == 19 and states then
         local v = { 0, 0, 0, 0 }
         for i = 0, 3 do for k = 0, 15 do v[i + 1] = v[i + 1] | states.slot(c + k, r + i) << 4 * k end end
@@ -689,8 +683,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
       elseif cmd == 18 and plugin == true then saves = saves + 1; for _, k in ipairs(KEYS) do disk[k] = now[k] end return 1, 0, 0, 0, 0 end
       return 0, 0, 0, 0, 0
     end end
-    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
-    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+    return page(_, sym)
   end
   for _, kind in ipairs({ "plugin", "no plugin" }) do
     for i, k in ipairs(KEYS) do now[k], disk[k] = i == 2 and 4 or 0, i == 2 and 4 or 0 end
@@ -727,16 +720,16 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     local function go(n, ...)
       local list = { { 1, first, count }, { 28, top, high }, ... }
       while #list > 0 do
-        local b = ("\0"):rep(48)
-        for i = 1, 4 do local x = table.remove(list, 1) or { 0, 0, 0 }; b = b .. string.pack("<BBH", x[1], x[2], x[3]) end
-        todo = b; run(4)
+        local b = {}
+        for i = 1, math.min(4, #list) do b[i] = table.remove(list, 1) end
+        todo = MM.mixops(table.unpack(b)); run(4)
       end
       run(n)
     end
     local function slot(c, r) local k = pic.mix.clip; return tonumber(k.s:sub((r - k.y) * k.w + c - k.x + 1, (r - k.y) * k.w + c - k.x + 1), 16) end
     local function info(c, r) for _, x in ipairs(pic.mix.clip.i) do if x[1] == c and x[2] == r then return x end end end
     local function last() local x = log[#log]; return x end
-    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks")
+    run(200); todo = MM.mixops({ 1, 0, 8 }); run(60); H.eq(pic.mix ~= nil, true); H.eq(pic.mix.clip, nil, "only when the page asks")
     go(100); go(100); go(100)
     do                                                             -- the window Clip Settings, only for the clip that was meant
       local win, was, pick = {}, E.engineMode.RequestModeChange, E.clipMatrix.SelectClip
@@ -784,7 +777,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
     plugin = "reads"; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1, "cannot save: hands off"); H.eq(pic.mix.say[2], "The MPC could not save its settings first, so nothing was changed.")
     plugin = false; go(60, { 31, 0, 0 }); H.eq(now.fixedLengthRecording, 1); H.eq(pic.mix.clip.set, nil, "an older plugin: no settings"); H.eq(pic.mix.clip.q, nil)
     n = #log; E.engineMode.CurrentPopup.value = "Something"; go(8, { 29, 2, 3 }, { 30, 3, 0 }, { 31, 7, 1 }, { 32, 0, 5000 }); H.eq(#log, n, "a window is open: hands off"); H.eq(bpm, 128.5); E.engineMode.CurrentPopup.value = nil
-    run(200); todo = ("\0"):rep(48) .. string.pack("<BBH", 1, 0, 8) .. ("\0"):rep(12); run(60); H.eq(pic.mix.clip, nil, "nobody looks any more"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
+    run(200); todo = MM.mixops({ 1, 0, 8 }); run(60); H.eq(pic.mix.clip, nil, "nobody looks any more"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
   end
 end)
 
@@ -794,7 +787,7 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
   local rows = {}; for r = 1, 9 do rows[r] = { act = 0, pos = 0, bpm = 0, snap = 0, color = nil } end
   local arr = { 0, 15360, 1, { 2, 1, 30 }, { 6, 0, 0 } }
   local function vst(cmd, a, b, c, d)
-    if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if cmd == 0 then return 1, 2, 0, 0, 0 end
     for _, x in ipairs({ a, b, c, d }) do assert(math.type(x) == "integer", "integers only") end
     if old then return 0, 0, 0, 0, 0 end
     if cmd == 24 then
@@ -813,10 +806,10 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
     end
     return 0, 0, 0, 0, 0
   end
+  local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end)
   local function lib(_, sym)
     if sym == "mpclib_call" then return vst end
-    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
-    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+    return page(_, sym)
   end
   local w = pair({ ntracks = 24, lib = lib, default = true })
   local E, log, sel, win = w.m.env.mpc, {}, { 0, 1 }, {}
@@ -836,9 +829,9 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
   local function go(n, ...)
     local list = { { 1, 0, 24 }, { 28, 0, 10 }, at and { 37, at[1], at[2] }, ... }
     while #list > 0 do
-      local b = ("\0"):rep(48)
-      for _ = 1, 4 do local x = table.remove(list, 1) or { 0, 0, 0 }; b = b .. string.pack("<BBH", x[1], x[2], x[3]) end
-      todo = b; w.ticks(4)
+      local b = {}
+      for i = 1, math.min(4, #list) do b[i] = table.remove(list, 1) end
+      todo = MM.mixops(table.unpack(b)); w.ticks(4)
     end
     w.ticks(n)
   end
@@ -878,7 +871,7 @@ H.test("Q-Link layouts: the names tell the screen, order, labels and turns follo
   local SCREENS = { a = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" }, b = { "Zoom", "Scroll", "Swing", "Snap" }, c = { "Cutoff", "Width" }, none = {} }
   for i = 0, 15 do ql[i] = MM.qlink({ name = "", text = "", pos = 10 + i, follow = true, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " ms" end }) end
   local function screen(s) for i = 0, 15 do local n = SCREENS[s][i + 1] or ""; ql[i].TargetName.value = n; ql[i].ValueString.value = n ~= "" and (10 + i) .. " ms" or "" end end
-  local function lib(_, sym) if sym == "oxie16_live" then return function(d, s) if s ~= "" then pic = J.decode(s) end return d, s, 1 end end end
+  local lib = MM.page(function(t) pic = J.decode(t) end)
   local w = pair({ ntracks = 14, qlinks = ql, lib = lib })
   local function at(i, name) return { name = name, at = i } end
   local L = { format = "oxie16-qlayout", version = 1, pages = {
@@ -950,15 +943,7 @@ end)
 
 H.test("the file comes through the bridge, a change is noticed, a broken file changes nothing", function()
   local file
-  local function lib(_, sym)
-    if sym ~= "oxie16_read" then return nil end
-    return function(path, off, ...)
-      if not file then return path, -1, 0, select(2, ...) end
-      local h = 5381
-      for i = 1, #file do h = (h * 33 + file:byte(i)) & 0xffffffff end
-      return path, #file, h, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
-    end
-  end
+  local lib = MM.lib({ read = function() return file end })
   local w = pair({ lib = lib }); w.ticks(120)
   H.eq(next(w.S.mp.pages), nil, "no file")
   file = require_json(map()); w.ticks(120); H.eq(w.title(), "VOLUME 1-16", "appears within two seconds")
@@ -1047,7 +1032,7 @@ local function learner(o)
   local ENUM, MODES = { [15] = 0, [4] = 1, [12] = 2, [5] = 3 }, { [0] = 15, 4, 12, 5 }
   local BEH = { none = 0, toggle = 1, trigger = 2, [0] = "none", "toggle", "trigger" }
   local function vst(cmd, a, b, c, e)
-    if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if cmd == 0 then return 1, 2, 0, 0, 0 end
     if cmd == 30 then
       d.asked = (d.asked or 0) + 1
       if d.asked < 4 then return -2, 0, 0, 0, 0 end
@@ -1064,16 +1049,9 @@ local function learner(o)
       return 1, 0, 0, 0, 0
     end
   end
-  local function lib(_, sym)
-    if direct then return sym == "mpclib_call" and vst or nil end
-    if sym == "oxie16_cmd" then return function(_, line) d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end end
-    if sym == "oxie16_read" then return function(path, off, ...)
-      if not path:find("panel.json", 1, true) or o.none then return path, -1, 0, select(2, ...) end
-      if off == 0 then d.file = panel() end
-      local file, h = d.file, w.t & 0xffffff
-      return path, #file, h, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
-    end end
-  end
+  local lib = MM.lib({ call = direct and vst or nil,
+    read = function(path) if path:find("panel.json", 1, true) and not o.none then return panel() end end,
+    write = function(_, t) local line = t:match("%d+ ([^\n]*)\n$"); d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end })
   w = pair({ ntracks = o.ntracks or 16, qlinks = ql, lib = lib, delay = 2 })
   function d.run(n) for _ = 1, n do while d.todo[1] and d.todo[1].at <= w.t do run(table.remove(d.todo, 1).c) end w.ticks(1) end end
   function d.down(k) w.e.press(16 + FLIP[k + 1]) end
@@ -1223,13 +1201,7 @@ H.test("without a file the default mapping counts: rings and turns as before, ti
   local ql = {}
   for i = 0, 15 do ql[i] = MM.qlink({ name = i < 9 and "Par " .. string.char(65 + i) or "", text = i .. " %", pos = i * 8 }) end
   local file
-  local function lib(_, sym)
-    if sym ~= "oxie16_read" then return nil end
-    return function(path, off, ...)
-      if not file or path:find("qlinks") then return path, -1, 0, select(2, ...) end
-      return path, #file, #file, string.unpack("<" .. ("i8"):rep(16), (file:sub(off + 1, off + 128) .. ("\0"):rep(128)):sub(1, 128))
-    end
-  end
+  local lib = MM.lib({ read = function(path) return not path:find("qlinks") and file or nil end })
   local old, new = pair({ ntracks = 12, qlinks = ql, queue = 1000 }),   -- the old code overruns the real queue
     pair({ ntracks = 12, qlinks = ql, lib = lib, default = true })
   local function ring(w, k) local t = {}; for led = 1, 16 do t[led] = table.concat(w.e.ring[FLIP[k + 1]][led], ",") end return table.concat(t, " ") end
@@ -1252,6 +1224,74 @@ H.test("without a file the default mapping counts: rings and turns as before, ti
   file = require_json(map()); new.ticks(120); new.page(13); new.ticks(60); new.push(2, 30); new.ticks(5); H.eq(new.m.tracks[2].Solo.value, true, "the file's page")
   new.page(14); new.ticks(80); H.eq(new.title(), "VOLUME MASTER", "a page it leaves out"); new.page(6); new.ticks(80); H.eq(new.title(), "MIX")
   file = nil; new.ticks(120); H.eq(new.title(), "SEND 2", "file gone"); H.eq(new.errors(), nil, "no errors"); H.eq(new.dropped, 0, "nothing lost")
+end)
+
+H.test("without an E16 the second script runs the web page, and only then", function()
+  local beat, pic, n, started, todo = 0, nil, 0, 0, nil
+  local tracks = {}
+  for i = 1, 16 do tracks[i] = MM.track("Track " .. i, 0.5, 0x4080C0); tracks[i].Solo = { value = false } end
+  local m = MM.new({ tracks = tracks, ntracks = 16 })
+  local o = { beat = true, start = function() started = started + 1 return 3 end }
+  local page = MM.page(function(t) pic = J.decode(t); n = n + 1 end, function() local b = todo; todo = nil return b end, o)
+  local read = o.read
+  o.read = function(path) if path == "/dev/shm/oxie16-script" then return beat and tostring(beat) or nil end return read(path) end
+  m.env.package = { loadlib = page }
+  m.loadscript("src/OXIE16.lua", true)
+  m.onload(); H.eq(m.timerms, 20, "the timer runs")
+  for _ = 1, 40 do beat = beat + 50; m.ticks(50) end
+  H.eq(started + n, 0, "the script of the E16 lives: nothing is done")
+  todo = "=m2.3 9000\n"; m.ticks(200); H.eq(n, 0); H.eq(todo ~= nil, true, "a change is left to the other one")
+  m.ticks(900)                                             -- it is gone
+  H.eq(started, 1, "the server is started"); H.eq(n > 0, true, "the page gets its picture"); H.eq(pic.on, false, "no E16")
+  todo = MM.mixops({ 1, 0, 8 }); m.ticks(100); H.eq(#pic.mix.ch > 0, true, "the mixer has its channels")
+  todo = "=m2.3 9000\n"; m.ticks(30); H.almost(m.tracks[3].Volume.value, 9000 / 16383, "the fader moves", 1e-3)
+  H.eq(#m.out, 0, "no MIDI"); H.eq(#m.bindops, 0, "the Q-Links stay as they are")
+  local was = n
+  for _ = 1, 20 do beat = beat + 50; m.ticks(50) end
+  H.eq(n - was < 60, true, "the other one is back: it stops"); was = n
+  beat = beat + 50; m.ticks(50); H.eq(n, was)
+  beat = nil; m.ticks(500); H.eq(n > was, true, "and takes over again"); H.eq(started, 1)
+  -- the script of the E16 gives the sign
+  local sign, w = {}, nil
+  w = pair({ lib = MM.lib({ beat = true, write = function(path, t) if path == "/dev/shm/oxie16-script" then sign[#sign + 1] = t end return true end }) })
+  w.ticks(200); H.eq(#sign, 4); H.eq(sign[1] ~= sign[2], true)
+end)
+
+H.test("the E16 is unplugged and plugged in again: everything goes on", function()
+  for _, how in ipairs({ "loaded again", "only its messages" }) do
+    local beats = 0
+    local w = pair({ lib = MM.lib({ beat = true, write = function(path) if path == "/dev/shm/oxie16-script" then beats = beats + 1 end return true end }) })
+    w.page(16); w.ticks(300)
+    local function bound() local n = 0 for ch = 0, 15 do if w.m.boundat(ch) then n = n + 1 end end return n end
+    H.eq(bound(), 16, "the Q-Links are bound")
+    w.m.unplug(); H.eq(bound(), 0, "nothing is left behind"); H.eq(w.m.stopped, true)
+    local b = beats
+    if how == "loaded again" then w.m.onload(); H.eq(w.m.stopped, nil, "the timer runs again") end
+    w.ticks(600)
+    H.eq(w.m.stopped, nil, how); H.eq(beats > b, true, "the sign of life for the second script")
+    H.eq(bound(), 16, "bound again, " .. how)
+    local out = #w.m.out
+    w.page(1); w.ticks(100); H.eq(#w.m.out > out, true, "the E16 gets its page")
+  end
+end)
+
+H.test("a new layout for the open page leaves nothing of the old one", function()
+  local function layout(first)                             -- three tracks from this encoder on
+    local slots = {}
+    for i = 0, 15 do slots[i + 1] = { e16 = (first + i) % 16, source = { type = "track", index = i + 1 }, turn = { param = "volume" } } end
+    return { format = "oxie16-mapping", version = 1, pages = { { id = "a", e16page = 13, title = "VOL", slots = slots } } }
+  end
+  local w = pair({ ntracks = 3 })
+  w.load(layout(0)); w.page(13); w.ticks(200)
+  for k = 0, 15 do H.eq(w.cell(k):match("%S") ~= nil, k < 3, "before, encoder " .. k) end
+  w.load(layout(12)); w.ticks(200)
+  for k = 0, 15 do
+    local there = k >= 12 and k < 15
+    H.eq(w.cell(k):match("%S") ~= nil, there, "after, encoder " .. k)
+    if not there then H.eq(#w.e.lit(FLIP[k + 1]), 0, "its ring, encoder " .. k) end
+  end
+  w.m.tracks[2] = nil; w.ticks(200); H.eq(w.cell(14):match("%S"), nil, "a deleted track goes too"); H.eq(w.cell(13):match("%S") ~= nil, true)
+  H.eq(w.errors(), nil)
 end)
 
 H.run()

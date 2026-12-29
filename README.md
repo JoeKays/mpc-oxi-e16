@@ -21,7 +21,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
   mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
 - **Mixer in the browser** - since v1.8.0 at
-  `http://<address of the MPC>:8616/#mixer`, made for tablets: faders, stereo
+  `http://<address of the MPC>:8616/oxie16/#mixer`, made for tablets: faders, stereo
   meters, pan, sends, insert effects, MIDI routing, transport and the recorders
   for all channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
 - **Clip matrix in the browser** - since v1.9.0: `#clips`, or `#both` with the mixer below:
@@ -98,7 +98,7 @@ everything from the MPC touchscreen — no SSH, no terminal:
    within ~320 ms.
 
 The launcher installs the controller script, all three LD_PRELOAD add-ins
-(Sidekick, Meter, Mode Bridge), the OXIE16 Meter VST2 insert plugin, and
+(Sidekick, Meter, Web Page and Library), the OXIE16 Meter VST2 insert plugin, and
 the addin-restore patch. If you already use
 [MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
 its settings are left untouched. After every power cycle the MPC **restarts once
@@ -116,7 +116,8 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 Open `http://<address of the MPC>:8616` in a browser in the same network, change
 what you like and press `Save to MPC`. [`docs/EDITOR.md`](docs/EDITOR.md) explains
 it step by step. There is no password: everybody in the same network can open the
-editor and save, so use it only in a network you trust.
+editor and save, so use it only in a network you trust, or
+[close the page or give it a password](docs/EDITOR.md#who-can-open-the-page).
 
 ### Manual install (all firmware versions)
 
@@ -182,8 +183,7 @@ Q-Link mode, so the MPC's own Q-Links always match what the E16 page
 controls, and the other way round. The MPC's Lua API cannot do this alone:
 the script asks the MPC through our library
 [`mpclib`](tools/mpclib/README.md) (the installer puts it there). On an MPC OS
-it does not know, the vendored Sidekick panel add-in and our
-`oxie16bridge.so` do it instead; both ship prebuilt in the release zip's
+it does not know, the vendored Sidekick panel add-in does it instead. Both ship prebuilt in the release zip's
 `mode-sync/` folder. More in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
 either the mixer works exactly as before; only the mode stays manual.
@@ -299,6 +299,8 @@ oxie16/
 
 - [`tools/mpclib/README.md`](tools/mpclib/README.md) - the library that asks the MPC
   what its script API does not offer, for scripts of your own too.
+- [`tools/mpcweb/README.md`](tools/mpcweb/README.md) - the web server: a page for your
+  own script or add-in.
 
 ## References & credits
 

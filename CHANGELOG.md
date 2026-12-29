@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **The web server is a program of its own now** ([tools/mpcweb](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpcweb/README.md)) that other
+  scripts and add-ins can use for their pages too. The page of OXIE16 moved to `http://<address of the MPC>:8616/oxie16/`. The old address leads there,
+  as long as there is no second page on the MPC. The E16 works without the server.
+- Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
+- **The web page works without an E16.** Until now the MPC did not even load the script when none was connected at its start. The installer puts a
+  second script, `OXIE16Web`, on the MPC for that. You can connect the E16 later.
+- **Fixed: an E16 that was unplugged and plugged in again.** It showed NO MPC, its pages no longer switched the Q-Links and the web page said
+  that no E16 is connected, until the MPC was restarted.
+- **Fixed: a new layout for the page the E16 shows** left old tracks on encoders that are empty now, until the page was opened again.
+- **Fixed:** `LEARN` in the title of the E16 could come late when encoder 16 showed a channel or nothing.
+- New settings file `mpcweb.conf`: `bind=127.0.0.1` closes the page for the network. The page also works through
+  [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway), which adds a password and HTTPS ([how](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/EDITOR.md#who-can-open-the-page)).
+- An editor saved on a computer from an older version cannot connect to this one, use the one in the zip.
+
 ## v1.9.3
 
 *(Released 29.12.2026)*

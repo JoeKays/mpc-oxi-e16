@@ -107,6 +107,11 @@ check_ini() {
     fi
 
     # input=/output=: exactly one line each, single exact port name, no lists.
+    # noport: a script the MPC always loads, whatever is connected
+    if [ "$mode" = noport ]; then
+        [ "$n_input$n_output" = 00 ] || err "$ini: this one must not name a port"
+        n_input=1; n_output=1; input=none; output=none; mode=artifact
+    fi
     [ "$n_input" -eq 1 ]  || err "$ini: expected exactly 1 input= line, found $n_input"
     [ "$n_output" -eq 1 ] || err "$ini: expected exactly 1 output= line, found $n_output"
     if [ -n "$input" ]; then

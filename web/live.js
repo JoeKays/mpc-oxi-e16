@@ -1,8 +1,8 @@
-// live.js -- the connection to the MPC: what the E16 shows right now (tools/web/oxie16web.c sends it, S.web in
+// live.js -- the connection to the MPC: what the E16 shows right now (tools/mpcweb sends it, S.web in
 // OXIE16.lua makes it, docs/PROTOCOL.md "Live view" describes it). Knows nothing about the page.
 (function () {
   'use strict';
-  const C = window.Core, KEY = 'oxie16-mpc', PORT = 8616, SILENT = 4000;
+  const C = window.Core, KEY = 'oxie16-mpc', PORT = 8616, APP = '/oxie16', SILENT = 4000;
   const NAMES = ['SEND B1', 'SEND B2', 'SEND B3', 'SEND B4', 'SEND 1', 'SEND 2', 'SEND 3', 'SEND 4', 'PAN', 'PAN B', 'PROJECT 1', 'PROJECT 2', 'VOLUME', 'VOLUME B', 'TRACK', 'Q-LINK'];
   const SCALES = ['pct', 'db', 'pan', 'none'], ALIGN = ['left', 'center', 'right'], MODES = { 4: 'Project 1', 5: 'Track', 12: 'Project 2', 15: 'Screen' };
   const DARK = Array(16).fill([0, 0, 0]);
@@ -25,7 +25,7 @@
     base = b;
     if (address !== undefined) { L.address = address.trim(); try { localStorage.setItem(KEY, L.address); } catch (e) { /* private mode */ } }
     set('connecting');
-    es = new EventSource(base + '/api/events');
+    es = new EventSource(base + APP + '/api/events');
     es.onmessage = (ev) => {
       let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
       if (!d || d.v !== 1 || !Array.isArray(d.cells)) return;
@@ -69,19 +69,24 @@
   async function send() {
     if (busy || L.status !== 'on' || (!turns.size && !acts.length && !mixes.size)) return;
     busy = true;
-    const body = [...[...turns].map(([k, n]) => `t ${k >> 1} ${n} ${k & 1}`), ...acts.splice(0, 8), ...[...mixes.values()].slice(0, 60)].join('\n') + '\n';
+    const body = [...[...turns].map(([k, n]) => `+${k & 1 ? 'f' : 't'}${k >> 1} ${n}`), ...acts.splice(0, 8), ...[...mixes.values()].slice(0, 60)].join('\n') + '\n';
     turns = new Map(); [...mixes.keys()].slice(0, 60).forEach((k) => mixes.delete(k));
-    try { await fetch(base + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); mixes = new Map(); }
+    try { await fetch(base + APP + '/api/do', { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }); await new Promise((r) => setTimeout(r, 15)); } catch (e) { acts = []; turns = new Map(); mixes = new Map(); }
     busy = false;
     send();
   }
   function turn(e16, n, fine) { const k = e16 * 2 + (fine ? 1 : 0); turns.set(k, (turns.get(k) || 0) + n); send(); }
-  function act(what, n) { acts.push(`${what} ${n}`); send(); }
+  function act(what, n) { acts.push(`!${what} ${n}`); send(); }
 
-  function mix(op, id, x) { mixes.set(op === 1 ? 1 : op * 1000 + id, `m ${op} ${id} ${x}`); send(); }   // the mixer: only the newest of each counts
+  function mix(op, id, x) { mixes.set(op === 1 ? 1 : op * 1000 + id, op === 1 ? `=m1 ${id} ${x}` : `=m${op}.${id} ${x}`); send(); }   // the mixer: only the newest of each counts
 
-  async function list(what) { try { return await (await fetch(base + '/api/' + what)).json(); } catch (e) { return null; } }
-  const ports = () => list('ports'), templates = () => list('templates');
+  async function list(what) { try { return await (await fetch(base + what)).json(); } catch (e) { return null; } }
+  const KINDS = { xtd: 'Drum', xty: 'Keygroup', xtp: 'Plugin', xtm: 'MIDI', xtc: 'CV', xta: 'Audio' };   // KINDS in OXIE16.lua
+  const ports = () => list(APP + '/api/ports');
+  async function templates() {                               // the kinds of tracks there is a template of
+    const have = await list(APP + '/api/dir/templates');
+    return have && Object.keys(KINDS).filter((e) => have.includes('track-template.' + e)).map((e) => KINDS[e]);
+  }
 
   window.Live = Object.assign(L, { ports, templates, connect, close, turn, act, mix, cell, title, url, listen: (f) => { onchange = f; },
     align: () => ALIGN[L.data && L.data.al] || 'left', mode: () => (L.data && MODES[L.data.mode]) || '',
@@ -89,21 +94,21 @@
     recognized: () => (L.status === 'on' && L.data.lay) || '', number: () => (L.data && L.data.mode) || 15,
     where: () => (L.onMpc ? '' : L.address ? url(L.address) || null : null),   // null = no MPC known
     async load(kind) {                                       // kind: mapping, qlinks -> { text, etag }, text null = the MPC has none yet
-      const r = await fetch(L.where() + '/api/' + kind, { cache: 'no-store' });
+      const r = await fetch(L.where() + APP + '/api/file/' + kind, { cache: 'no-store' });
       if (r.status === 404) {
-        const i = await fetch(L.where() + '/api/info').then((x) => x.json());
-        if (!(i.api >= 2)) throw new Error('the version on the MPC is too old, run its installer again');
+        const i = await fetch(L.where() + APP + '/api/info').then((x) => (x.ok ? x.json() : {}));
+        if (!(i.api >= 1)) throw new Error('the version on the MPC is too old, run its installer again');
         return { text: null, etag: '' };
       }
       if (!r.ok) throw new Error(await r.text());
       return { text: await r.text(), etag: r.headers.get('ETag') };
     },
     async store(kind, text, etag) {                                // -> the new etag, null = the file on the MPC is not the one with this etag
-      const r = await fetch(L.where() + '/api/' + kind, { method: 'PUT', body: text, headers: Object.assign({ 'Content-Type': 'application/json' }, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) });
+      const r = await fetch(L.where() + APP + '/api/file/' + kind, { method: 'PUT', body: text, headers: Object.assign({ 'Content-Type': 'application/json' }, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) });
       if (r.status === 412) return null;
-      if (r.status === 405) throw new Error('the version on the MPC is too old, run its installer again');
+      if (r.status === 405 || r.status === 404) throw new Error('the version on the MPC is too old, run its installer again');
       if (!r.ok) throw new Error(r.status === 413 ? 'the mapping is too big' : await r.text());
       return r.headers.get('ETag');
     },
-    detect: () => (/^http/.test(location.protocol) ? fetch('/api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'oxie16'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
+    detect: () => (/^http/.test(location.protocol) ? fetch('api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'oxie16'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
 })();

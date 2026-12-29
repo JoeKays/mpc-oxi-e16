@@ -8,9 +8,11 @@ sum() { printf '%s %s\n' "$(sha256sum "$1" | cut -d' ' -f1)" "$2"; }
 {
     echo "$(git describe --tags --always 2>/dev/null || echo unknown)$(git diff --quiet --ignore-cr-at-eol HEAD -- src tools web scripts 2>/dev/null || echo ' + changes'), built $(date '+%Y-%m-%d %H:%M')"
     sum "$P/OXIE16.lua" "/nvme/MPC Documents/Devices/OXIE16/OXIE16.lua"
+    sum "$P/OXIE16Web.lua" "/nvme/MPC Documents/Devices/OXIE16Web/OXIE16Web.lua"
     sum "$P/meter-insert/$V" "/nvme/VST2 Plugins/$V"
-    sum "$P/oxie16/oxie16web" "/data/mpc-addins/oxie16/oxie16web"
-    sum "$P/oxie16/oxie16bridge.so" "/data/mpc-addins/oxie16/oxie16bridge.so"
-    sum "$P/oxie16/mpclib.so" "/data/mpc-addins/oxie16/mpclib.so"
+    for f in "$P"/oxie16/*; do
+        f=$(basename "$f")
+        case "$f" in *.sh|*.manifest|mpc-plugin.json|mpcweb.conf|build.txt|LICENSE*) ;; *) sum "$P/oxie16/$f" "/data/mpc-addins/oxie16/$f" ;; esac
+    done
     sum "$P/metering/meter.so" "/data/mpc-addins/oxie16-meter/meter.so"
 } > "$P/oxie16/build.txt"

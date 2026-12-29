@@ -92,11 +92,10 @@ The Q-Link mode sync needs two device pieces that the MPC script alone
 cannot provide. Both live in the repo as source and ship prebuilt in
 the release zip's `mode-sync/` folder.
 
-1. **`oxie16bridge.so`** (our `tools/oxie16bridge.c`, docker arm64
-   build, the command is in the file header) goes to
-   `/data/mpc-addins/oxie16/oxie16bridge.so`. The script `package.loadlib`s
-   it lazily to append to the add-in's panel-cmd file; without it the
-   sync degrades with one log hint.
+1. **The add-in `oxie16`** (`scripts/pack-addin.sh`): the library `mpclib.so`
+   (`tools/mpclib`), the web server and its page. Run `sh install.sh -y` in
+   its folder. Without it there are no mapped pages, no mode sync and no
+   web page; the built-in pages work.
 2. **The vendored Sidekick panel add-in** (`tools/sidekick-addin/`:
    their `panel.c`, MIT, byte-exact; only `addin.manifest` is trimmed —
    no relay, no web server, no extra controller script) is installed

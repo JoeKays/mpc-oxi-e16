@@ -3,10 +3,11 @@
 # Started from the mode menu; MPC runs it with /bin/sh (BusyBox ash), cwd and
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
+#      and the same script without a port -> /nvme/MPC Documents/Devices/OXIE16Web/
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
 #   3. the OXIE16 Meter add-in            -> /data/mpc-addins/oxie16-meter/
-#   4. the oxie16bridge.so (mode sync), mpclib.so and the editor's web server
+#   4. the library mpclib.so, the web server and its page
 #                                          -> /data/mpc-addins/oxie16/
 #   5. the OXIE16 Meter VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
@@ -60,6 +61,12 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     else
         fail "could not copy the controller script to $DEVDIR"
     fi
+    WEBDIR="$ROOT/nvme/MPC Documents/Devices/OXIE16Web"       # the same script without a port, for the web page without an E16
+    if mkdir -p "$WEBDIR" && cp "$PKG/OXIE16Web.lua" "$PKG/OXIE16Web.ini" "$WEBDIR/"; then
+        ok "script of the web page copied to $WEBDIR"
+    else
+        fail "could not copy the script of the web page to $WEBDIR"
+    fi
 fi
 
 # Add-ins are installed straight from pkg/: install.sh stages every file and
@@ -98,8 +105,16 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "4/$STEPS OXIE16 Mode Bridge add-in -> $ADDINS/oxie16/"
-    addin oxie16 oxie16 "OXIE16 Mode Bridge add-in"
+    step "4/$STEPS OXIE16 web page and library -> $ADDINS/oxie16/"
+    OLD="$ADDINS/oxie16"
+    if [ -f "$OLD/oxie16bridge.so" ]; then          # up to v1.9.3: takes its library out of LD_PRELOAD and its files away
+        if (cd "$OLD" && sh uninstall.sh -y -n -t "$OLD" >> "$LOG" 2>&1) && [ ! -f "$OLD/oxie16bridge.so" ]; then
+            ok "the bridge of an older version removed"
+        else
+            log "WARN: the bridge of an older version could not be removed, it does no harm"
+        fi
+    fi
+    addin oxie16 oxie16 "OXIE16 web page and library"
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

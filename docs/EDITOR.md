@@ -22,6 +22,37 @@ it to `MPC Documents/Devices/OXIE16/` on the MPC. This editor cannot connect to 
 
 > There is no password. Everybody in the same network can open the editor, turn encoders and save a mapping. Do not use
 > it in a network you do not trust, and never forward port 8616 to the internet.
+> [Who can open the page](#who-can-open-the-page) shows how to close it or give it a password.
+
+## Who can open the page
+
+This is about the whole web page: editor, mixer, clips and log. The E16 itself works the same in all three cases.
+
+| | Open it at | Password |
+| --- | --- | --- |
+| Open, as installed | `http://<address of the MPC>:8616` | no |
+| Closed | not from the network | - |
+| Through MPC Gateway | `https://<address of the MPC>/oxie16/` | yes, and encrypted |
+
+**Close it,** for example for a gig. You need a root shell on the MPC:
+
+1. In `/data/mpc-addins/oxie16/mpcweb.conf` change `bind=0.0.0.0` to `bind=127.0.0.1`.
+2. Save your project and restart the MPC. Now nobody in the network can open the page, you neither.
+
+`bind=0.0.0.0` and a restart open it again. An update keeps the setting.
+
+**With a password.** [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) by jacob-sabella is an add-in that puts one login and HTTPS in front of
+the pages of all add-ins. It is optional and not part of our package.
+
+1. Install it as its page describes. It restarts the MPC.
+2. The login is `mpc` with the password `mpc`. Change the password first, then open the gateway to your network: `bind=0.0.0.0` in the settings of the
+   gateway, not in ours.
+3. Open `https://<address of the MPC>/oxie16/`. The browser warns about the certificate the first time, because the MPC made it itself. The gateway
+   explains how to install it on your devices.
+4. Works? Then close our own address as above, with `bind=127.0.0.1` in `mpcweb.conf`. **Without this step the page stays open without the password
+   too.**
+
+You cannot get in any more? Set `bind=0.0.0.0` in `mpcweb.conf` and restart the MPC, then the page is at `http://<address of the MPC>:8616` again.
 
 ## Your first own page
 

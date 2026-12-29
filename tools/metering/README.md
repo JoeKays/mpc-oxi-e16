@@ -17,7 +17,7 @@ playback funnels through that one kernel ioctl. Zero Lua calls per audio block;
 the script polls once per tick.
 
 From a device script (the MPC does not export the Lua C API, so the
-arguments come back through their own slots, the proven `tools/oxie16bridge.c`
+arguments come back through their own slots, the proven `tools/mpclib`
 pattern; wrap the loadlib in `pcall`):
 
 ```lua

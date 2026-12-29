@@ -18,7 +18,7 @@ jobs:
         run: bash scripts/check-balance.sh src/OXIE16.lua script/e16mixer.lua
       - name: Offline test suite (mocked MPC and E16 APIs)
         run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua
-      - name: Web server of the editor, started through the bridge
+      - name: Web server with the page, started through the library
         run: bash tests/test_web_server.sh
       - name: The library for the MPC, against stand-ins
         run: sh tools/mpclib/test.sh

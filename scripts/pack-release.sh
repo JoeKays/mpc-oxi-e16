@@ -71,14 +71,12 @@ cp web/* "$rel/editor/"
 # local build artifacts (gitignored like build/): a tree without them
 # packs the zip without this folder, the maintainer's clobber upload
 # completes it, exactly like the signed pair
-if [ -f tools/sidekick-addin/panel.so ] && [ -f tools/oxie16bridge.so ]; then
+if [ -f tools/sidekick-addin/panel.so ]; then
   mkdir -p "$rel/mode-sync/sidekick"
   cp tools/sidekick-addin/panel.so tools/sidekick-addin/sidekick.conf \
      tools/sidekick-addin/addin.manifest tools/sidekick-addin/mpc-plugin.json \
      tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh \
      tools/sidekick-addin/addin-lib.sh "$rel/mode-sync/sidekick/"
-  cp tools/oxie16bridge.so "$rel/mode-sync/"
-  [ ! -f tools/mpclib/build/mpclib.so ] || cp tools/mpclib/build/mpclib.so "$rel/mode-sync/"
   cp tools/sidekick-addin/QUICKSTART.md "$rel/mode-sync/README.md"
 else
   echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2
@@ -116,7 +114,10 @@ fi
 if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   bash scripts/pack-launcher.sh
   cp -r release/launcher "$rel/OXIE16Setup"
+  # the same add-in for an installation by hand
+  mkdir -p "$rel/mode-sync"; cp -r release/launcher/pkg/oxie16 "$rel/mode-sync/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
+  mkdir -p "$rel/OXIE16Web"; cp build/trackmap/OXIE16Web.lua build/trackmap/OXIE16Web.ini "$rel/OXIE16Web/"
 else
   echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
 fi

@@ -1,4 +1,4 @@
-// mpclib.cpp - the library itself: one function for package.loadlib of a controller script, see mpclib.h.
+// mpclib.cpp - the library itself: two functions for package.loadlib of a controller script, see mpclib.h and mpc_files.h.
 // The MPC does not export the Lua API, so the arguments are read from the frame of the call and the results written back over them.
 // Lua 5.4 on 64 bit, proven on the MPC Live III. Anything else is refused: no results.
 #include "mpclib.h"
@@ -123,3 +123,5 @@ extern "C" __attribute__((visibility("default"))) int mpclib_call(void* L)
         if (!lxWriteInt(func, i, vals[i])) return 0;
     return kN;
 }
+
+#include "mpc_files.h"

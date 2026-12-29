@@ -766,38 +766,36 @@ H.test("v1.4.9: pages 11, 12 and 15 are Q pages: binding, entry sweep, no softwa
   end
 end)
 
-H.test("v1.5.0: entering a Q page sends its Q-Link mode through the bridge, value pages send none", function()
+H.test("v1.5.0: entering a Q page sends its Q-Link mode to the add-in, value pages send none", function()
   local m = M.new{}
   local calls = {}
-  m.env.package = { loadlib = function(path, sym)
-    H.eq(path, "/data/mpc-addins/oxie16/oxie16bridge.so", "the bridge path")
-    H.eq(sym, "oxie16_cmd", "the bridge symbol")
-    return function(dir, line)
-      calls[#calls + 1] = { dir = dir, line = line }
-      return 1                          -- the bridge echoes one value on success
-    end
-  end }
+  local file = "7 qlink mode 1\n"
+  m.env.package = { loadlib = M.lib({ read = function() return file end, write = function(path, text)
+    file = text
+    calls[#calls + 1] = { path = path, line = text:match("([^\n]*)\n$") }
+    return true
+  end }) }
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
   m.page(11)                             -- PROJECT 1
   H.eq(#calls, 1, "one command on the first Q page")
-  H.eq(calls[1].dir, "/dev/shm/mpc-sidekick", "the add-in's shared folder")
-  H.eq(calls[1].line, "qlink mode 4", "PROJECT 1 = mode 4")
+  H.eq(calls[1].path, "/dev/shm/mpc-sidekick/panel-cmd", "the add-in's file")
+  H.eq(calls[1].line, "8 qlink mode 4", "PROJECT 1 = mode 4")
   m.page(12)                             -- PROJECT 2
-  H.eq(calls[2].line, "qlink mode 12", "PROJECT 2 = mode 12")
+  H.eq(calls[2].line, "9 qlink mode 12", "PROJECT 2 = mode 12")
   m.page(15)                             -- TRACK
-  H.eq(calls[3].line, "qlink mode 5", "TRACK = mode 5")
+  H.eq(calls[3].line, "10 qlink mode 5", "TRACK = mode 5")
   m.page(16)                             -- Q-LINK: back to the Screen context
-  H.eq(calls[4].line, "qlink mode 15", "the Q-LINK page = Screen mode 15")
+  H.eq(calls[4].line, "11 qlink mode 15", "the Q-LINK page = Screen mode 15")
   m.page(13)                             -- VOL A: a value page
   H.eq(#calls, 4, "value pages send no mode command")
   m.page(11)                             -- re-entering re-asserts (the mode may have moved by hand)
-  H.eq(#calls, 5, "re-entering a Q page re-asserts its mode")
-  H.eq(calls[5].line, "qlink mode 4", "the re-assertion states the same target")
+  H.eq(#calls, 5, "re-entering a Q page re-asserts its mode"); H.eq(select(2, file:gsub("\n", "")), 6, "the lines before stay")
+  H.eq(calls[5].line, "12 qlink mode 4", "the re-assertion states the same target")
 end)
 
-H.test("v1.5.0: a missing bridge or a failing append never breaks the mixer", function()
+H.test("v1.5.0: a missing library or a failing append never breaks the mixer", function()
   local m = M.new{}                     -- no package override: loadlib finds no .so
   m.loadscript(LUA_MPC)
   m.onload()
@@ -805,14 +803,14 @@ H.test("v1.5.0: a missing bridge or a failing append never breaks the mixer", fu
   m.page(11)                            -- the mode stays manual; the script must not throw
   local hinted, err = false, false
   for _, l in ipairs(m.logs) do
-    if l:find("mode sync: bridge not found", 1, true) then hinted = true end
+    if l:find("mode sync: mpclib.so is not installed", 1, true) then hinted = true end
     if l:find("ERROR: HandleMIDICC failed", 1, true) then err = true end
   end
-  H.eq(hinted, true, "the missing bridge logged its hint")
+  H.eq(hinted, true, "the missing library logged its hint")
   H.eq(err, false, "no callback error")
   H.eq(#m.out > 0, true, "the Q-page state push still ran")
-  local f = M.new{}                     -- a bridge whose append returns nothing (failure)
-  f.env.package = { loadlib = function() return function() return nil end end }
+  local f = M.new{}                     -- no folder of the add-in: the append fails
+  f.env.package = { loadlib = M.lib({}) }
   f.loadscript(LUA_MPC)
   f.onload()
   f.connect()

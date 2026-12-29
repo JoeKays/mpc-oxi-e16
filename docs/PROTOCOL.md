@@ -72,7 +72,7 @@ echo window (`qresend`/`resendQState` on the MPC).
 
 A mapping file (`/nvme/MPC Documents/Devices/OXIE16/mapping.json`, written by the web editor) gives every
 encoder of a page its own channel, parameter, label and actions. The MPC looks at the file every 2 s through
-`oxie16_read` in `oxie16bridge.so` and applies a change by itself; a broken file leaves the last good mapping
+the library (`read` in `tools/mpclib/mpclib.lua`) and applies a change by itself; a broken file leaves the last good mapping
 in place. **Without a file none of the messages below is ever sent.** Pages the file does not name keep their
 built-in function.
 
@@ -87,7 +87,7 @@ All on channel 0 unless noted:
 | 23 | **page marker**: from here on the data is for page `value + 1`. After a page change the E16 drops everything until this arrives, because what is still on the wire belongs to the page before. No marker for 20 ticks: it sends its CC 99 again |
 | 24, 25, 27, 26 | a text stream: kind (0 page title, 1 new line, 2 update of the line, 3 page picker name: first byte = page - 1; needs a launcher with `page.setPageName`), bytes, their count, checksum `(sum + count) & 127`. The first two bytes are, for a title, 0 and the alignment (0 left, 1 center, 2 right), for a line its encoder and the seconds it stays (0 = stays). In the text byte 1 is the place of the live number and byte 2 a `-`. An empty line = back to the page title |
 | 30 | open page `value + 1` (`gotoPage`) |
-| 16 on channel `k` | **commit of a cell**: applied only if CC 10, 11, 0-3 and 12-14 all arrived before it. Bits 0-1 scale (0 %, 1 dB, 2 pan, 3 no value), 4 white LED, 8 meter, 16 turning does nothing; 64 = dark |
+| 16 on channel `k` | **commit of a cell**: applied only if CC 10, 11, 0-3 and 12-14 all arrived before it. Bits 0-1 scale (0 %, 1 dB, 2 pan, 3 no value), 4 white LED, 8 meter, 16 turning does nothing; 64 = dark, needs only the CC 10 before it. After cell 15 the MPC sends a CC 10 for cell 0, else the E16 takes the control messages on channel 15 for a part of that cell |
 | 17 on channel `k` | the encoder drives something else now: forget the local value and turn. The MPC ignores its turns for 5 ticks |
 
 The E16 ignores turns of a cell that has not arrived yet, so a turn never starts from a made-up value. The MPC
@@ -102,32 +102,37 @@ change the Q-Links stay hidden until their names have changed, or for 0.8 s at m
 ## Live view
 
 `S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
-bridge writes it to `/dev/shm/oxie16/live.json` (`oxie16_live`), the web server (`tools/web/oxie16web.c`, port 8616, a
-process of its own that `oxie16_web` starts 3 s after the script) sends it on as `/api/events`. The server creates
-`/dev/shm/oxie16/watch` while somebody reads; without that file the script makes no picture. At most ten pictures a
-second, at least one.
+web server is [mpcweb](../tools/mpcweb/README.md), a process of its own that the script starts 3 s after itself. It knows nothing about
+the E16: `web/web.conf` names the files, everything else goes through `/oxie16/api/events` and `/oxie16/api/do`. Without the server the
+script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
+
+**Without an E16.** The MPC loads a controller script when the port in its `.ini` appears, at the start or later. The installer therefore
+puts the same script on the MPC a second time, `Devices/OXIE16Web/`, with an `.ini` that names no port. The first one writes a number to
+`/dev/shm/oxie16-script` every second. The second one reads it and does nothing while it changes; when it stands still for six seconds the
+second one starts the server and serves the page, and stops again when the number moves.
+
+When the E16 is unplugged the MPC calls `OnUnload` but keeps the script with all its state. The script stops its timer there and starts it
+again on the next `OnLoad`, or, if that does not come, after five heartbeats of the E16 with the timer standing still.
 
 | Field | Meaning |
 | --- | --- |
 | `v`, `n` | 1; a counter of seconds, so that an idle mixer still shows a sign of life |
 | `on`, `page`, `map` | the E16 is there; its page 1-16; a mapped page |
-| `ms`, `mb` | signature of the mapping file read last, `<size>:<FNV-1a>`, also the ETag of `/api/mapping`; why it is not used |
-| `qs`, `qb`, `lay` | the same two for `qlinks.json` (`/api/qlinks`), and the id of the Q-Link layout in use |
+| `ms`, `mb` | signature of the mapping file read last, `<size>:<FNV-1a>`, also the ETag of `api/file/mapping`; why it is not used |
+| `qs`, `qb`, `lay` | the same two for `qlinks.json` (`api/file/qlinks`), and the id of the Q-Link layout in use |
 | `mode`, `rec` | Q-Link mode demanded last (4, 5, 12, 15); 1 = master, 2 = stems record |
 | `t`, `tk`, `al` | title; encoder (0-15) whose number replaces mark 1 in it; alignment 0-2 |
 | `cells` | 16, encoder 1 first. `k`: `ch` channel, `q` Q-Link, `dark`. `l` label, `x` value 0-16383, `c` color, `m` 1 = just turned. `ch`: `s` style as CC 16, `u` meter 0-127. `q`: `q` Q-Link number, `t` value text |
 | `q` | the MPC's 16 Q-Links in their own order: full name, value text, automatic label, position 0-16383 |
 
-The way back: `/api/do` collects turns, presses and page changes from the live view in `/dev/shm/oxie16/do`, 64 bytes:
-16 signed detent counts, 16 fine ones, up to 8 pairs of action (`p` press, `h` hold, `g` page) and number. The script
-takes it every tick (`oxie16_take`) and passes it to `HandleMIDICC` like messages of the E16; Q-Links get a `Twist`, at
-most every 60 ms, because the native binding only hears real MIDI. What is not taken within a second is dropped.
+The way back, lines to `api/do`: `+t<encoder 0-15> <detents>`, `+f<encoder> <fine ones>`, `!p <encoder>` press, `!h <encoder>` hold,
+`!g <page 1-16>`. The script takes them every tick (`W.hand`) and passes them to `HandleMIDICC` like messages of the E16; Q-Links get a
+`Twist`, at most every 60 ms, because the native binding only hears real MIDI. What is not taken within a second is dropped.
 
 ## Mixer
 
-The mixer of the web page (`web/mixer.js`) uses the same two ways. It sends `m <what> <channel> <value>` lines to `/api/do`;
-the server keeps only the newest of each and hands on four at a time in the last 16 bytes of `do`: what (1 byte), channel
-(1 byte), value (2 bytes, low first). These work without an E16.
+The mixer of the web page (`web/mixer.js`) uses the same two ways. It sends
+`=m<what>.<channel> <value>`, and `=m1 <channel> <value>`; the server keeps only the newest of each. These work without an E16.
 
 | What | Meaning |
 | --- | --- |
@@ -147,7 +152,7 @@ the server keeps only the newest of each and hands on four at a time in the last
 | 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings, 2-9 the effect in slot 1-8 |
 | 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | stem recording of this channel, 0 or 1: the switch "Arm Track" of its OXIE16 Meter insert. Not while stems record |
-| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `/api/templates` lists what is there). Works with a window open too |
+| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 stem recorder start/stop, 6 the same for the recorder of the outputs, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `mapping.json`; `api/dir/templates` lists what is there). Works with a window open too |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
 
@@ -319,12 +324,9 @@ is a side channel, CC traffic stays exactly v3.
 
 Command format in `/dev/shm/mpc-sidekick/panel-cmd` (tmpfs, shared with
 the add-in): one line `<seq> qlink mode <n>`, newest last, the add-in
-remembers the highest seq it served. Our side appends through
-`oxie16bridge.so` (tools/oxie16bridge.c, a fork of Sidekick's bridge.c,
-MIT, credited in the header): loaded lazily via `package.loadlib` from
-`/data/mpc-addins/oxie16/oxie16bridge.so`, symbol `oxie16_cmd`, called
-as `oxie16_cmd("/dev/shm/mpc-sidekick", "qlink mode <n>")`, atomic
-tmp+rename, max 31 old lines kept. The `0x3b` note CYCLES
+remembers the highest seq it served. Our side (`S.side`) reads
+the file, adds its line and replaces it in one go through the library, at
+most 32 lines. The `0x3b` note CYCLES
 Project 1 -> Project 2, hence the `0x3c` anchor in front of every
 Project target — the sequences are deterministic from any state.
 On the device the add-in presses its own button map (mode 4/12:
@@ -332,8 +334,8 @@ On the device the add-in presses its own button map (mode 4/12:
 mode number), so the anchor sequences in the table are what the QEMU
 daemon presses; both paths were verified to land on the same mode.
 
-Degradation is deliberate and log-only: a missing bridge .so logs
-`mode sync: bridge not found (oxie16bridge.so), the mode stays manual`
+Degradation is deliberate and log-only: a missing library logs
+`mode sync: mpclib.so is not installed, the mode stays manual`
 once, a failing append logs `mode sync: panel-cmd append failed
 (Sidekick add-in installed?), the mode stays manual` once, and a later
 success logs `mode sync: available again`. No page switch, turn, press

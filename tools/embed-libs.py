@@ -11,7 +11,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIBS = {"S.lib": "tools/mpclib/mpclib.lua", "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
+LIBS = {"S.lib": "tools/mpclib/mpclib.lua", "S.host": "tools/mpcweb/mpcweb.lua", "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
         "S.qm": "modular_track_name_matching/qmatch.lua"}
 
 

@@ -24,17 +24,17 @@ setup() {   # name
              "$D/usr/lib/systemd/system" "$D/run/systemd/system" "$A"
     printf '[Service]\nExecStart=/bin/true\n' > "$D/usr/lib/systemd/system/acvs.service"
     tr -d '\r' < scripts/launcher/launch.sh > "$L/launch.sh"
-    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"
+    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"; echo web > "$L/pkg/OXIE16Web.lua"; echo checksum=2 > "$L/pkg/OXIE16Web.ini"
     fake_so "$L/pkg/meter-insert/JoeKays - VST - OXIE16 Meter/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
-    for a in sidekick:sidekick:panel.so:sidekick.conf metering:oxie16-meter:meter.so: oxie16:oxie16:oxie16bridge.so:; do
+    for a in sidekick:sidekick:panel.so:sidekick.conf metering:oxie16-meter:meter.so: oxie16:oxie16:mpclib.so:; do
         IFS=: read -r dir id so conf <<< "$a"
         mkdir -p "$L/pkg/$dir"
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
         printf 'ADDIN_ID=%s\nADDIN_NAME="%s"\nADDIN_SO=%s\nADDIN_CONF=%s\n' "$id" "$id" "$so" "$conf" > "$L/pkg/$dir/addin.manifest"
         fake_so "$L/pkg/$dir/$so" "new-$id"
-        [ $dir != oxie16 ] || { fake_so "$L/pkg/$dir/oxie16web" web; fake_so "$L/pkg/$dir/mpclib.so" lib; echo 'ADDIN_FILES="oxie16web mpclib.so"' >> "$L/pkg/$dir/addin.manifest"; }
+        [ $dir != oxie16 ] || { fake_so "$L/pkg/$dir/mpcweb" web; echo page > "$L/pkg/$dir/web.conf"; echo bind=0.0.0.0 > "$L/pkg/$dir/mpcweb.conf"; printf 'ADDIN_CONF=mpcweb.conf\nADDIN_FILES="mpcweb web.conf"\n' >> "$L/pkg/$dir/addin.manifest"; }
         [ -z "$conf" ] || echo "bind=127.0.0.1" > "$L/pkg/$dir/$conf"
     done
 }
@@ -53,11 +53,12 @@ echo "-- no Sidekick"
 setup fresh; run
 check "fresh: install ok" status_ok
 check "fresh: our panel add-in is installed" cmp -s "$L/pkg/sidekick/panel.so" "$A/sidekick/panel.so"
-for x in sidekick/panel.so oxie16-meter/meter.so oxie16/oxie16bridge.so; do check "fresh: $x registered" preloads "$x"; done
-check "fresh: the web server is installed and may run" test -x "$A/oxie16/oxie16web"
+for x in sidekick/panel.so oxie16-meter/meter.so oxie16/mpclib.so; do check "fresh: $x registered" preloads "$x"; done
+check "fresh: the web server is installed and may run" test -x "$A/oxie16/mpcweb"
 check "fresh: the library is installed" cmp -s "$L/pkg/oxie16/mpclib.so" "$A/oxie16/mpclib.so"
-check "fresh: the library is not preloaded" sh -c "! grep -rqs 'LD_PRELOAD=.*mpclib' '$D/etc' '$D/run' '$D/usr'"
-check "fresh: bridge has its uninstaller" test -f "$A/oxie16/uninstall.sh"
+check "fresh: the script without a port" grep -qx web "$D/nvme/MPC Documents/Devices/OXIE16Web/OXIE16Web.lua"
+check "fresh: with its page" test -f "$A/oxie16/web.conf"
+check "fresh: the add-in has its uninstaller" test -f "$A/oxie16/uninstall.sh"
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/x.so"
 check "fresh: exactly one MPC restart" restarted_once
 
@@ -70,13 +71,26 @@ printf '#!/bin/sh\n' > "$A/sidekick/relay.sh"; echo "bind=0.0.0.0 # mine" > "$A/
 before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
 check "full: install ok" status_ok
 check "full: every Sidekick file and setting unchanged" test "$before" = "$after"
-for x in sidekick/panel.so oxie16-meter/meter.so oxie16/oxie16bridge.so; do check "full: $x registered" preloads "$x"; done
+for x in sidekick/panel.so oxie16-meter/meter.so oxie16/mpclib.so; do check "full: $x registered" preloads "$x"; done
 
 echo "-- Sidekick without an installer"
 setup bare; mkdir -p "$A/sidekick"; fake_so "$A/sidekick/panel.so" upstream
 before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
 check "bare: our install still succeeds" status_ok
 check "bare: Sidekick unchanged" test "$before" = "$after"
+
+echo "-- update from the version with the bridge"
+setup bridge; cp -r "$L/pkg/oxie16" "$W/new"
+( cd "$L/pkg/oxie16"; mv mpclib.so oxie16bridge.so; mv mpcweb oxie16web; rm web.conf mpcweb.conf; sed -i 's/mpclib.so/oxie16bridge.so/; /mpcweb.conf/d; s/mpcweb web.conf/oxie16web/' addin.manifest )
+run; check "bridge: the old one was there" preloads oxie16/oxie16bridge.so
+rm -r "$L/pkg/oxie16"; cp -r "$W/new" "$L/pkg/oxie16"; run
+check "bridge: install ok" status_ok
+check "bridge: it is gone" sh -c "! ls '$A/oxie16' | grep -E 'bridge|oxie16web'"
+check "bridge: the settings of the server are there" grep -qx bind=0.0.0.0 "$A/oxie16/mpcweb.conf"
+echo bind=127.0.0.1 > "$A/oxie16/mpcweb.conf"; run
+check "an update keeps them" grep -qx bind=127.0.0.1 "$A/oxie16/mpcweb.conf"
+check "bridge: also from the list" sh -c "! grep -rqs oxie16bridge '$D/etc' '$D/run'"
+for x in sidekick/panel.so oxie16-meter/meter.so oxie16/mpclib.so; do check "bridge: $x registered" preloads "$x"; done
 
 echo "-- update (our trimmed copy, libraries in use)"
 setup update; run

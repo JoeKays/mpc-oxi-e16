@@ -169,11 +169,9 @@ quickstart for both paths. In short:
    shared installer scripts) to a temporary folder on the MPC and run
    `sh install.sh -y` there; it registers the .so in MPC's LD_PRELOAD
    and restarts MPC (save your project first).
-2. Copy the prebuilt `oxie16bridge.so` from the release zip's
-   `mode-sync/` folder (or build it from `tools/oxie16bridge.c`; the
-   docker arm64 command is in the file header) to
-   `/data/mpc-addins/oxie16/oxie16bridge.so`, and `mpclib.so` from the same
-   folder next to it.
+2. Copy the folder `mode-sync/oxie16/` of the release zip to a temporary
+   folder on the MPC too and run `sh install.sh -y` there. It has the
+   library `mpclib.so`, the web server and its page.
 3. Deploy the current MPC script pair (build_sign flow, restart the
    script service); the banner tracks the internal scene/script
    version, not the release number.
@@ -352,7 +350,9 @@ journal logs one `track meter: registry unavailable` hint.
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
 | The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
-| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `mixer: no outputs, inserts, meters and clip settings`) | Run OXI E16 Setup again, or copy `mpclib.so` from the zip's `mode-sync/` folder to `/data/mpc-addins/oxie16/` and restart the MPC |
+| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `mixer: no outputs, inserts, meters and clip settings`) | Run OXI E16 Setup again, or `sh install.sh -y` in the zip's `mode-sync/oxie16/` folder |
+| The web page works, the E16 shows NO MPC | The MPC did not find the E16 again after it was unplugged | Wait ten seconds. If it stays, restart the MPC with the E16 connected |
+| The web page does not open, the E16 works | The page is closed for the network (`bind=127.0.0.1` in `/data/mpc-addins/oxie16/mpcweb.conf`), or the web server is missing (journal: `web:`) | [Who can open the page](EDITOR.md#who-can-open-the-page), or run OXI E16 Setup again |
 | One track's VOL A cell never meters, others do | Another channel has the same name | Rename one of them |
 | VOL B meters frozen while music plays | E16 not on VOL B, or the meter add-in died | Meters only render on VOL B; check the journal line above |
 

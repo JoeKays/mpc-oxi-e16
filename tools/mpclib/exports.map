@@ -1,1 +1,1 @@
-{ global: mpclib_call; local: *; };
+{ global: mpclib_call; mpclib_file; local: *; };

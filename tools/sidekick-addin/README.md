@@ -13,7 +13,7 @@ github.com/jhirn/mpc-sidekick (MIT, see LICENSE in this folder):
   last), presses the panel notes itself, and writes
   `/dev/shm/mpc-sidekick/panel.json` (mode/bank readback, our v1.5.1 plan).
   Whoever appended the command line does not matter to it: their relay, our
-  `tools/oxie16bridge.so` (loaded by OXIE16.lua) or a plain echo.
+  `tools/mpclib` (loaded by OXIE16.lua) or a plain echo.
   Its constructor starts the relay ONLY when `relay.sh` sits next to the
   library (access() guard) and copies their controller script ONLY when
   `MpcSidekick.lua/.ini` sit there: shipping neither means neither runs,
@@ -29,7 +29,7 @@ github.com/jhirn/mpc-sidekick (MIT, see LICENSE in this folder):
   script never loads anyway. `ADDIN_ID` stays `sidekick` because panel.c hard
   codes `/dev/shm/mpc-sidekick` and `sidekick.conf`.
 
-## Build (arm64, like tools/oxie16bridge.c)
+## Build (arm64, like tools/mpclib)
 
     docker run --rm --platform linux/arm64 -v "$PWD":/w -w /w gcc:14-bookworm \
       gcc -shared -fPIC -O2 -Wall -Wextra -fno-stack-protector \

@@ -1,0 +1,104 @@
+# mpcweb
+
+A web page for your controller script or add-in on the MPC, without a server of your own. One small server runs for all of them, on port
+8616. It knows nothing about the pages: every add-in folder with a `web.conf` is an app with its own address.
+
+```
+http://<address of the MPC>:8616/            the page of the only app, or a list of all
+http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the name of its add-in folder
+```
+
+> There is no password. Everybody in the same network can open the pages and use them.
+
+`mpcweb.conf` next to the program has one setting, read when the MPC starts: `bind=0.0.0.0` for everybody in the network, `bind=127.0.0.1`
+for the MPC only. With [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) in front the pages get a password and HTTPS; put these into your
+`addin.manifest`, so it finds yours:
+
+```
+ADDIN_WEB_PORT=8616
+ADDIN_WEB_PATH=/<id>/
+```
+
+## Make an app
+
+Put these into your add-in folder, `/data/mpc-addins/<id>/` (all files side by side, as `ADDIN_FILES` of the Open MPC installer wants it):
+
+- `index.html` and what belongs to it: `.html`, `.js`, `.css`, `.svg`, `.png`, `.jpg`, `.ico`, `.woff2`, `.webmanifest`. Nothing else is served.
+- `web.conf`:
+
+```
+name = My app
+# optional, all of these
+log = MYAPP
+file settings = /nvme/MPC Documents/Devices/MyApp/settings.json | my-app-settings
+dir presets = /nvme/MPC Documents/Devices/MyApp | preset-
+```
+
+| Line | Meaning |
+| --- | --- |
+| `name` | shown in the list |
+| `file <name> = <path> \| <text>` | the page may read and replace this JSON file, up to 64 KB, 8 files. A new one has to begin with `{` and contain the text |
+| `dir <name> = <folder> \| <begin>` | the page may see the names of the files that begin like this, 4 folders |
+| `log` | your script writes `[MYAPP] ...` to the journal; `api/log` shows these lines |
+| `hide` | lines `api/log` leaves out (`grep -E`) |
+| `plugin` | the folder of a VST2 plugin that belongs to it, `api/log` warns about a second copy on a drive |
+
+A new app and a changed `web.conf` count at once, no restart.
+
+## The script
+
+`mpcweb.lua` needs [mpclib](../mpclib/README.md) for the files. Copy both closures into your script.
+
+```lua
+local web = mpcweb(mpclib, "myapp")
+
+-- some seconds after the start, not in OnLoad
+log(select(2, web.start()))                       -- starts the server, or finds it running
+
+-- in the timer
+if web.watched() then                             -- somebody has the page open; asking twice a second is enough
+  for _, x in ipairs(web.take()) do               -- what was done there: { kind, key, value }
+    if x[1] == "=" and x[2] == "volume" then ... end
+  end
+  web.send('{"volume":0.5}')                      -- the picture, one line of JSON, at most 32000 bytes
+end
+```
+
+Without the server `start` returns `false` and the rest does nothing, so a script can treat the page as an extra.
+
+## The page
+
+Addresses without a slash in front, so the page finds its own app: `new EventSource('api/events')`.
+
+| Address | |
+| --- | --- |
+| `GET api/events` | every picture as a server-sent event, up to 25 a second; the last one at once |
+| `GET api/live` | the last picture |
+| `POST api/do` | lines for the script, see below. What it does not take within a second is dropped |
+| `GET`, `PUT api/file/<name>` | a file from `web.conf`. `PUT` needs `If-Match` with the `ETag` of the version you know, or `If-None-Match: *` for a new one; 412 = somebody else was faster. The one before stays as `.bak` |
+| `GET api/dir/<name>` | file names as a JSON list |
+| `GET api/log` | versions and messages as text. With a `build.txt` in the folder (first line the version, then `<sha256> <path>`) it checks every file |
+| `GET api/info` | `{"app":"<id>","api":1}` |
+| `GET api/ports` | the MIDI ports by the numbers the MPC uses |
+| `GET /api/info` | all apps (not behind MPC Gateway) |
+
+A line of `api/do` is one of these, at most 63 bytes of text and 23 of key:
+
+| Line | |
+| --- | --- |
+| `+<key> <number>` | the numbers of one key add up until the script takes them: a knob |
+| `=<key> <text>` | only the newest of a key counts: a fader |
+| `!<text>` | every single one counts: a button |
+
+Pages from elsewhere cannot use the API, except through MPC Gateway from its own address, and from the reader's own computer (`http://localhost`), for development.
+
+## Install, build and test
+
+The server is `/data/mpc-addins/oxie16/mpcweb` for now, the OXIE16 installer puts it there. A package of its own will use
+`/data/mpc-addins/mpcweb/`; `start` looks there first. It runs as root, like everything the MPC starts.
+
+```
+sh tools/mpcweb/build.sh          # build/web/mpcweb for this computer, with "arm64" for the MPC (docker)
+bash tests/test_web_server.sh     # with a real Lua and the page of OXIE16
+build/web/mpcweb -f -a <folder with app folders> -d /tmp/mpcweb        # try a page on a Linux computer
+```

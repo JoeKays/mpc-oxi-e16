@@ -2,8 +2,8 @@
 
 The clips of the MPC on a tablet, phone or computer. Open
 
-    http://<address of the MPC>:8616/#clips     only the clips
-    http://<address of the MPC>:8616/#both      clips on top, the mixer below
+    http://<address of the MPC>:8616/oxie16/#clips     only the clips
+    http://<address of the MPC>:8616/oxie16/#both      clips on top, the mixer below
 
 in a browser in the same network, or press `Clips` in the editor. `Clips`, `Both` and `Mixer` on top switch between the pages.
 It works without an E16 too. The mixer itself is described in [MIXER.md](MIXER.md).
@@ -104,6 +104,6 @@ launch, record arm or the metronome would jump back. So the library tells the MP
 - Submixes, returns and outputs have no clips here.
 - Not on this page: the time signature of a clip, the name of a row, and the settings of Copy Clip To Arrangement. The panel opens the windows
   of the MPC for the clip.
-- Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/log.html`) shows the versions, whether all files are
+- Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/oxie16/log.html`) shows the versions, whether all files are
   from the same package, and the messages. `Copy all` takes it along for a report.
-- There is no password. Everybody in the same network can launch and delete clips.
+- There is no password. Everybody in the same network can launch and delete clips. [How to lock it](EDITOR.md#who-can-open-the-page).

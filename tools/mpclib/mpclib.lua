@@ -6,8 +6,8 @@
 -- A key is made from a track's name (M.key), so a changed list of tracks never hits the wrong one. A status is a number: 1 = done,
 -- 0 = not in this MPC OS, -1 = wrong thread, -2 = no such thing (another track, clip or value), -3 see there.
 return (function()
-  local M = { INTERFACE = 1, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
-  local fn
+  local M = { INTERFACE = 2, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
     local ok, r = pcall(function() return { f(cmd, a or 0, b or 0, c or 0, d or 0) } end)
@@ -31,12 +31,53 @@ return (function()
       local ok, f = pcall(function() return package.loadlib(path, "mpclib_call") end)
       if ok and type(f) == "function" then
         local r = ask(f, 0)
-        if r and r[1] == 1 and r[2] == M.INTERFACE then fn, M.path, M.why = f, path, nil return true end
-        M.why = "mpclib.so has another version"
+        if r and r[1] == 1 and r[2] >= M.INTERFACE then
+          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "mpclib_file")), path, nil
+          return true
+        end
+        M.why = "mpclib.so has an older version"
       end
     end
     M.why = M.why or "mpclib.so is not installed"
     return false, M.why
+  end
+
+  -- ---------- files and programs (up to 64 KB, paths up to 299 bytes)
+  local function disk(op, path, s, a)
+    if type(file) ~= "function" then return nil end
+    local ok, r = pcall(function() return { file(op, path, s or "", a or 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+    return ok and #r == 21 and r or nil
+  end
+  -- -> text, signature; nil, signature = it still has the signature you know; nil, "none" = no such file; nil, "big"; nil = no library
+  function M.read(path, known)
+    local r = disk(1, path)
+    if not r then return nil end
+    if r[4] < 0 then return nil, r[5] == 1 and "big" or "none" end
+    local size, sig, t = r[4], r[4] .. ":" .. r[5], {}
+    if sig == known then return nil, sig end
+    for off = 0, size - 1, 128 do
+      if off > 0 then r = disk(1, path, "", off) end
+      if not r then return nil end
+      t[#t + 1] = string.pack("<" .. ("i8"):rep(16), table.unpack(r, 6, 21))
+    end
+    return table.concat(t):sub(1, size), sig
+  end
+  function M.write(path, s, folder)                        -- all or nothing -> true or false. folder: make its folder too
+    local r = disk(2, path, s, folder and 1 or 0)
+    return r ~= nil and r[4] == 1
+  end
+  function M.exists(path)
+    local r = disk(3, path)
+    return r ~= nil and r[4] == 1
+  end
+  function M.remove(path)
+    local r = disk(4, path)
+    return r ~= nil and r[4] == 1
+  end
+  -- A program as a process of its own; it has to detach itself at once -> what it returned, 1000 + errno, 2000 + signal, nil = no library
+  function M.start(program, ...)
+    local r = disk(5, program, table.concat({ ... }, "\n"))
+    return r and r[4]
   end
 
   -- ---------- tracks

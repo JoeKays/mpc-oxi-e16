@@ -161,7 +161,7 @@
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
       location.protocol === 'file:' ? '' : btn('Clips', () => { location.hash = 'clips'; }, { title: 'The clip matrix of the MPC, alone or with the mixer below' }),
       location.protocol === 'file:' ? '' : btn('Mixer', () => { location.hash = 'mixer'; }, { title: 'All channels of the MPC: faders, meters, pan and sends' }),
-      location.protocol === 'file:' ? '' : btn('Log', () => { window.open((Live.where() || '') + '/log.html', 'oxie16-log'); }, { title: 'Versions and messages of OXIE16 on the MPC' }),
+      location.protocol === 'file:' ? '' : btn('Log', () => { window.open((Live.where() ? Live.where() + '/oxie16/' : '') + 'log.html', 'oxie16-log'); }, { title: 'Versions and messages of OXIE16 on the MPC' }),
       btn('Undo', () => travel(undo, redo), { id: 'undo', disabled: !undo.length }), btn('Redo', () => travel(redo, undo), { id: 'redo', disabled: !redo.length }),
       h('span', { className: 'sp' }), file, btn('Open', () => file.click()),
       btn('Save', () => download(), { title: 'Save the mapping as a JSON file on this computer' }),

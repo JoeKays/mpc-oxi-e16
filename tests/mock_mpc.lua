@@ -292,8 +292,8 @@ function M.new(cfg)
     }
   end
   local timermock = {
-    Start = function(ms) m.timerms = ms return true end,
-    Stop = function() return true end,
+    Start = function(ms) m.timerms = ms m.stopped = nil return true end,
+    Stop = function() m.stopped = true return true end,
   }
 
   env.mpc = {
@@ -323,7 +323,15 @@ function M.new(cfg)
     currentSequence = { GetBPM = function() return 120 end },
   }
 
-  function m.loadscript(path)
+  local name = "OXIE16"
+  function m.loadscript(path, spare)                       -- spare: as scripts/spare-script.sh makes it, without a port
+    if spare then
+      local src, n = ("\n" .. H.readfile(path)):gsub('\nlocal NAME = "OXIE16"', '\nlocal NAME = "OXIE16Web"')
+      assert(n == 1); name = "OXIE16Web"
+      assert(load(src, "@" .. path, "t", env))()
+      env.OXIE16Web.timer = timermock
+      return
+    end
     H.loadscript(path, env)
     local S = env.OXIE16
   S.builtin = not cfg.default                            -- the code from before the mappings, unless a test wants the default one
@@ -332,9 +340,10 @@ function M.new(cfg)
     S.timer = timermock
   end
 
-  local function S() return env.OXIE16 end
+  local function S() return env[name] end
 
   function m.onload() S().OnLoad() end
+  function m.unplug() S().OnUnload() end                  -- what the MPC does when the port goes; onload() again when it is back
   function m.cc(ch, num, val) S().HandleMIDICC(ch, num, val) end
   function m.pair(ch, x)                       -- a 14-bit value pair, hi then lo
     m.cc(ch, 10, x >> 7)
@@ -363,7 +372,7 @@ function M.new(cfg)
   function m.ticks(n)
     for _ = 1, n do
       local before = #m.out
-      S().HandleTimer()
+      if not m.stopped then S().HandleTimer() end
       local d = #m.out - before
       if d > m.tickccmax then m.tickccmax = d end
     end
@@ -423,6 +432,53 @@ function M.new(cfg)
     return set
   end
   return m
+end
+
+-- mpclib.so for package.loadlib: M.lib({ read = function(path) -> text, write = function(path, text) -> ok, exists = ..., remove = ...,
+-- start = function(program) -> status, call = function(cmd, a, b, c, d) -> 5 integers })(path, symbol). Without call it is an MPC OS nobody knows.
+function M.lib(o)
+  local copy, sig
+  local function call(cmd, ...)
+    if cmd == 0 then return 1, 2, 0, 0, 0 end
+    if o.call then return o.call(cmd, ...) end
+    return 0, 2, 0, 0, 0
+  end
+  local function file(...)
+    local op, path, text, a = ...
+    assert(select("#", ...) == 21 and type(path) == "string" and type(text) == "string" and #text <= 65536)
+    local v = {}
+    for i = 1, 18 do v[i] = 0 end
+    if path == "/dev/shm/oxie16-script" and not o.beat then v[1] = op == 2 and 1 or -1 return op, path, text, table.unpack(v) end
+    if op == 1 then
+      if a == 0 then
+        copy, sig = o.read and o.read(path) or nil, 5381
+        for i = 1, copy and #copy or 0 do sig = (sig * 33 + copy:byte(i)) & 0xffffffff end
+      end
+      v[1], v[2] = copy and #copy or -1, sig
+      for i, x in ipairs({ string.unpack("<" .. ("i8"):rep(16), ((copy or ""):sub(a + 1, a + 128) .. ("\0"):rep(128)):sub(1, 128)) }) do if i < 17 then v[i + 2] = x end end
+    else
+      local f = o[({ "read", "write", "exists", "remove", "start" })[op]]
+      local r = f and f(path, text)
+      v[1] = math.type(r) or r and 1 or 0
+      if math.type(r) then v[1] = r end
+    end
+    return op, path, text, table.unpack(v)
+  end
+  return function(_, sym) return sym == "mpclib_call" and call or sym == "mpclib_file" and file or nil end
+end
+-- { op, id, x }, ... as the page sends them for the mixer
+function M.mixops(...)
+  local t = {}
+  for _, o in ipairs({ ... }) do t[#t + 1] = o[1] == 1 and string.format("=m1 %d %d\n", o[2], o[3]) or o[1] > 0 and string.format("=m%d.%d %d\n", o[1], o[2], o[3]) or nil end
+  return table.concat(t)
+end
+-- The web page: pic(text) gets every picture, want() -> the lines of what somebody did, or nil; watched = false: nobody looks
+function M.page(pic, want, o)
+  o = o or {}
+  o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("mpcweb$") ~= nil end
+  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/oxie16/live.json" and #text <= 32000); pic(text) return true end
+  o.read = function(path) if path == "/dev/shm/mpcweb/oxie16/do" then return want and want() end return path:find("track-template", 1, true) and "x" or nil end
+  return M.lib(o)
 end
 
 return M

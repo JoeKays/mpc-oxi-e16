@@ -12,7 +12,7 @@ mode menu (page after the last mode page).
 | 1 | Signed controller pair `OXIE16.lua` + `OXIE16.ini` | `/nvme/MPC Documents/Devices/OXIE16/` |
 | 2 | Sidekick panel add-in (mode sync foundation); **skipped if Sidekick is already installed**, its files and settings stay untouched | `/data/mpc-addins/sidekick/` (LD_PRELOAD drop-in) |
 | 3 | OXIE16 Meter add-in (VU rings, dBFS, clip flash) | `/data/mpc-addins/oxie16-meter/` (LD_PRELOAD drop-in) |
-| 4 | OXIE16 Mode Bridge add-in | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
+| 4 | The library `mpclib.so`, the web server `mpcweb` and its page | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
 | 5 | OXIE16 Meter VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/` |
 | 6 | Addin Restore patch (reboot persistence) | `/nvme/MPC Documents/Devices/Addin Restore/` |
 | 7 | `systemctl restart acvs` (once, at the end) | -- |
@@ -39,6 +39,8 @@ read-only root filesystem does not allow persistent systemd drop-ins.
 ## Build the package
 
     python scripts/build-meterinsert.py      # build the VST plugin
+    python tools/mpclib/build.py             # the library
+    sh tools/mpcweb/build.sh arm64           # the web server (WSL, docker)
     python tools/sign_script.py MPC-from-image build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini
     bash scripts/pack-launcher.sh            # assemble release/launcher/pkg/
 

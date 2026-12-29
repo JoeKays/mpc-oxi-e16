@@ -162,8 +162,8 @@ local dupSig = nil                                   -- the L17 corruption warni
 -- the libraries, copied in by tools/embed-libs.py: edit the source files, not this
 -- BEGIN tools/mpclib/mpclib.lua (do not edit here: tools/embed-libs.py)
 S.lib = (function()
-  local M = { INTERFACE = 1, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
-  local fn
+  local M = { INTERFACE = 2, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
     local ok, r = pcall(function() return { f(cmd, a or 0, b or 0, c or 0, d or 0) } end)
@@ -187,12 +187,53 @@ S.lib = (function()
       local ok, f = pcall(function() return package.loadlib(path, "mpclib_call") end)
       if ok and type(f) == "function" then
         local r = ask(f, 0)
-        if r and r[1] == 1 and r[2] == M.INTERFACE then fn, M.path, M.why = f, path, nil return true end
-        M.why = "mpclib.so has another version"
+        if r and r[1] == 1 and r[2] >= M.INTERFACE then
+          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "mpclib_file")), path, nil
+          return true
+        end
+        M.why = "mpclib.so has an older version"
       end
     end
     M.why = M.why or "mpclib.so is not installed"
     return false, M.why
+  end
+
+  -- ---------- files and programs (up to 64 KB, paths up to 299 bytes)
+  local function disk(op, path, s, a)
+    if type(file) ~= "function" then return nil end
+    local ok, r = pcall(function() return { file(op, path, s or "", a or 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
+    return ok and #r == 21 and r or nil
+  end
+  -- -> text, signature; nil, signature = it still has the signature you know; nil, "none" = no such file; nil, "big"; nil = no library
+  function M.read(path, known)
+    local r = disk(1, path)
+    if not r then return nil end
+    if r[4] < 0 then return nil, r[5] == 1 and "big" or "none" end
+    local size, sig, t = r[4], r[4] .. ":" .. r[5], {}
+    if sig == known then return nil, sig end
+    for off = 0, size - 1, 128 do
+      if off > 0 then r = disk(1, path, "", off) end
+      if not r then return nil end
+      t[#t + 1] = string.pack("<" .. ("i8"):rep(16), table.unpack(r, 6, 21))
+    end
+    return table.concat(t):sub(1, size), sig
+  end
+  function M.write(path, s, folder)                        -- all or nothing -> true or false. folder: make its folder too
+    local r = disk(2, path, s, folder and 1 or 0)
+    return r ~= nil and r[4] == 1
+  end
+  function M.exists(path)
+    local r = disk(3, path)
+    return r ~= nil and r[4] == 1
+  end
+  function M.remove(path)
+    local r = disk(4, path)
+    return r ~= nil and r[4] == 1
+  end
+  -- A program as a process of its own; it has to detach itself at once -> what it returned, 1000 + errno, 2000 + signal, nil = no library
+  function M.start(program, ...)
+    local r = disk(5, program, table.concat({ ... }, "\n"))
+    return r and r[4]
   end
 
   -- ---------- tracks
@@ -364,6 +405,42 @@ S.lib = (function()
   return M
 end)()
 -- END tools/mpclib/mpclib.lua
+-- BEGIN tools/mpcweb/mpcweb.lua (do not edit here: tools/embed-libs.py)
+S.host = (function()
+  return function(lib, id)
+    local W = { PROGRAMS = { "/data/mpc-addins/mpcweb/mpcweb", "/data/mpc-addins/oxie16/mpcweb" }, DIR = "/dev/shm/mpcweb/" .. id }
+    -- Starts the server, or finds it running. -> true or false, a text for the log. Not in OnLoad: the MPC waits a moment for it.
+    function W.start()
+      for _, p in ipairs(W.PROGRAMS) do
+        if lib.exists(p) then
+          local r = lib.start(p)
+          if r == 0 or r == 3 then return true, r == 0 and "server started, port 8616" or "server is running already, port 8616" end
+          return false, "server not started (" .. tostring(r) .. ")"
+        end
+      end
+      return false, "no server installed, everything else works without it"
+    end
+    function W.watched() return lib.exists(W.DIR .. "/watch") end                          -- is somebody looking at the page?
+    function W.send(json) return lib.write(W.DIR .. "/live.json", json, true) end          -- one line of JSON, at most 32000 bytes
+    -- What the page wants, in order: a list of { kind, key, value }.
+    --   "+", key, the sum of the numbers | "=", key, the newest text | "!", the text
+    function W.take()
+      local path, out = W.DIR .. "/do", {}
+      local s = lib.read(path)
+      if not s then return out end
+      lib.remove(path)                                     -- the server leaves the next one only when this is gone
+      for l in s:gmatch("[^\n]+") do
+        local kind, rest = l:sub(1, 1), l:sub(2)
+        local key, value = rest:match("^(%S+) (.*)$")
+        if kind == "!" then out[#out + 1] = { kind, rest }
+        elseif key then out[#out + 1] = { kind, key, kind == "+" and math.tointeger(tonumber(value)) or value } end
+      end
+      return out
+    end
+    return W
+  end
+end)()
+-- END tools/mpcweb/mpcweb.lua
 -- BEGIN src/mapping.lua (rules shared with the web editor)
 S.map = (function()
   local M = {}
@@ -937,10 +1014,9 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 -- mode. The Lua API can neither read nor switch the mode (Sidekick's device
 -- finding, ours too). S.link asks the MPC itself through the library
 -- (tools/mpclib). Only where that does not work (an MPC OS
--- the plugin does not know) the command travels as one line in the Sidekick
+-- the library does not know) the command travels as one line in the Sidekick
 -- add-in's shared folder: "<seq> qlink mode <n>" appended to
--- /dev/shm/mpc-sidekick/panel-cmd through oxie16bridge.so (tools/, a fork of
--- Sidekick's bridge.c, MIT, credited there). The add-in inside the MPC app
+-- /dev/shm/mpc-sidekick/panel-cmd (S.side). The add-in inside the MPC app
 -- reads the file and injects the panel MIDI itself; without it the append
 -- fails, we log once and the mode simply stays manual -- the mixer never
 -- breaks. Mode numbers are the add-in's overlay tiles (Sidekick
@@ -950,7 +1026,7 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 -- Track note first -- our side only states the target.
 local QMODE = { [11] = 4, [12] = 12, [15] = 5, [16] = 15 }
 local SYNC_DIR = "/dev/shm/mpc-sidekick"   -- the add-in's tmpfs folder (installed with Sidekick)
-local syncFn, syncMiss = nil, nil          -- the bridge append fn (loaded lazily), the last failure note
+local syncMiss = nil                       -- the last failure note
 do
   local K = { sel = -1, tries = 0, at = 0, ids = {} }      -- K.on = the MPC can be asked directly, K.off = it cannot, neither = not known yet
   S.link = K
@@ -1024,27 +1100,27 @@ do
 end
 function S.side(line)                                -- one line for the add-in, true = written
   if S.link.on then return line ~= nil and S.link.run(line) end
-  if not syncFn then
-    local ok, fn = pcall(function()
-      return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_cmd")
-    end)
-    syncFn = ok and type(fn) == "function" and fn or nil
+  if not S.lib.open() or not line then return false end
+  -- <seq> <line>, the add-in runs what is above the highest number it had; it looks at 32 lines
+  local path, t, seq = SYNC_DIR .. "/panel-cmd", {}, 0
+  for l in (S.lib.read(path) or ""):gmatch("[^\n]+") do
+    t[#t + 1] = l
+    seq = math.max(seq, math.tointeger(tonumber(l:match("^%d+"))) or 0)
   end
-  if not syncFn or not line then return false end
-  local ok, first = pcall(syncFn, SYNC_DIR, line)
-  return ok and first ~= nil
+  t[#t + 1] = seq + 1 .. " " .. line
+  return S.lib.write(path, table.concat(t, "\n", math.max(1, #t - 31)) .. "\n")
 end
 local function sendMode(m)
   S.side()
   S.link.pend = m                                          -- if it cannot be sent yet
-  if not syncFn and not S.link.on then
-    if syncMiss ~= "bridge" then syncMiss = "bridge"; log("mode sync: bridge not found (oxie16bridge.so), the mode stays manual") end
+  if not S.link.on and not S.lib.open() then
+    if syncMiss ~= "lib" then syncMiss = "lib"; log("mode sync: " .. S.lib.why .. ", the mode stays manual") end
     return
   end
   local ok = S.side("qlink mode " .. m)
   if ok then S.link.pend = nil end
   S.mp.qmode, S.mp.modeAt = m, tick
-  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, %s ok=%s)", tostring(m), cur, tick, S.link.on and "direct" or "bridge", tostring(ok)))
+  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, %s ok=%s)", tostring(m), cur, tick, S.link.on and "direct" or "Sidekick", tostring(ok)))
   if ok then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
   elseif syncMiss ~= "cmd" then
@@ -2734,7 +2810,7 @@ do
   local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
     cycleSend = true, gotoPage = true, recStems = true, recMaster = true, newTrack = true }
-  local PATH, QPATH, MARK = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json", 987654321
+  local PATH, QPATH = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json"
   local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
 
   local function yes(v) return v == true or v == 1 end
@@ -2952,14 +3028,20 @@ do
       mp.ign[k] = tick + 5                                 -- turns already on their way still mean the old value
     end
     if c.kind == "q" then cc(k, CCHYB, 1) return end       -- its content comes with the Q-Link sweep
-    if c.kind == "dark" then cc(k, CCSTYLE, 64) return end
+    -- The E16 takes a style only for the cell whose CC 10 came last. While that is the last cell it also takes what else comes on
+    -- channel 15 (LEARN, names, REC) for a part of the cell and drops it, so a CC 10 of the first cell ends it.
+    local function finish(style)
+      cc(k, CCSTYLE, style)
+      if k == 15 then cc(0, CCHI, 0) end
+    end
+    if c.kind == "dark" then cc(k, CCHI, 0) finish(64) return end
     sendVal(k, c.val)
     c.sentv = c.val
     sendName(k, c.label .. string.rep(" ", 4 - #c.label))
     cc(k, CCR0, ((c.colour >> 16) & 255) >> 1)
     cc(k, CCR0 + 1, ((c.colour >> 8) & 255) >> 1)
     cc(k, CCR0 + 2, (c.colour & 255) >> 1)
-    cc(k, CCSTYLE, c.style)
+    finish(c.style)
   end
   local function lineText()
     local t = tag()
@@ -3207,35 +3289,16 @@ do
   end
 
   -- ---------- the file
-  local function chunk(path, off)                          -- 128 bytes of a file: { path, size, hash, 16 numbers }
-    local ok, r = pcall(function() return { mp.fn(path, off, MARK, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) } end)
-    if ok and math.type(r[2]) == "integer" and math.type(r[3]) == "integer" and r[3] ~= MARK then return r end
-    return nil
-  end
-  function mp.missing(path)                                -- true only when that is certain; hash 1 = there, but too big to read
-    local r = mp.fn and chunk(path, 0)
-    return r and r[2] < 0 and r[3] ~= 1 or false
+  function mp.missing(path)                                -- true only when that is certain
+    return select(2, S.lib.read(path)) == "none"
   end
   local function read(path, known)                         -- -> text, signature | nil, signature ("none" = no file) | nil
-    if mp.fn == nil then
-      local ok, f = pcall(function()
-        return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_read")
-      end)
-      mp.fn = ok and type(f) == "function" and f or false
-      if not mp.fn then log("mapping: oxie16bridge.so has no oxie16_read, mapped pages are off") end
+    local ok, why = S.lib.open()
+    if not ok then
+      if not mp.said then mp.said = true log("mapping: " .. why .. ", mapped pages are off") end
+      return nil
     end
-    if not mp.fn then return nil end
-    local r = chunk(path, 0)
-    if not r then return nil end
-    if r[2] < 0 then return nil, "none" end
-    local size, sig, t = r[2], r[2] .. ":" .. r[3], {}
-    if sig == known then return nil, sig end
-    for off = 0, size - 1, 128 do
-      if off > 0 then r = chunk(path, off) end
-      if not r then return nil end
-      t[#t + 1] = string.pack("<" .. ("i8"):rep(16), table.unpack(r, 4, 19))
-    end
-    return table.concat(t):sub(1, size), sig
+    return S.lib.read(path, known)
   end
   mp.read = read
   local function int(x, a, b)
@@ -3546,28 +3609,19 @@ do
 end
 
 -- ---------------------------------------------------------------- LIVE VIEW
--- The picture of the E16 for the web editor. The web server (tools/web/oxie16web.c) is a program of its own; the
--- bridge starts it and hands it a small JSON text, only while somebody looks. Everything here comes from what this
+-- The picture of the E16 for the web editor, a small JSON text for the web server (tools/mpcweb, a program of its own; without it
+-- all the rest works the same), only while somebody looks. Everything here comes from what this
 -- script knows anyway, plus the 16 Q-Link names and texts, two per tick. W.hands is the way back: what somebody turns
 -- or presses in the live view goes through the same doors as the E16's own messages, then the E16 is told.
 do
   local W = { at = {}, qn = {}, qt = {}, ql = {}, qx = {}, mx = {}, k = 0 }           -- at[ch] = tick of the last turn
   S.web = W
   for k = 0, 15 do W.qn[k], W.mx[k] = "", 1 end
-  local DIR, PROG, SO = "/dev/shm/oxie16", "/data/mpc-addins/oxie16/oxie16web", "/data/mpc-addins/oxie16/oxie16bridge.so"
-  local function lib(name)
-    local ok, f = pcall(function() return package and package.loadlib and package.loadlib(SO, name) end)
-    return ok and type(f) == "function" and f or false
-  end
-  local function call(f, a, b, mark)                       -- the bridge answers in the third argument's place
-    local ok, r = pcall(function() return { f(a, b, mark) } end)
-    return ok and math.type(r[3]) == "integer" and r[3] or nil
-  end
+  local host = S.host(S.lib, "oxie16")
   function W.start()
-    local f = lib("oxie16_web")
-    local r = f and call(f, PROG, DIR, 987654321)
-    log("web: " .. (not f and "oxie16bridge.so has no web server start" or r == 0 and "server started, port 8616" or r == 3 and "server is running already, port 8616"
-      or "server not started (" .. tostring(r) .. ")"))
+    local ok, why = S.lib.open()
+    if ok then why = select(2, host.start()) end
+    log("web: " .. why)
   end
   local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
   local function str(s)
@@ -4656,10 +4710,10 @@ do
     t.due, t.at = 0, tick
     S.HandleMIDICC(k, CCLO, 1)                              -- the marks of a turn: the ring follows, the title shows it
   end
-  local function hands(b)
+  local function hands(turns, fine, acts)
     local beat = seen                                      -- this is no sign of life from the E16
     for k = 0, 15 do
-      local n, f = b[k + 1], b[k + 17]
+      local n, f = turns[k] or 0, fine[k] or 0
       if n ~= 0 or f ~= 0 then
         local c = pgd(cur).map and S.mp.st[k]
         if isQ(cur) or hyb[k] then
@@ -4673,26 +4727,40 @@ do
         end
       end
     end
-    for i = 33, 47, 2 do
-      local what, k = b[i], b[i + 1]
-      if what == 112 then S.HandleMIDICC(15, CCPRESS, k)
-      elseif what == 104 then S.HandleMIDICC(15, CCLPRESS, k)
-      elseif what == 103 then cc(0, 30, k - 1) end         -- the E16 opens the page and reports it
+    for _, a in ipairs(acts) do
+      if a[1] == "p" then S.HandleMIDICC(15, CCPRESS, a[2])
+      elseif a[1] == "h" then S.HandleMIDICC(15, CCLPRESS, a[2])
+      elseif a[2] > 0 then cc(0, 30, a[2] - 1) end         -- g: the E16 opens the page and reports it
     end
     seen, W.hot = beat, tick
   end
+  local function number(s, a, b)
+    local x = math.tointeger(tonumber(s))
+    return x and x >= a and x <= b and x or nil
+  end
+  -- What the page sends (web/live.js): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
+  -- "!g <page>", and for the mixer "=m<what>.<channel> <value>", "=m1 <channel> <value>"
   function W.hand()
-    if W.take == nil then W.take = lib("oxie16_take") end
-    if not W.take or S.learn.k then tw = {} return end     -- a touch from here would confuse LEARN
-    local ok, r = pcall(function() return { W.take(DIR, 987654321, 0, 0, 0, 0, 0, 0, 0, 0) } end)
-    if ok and r[2] == 1 and #r == 10 then
-      local b = string.pack("<" .. ("i8"):rep(8), table.unpack(r, 3, 10))
-      if connected then hands({ string.unpack(("i1"):rep(48), b) }) end
-      for i = 49, 61, 4 do                                 -- the mixer works without an E16 too
-        local op, id, x = string.unpack("<BBH", b, i)
-        if op ~= 0 then X.set(op, id, x) end
+    if S.learn.k then tw = {} return end                   -- a touch from here would confuse LEARN
+    local turns, fine, acts, mixed = {}, {}, {}, {}
+    for _, l in ipairs(host.take()) do
+      local kind, key, v = l[1], l[2], l[3]
+      if kind == "+" then
+        local w, k = key:match("^([tf])(%d+)$")
+        k = number(k, 0, 15)
+        if k and v then (w == "t" and turns or fine)[k] = math.max(-127, math.min(127, v)) end
+      elseif kind == "!" then
+        local w, k = key:match("^([phg]) (%d+)$")
+        k = number(k, 0, w == "g" and 16 or 15)
+        if k then acts[#acts + 1] = { w, k } end
+      else
+        local op, id, x = (key .. " " .. v):match("^m(%d+)[. ](%d+) (%d+)$")
+        op, id, x = number(op, 1, 40), number(id, 0, 155), number(x, 0, 16383)
+        if op and id and x then mixed[#mixed + 1] = { op, id, x } end
       end
     end
+    if connected and (next(turns) or next(fine) or acts[1]) then hands(turns, fine, acts) end
+    for _, m in ipairs(mixed) do X.set(m[1], m[2], m[3]) end   -- the mixer works without an E16 too
     if not connected then tw = {} return end
     if W.page ~= cur then W.page, tw = cur, {} end
     for k in pairs(tw) do if tw[k].due ~= 0 then twist(k) end end
@@ -4700,9 +4768,7 @@ do
   function W.tick()
     X.run()
     if tick == 150 then W.start() end
-    if W.fn == nil then W.fn = lib("oxie16_live") end
-    if not W.fn then return end
-    if tick % 25 == 3 then W.on = call(W.fn, DIR, "", 0) == 1 end
+    if tick % 25 == 3 then W.on = S.lib.open() and host.watched() end
     if not W.on then return end
     W.hand()
     local mix = X.on()
@@ -4724,7 +4790,7 @@ do
     end
     if tick % (tick - (W.hot or -1000) < 25 and 2 or mix and 3 or 5) ~= 0 then return end   -- quicker while somebody turns here; else ten pictures a second; "n" makes one a second a sign of life
     local s = W.json()
-    if s ~= W.sent and #s <= 32000 then W.sent = s; call(W.fn, DIR, s, 0) end
+    if s ~= W.sent and #s <= 32000 then W.sent = s; host.send(s) end
   end
 end
 
@@ -5596,7 +5662,7 @@ function S.OnLoad(...)
   end
   S.mp.use()
   S.mp.watch()
-  if S.timer then callm(S.timer, "Start", CFG.timerMs) end
+  if S.timer and not S.spare then callm(S.timer, "Start", CFG.timerMs) end
   -- one-time state probe: the units are decoded (01.12.) - GetLoopStart and
   -- GetEndOrLoop report pulses at 960 PPQ (1 bar 4/4 = 3840), SequenceStart and
   -- SequenceEnd return nil and were dropped, GetBPM matches the project
@@ -5619,4 +5685,63 @@ function S.OnUnload(...)
   if S.timer then callm(S.timer, "Stop") end
   bindNative(false)                                  -- never leave a binding behind
   for i = 0, 15 do hybOff(i) end
+end
+
+-- ---------------------------------------------------------------- THE SPARE
+-- The MPC loads this script when the port of the E16 appears and unloads it when that goes. So the installer puts a second one next to it,
+-- OXIE16Web, the same code (scripts/spare-script.sh) with an .ini without ports, which is always loaded. It does nothing while the
+-- first one lives. Without that one it runs everything, with no E16 connected: the web page works.
+do
+  local BEAT = "/dev/shm/oxie16-script"
+  local step, begin, stop, n, last, was = S.HandleTimer, S.OnLoad, S.OnUnload, 0, 0, nil
+  local midi, asleep, quiet, at = S.HandleMIDICC, false, 0, 0
+  S.spare = NAME ~= "OXIE16"
+  function S.HandleTimer()
+    n = n + 1
+    if not S.spare then
+      if n % 50 == 1 then pcall(S.lib.write, BEAT, tostring(n)) end
+      return step()
+    end
+    if n % 50 == 1 then
+      local ok, s = pcall(S.lib.read, BEAT)
+      if not (ok and S.lib.open()) then last = n             -- without the library there is no web page either
+      elseif s ~= was then was, last = s, n end
+    end
+    if n - last < 300 then
+      if S.active then S.active = false log("the script of the E16 runs, this one waits") end
+      return
+    end
+    if not S.active then
+      S.active = true
+      log("no E16 connected, this script runs the web page")
+      begin()
+    end
+    return step()
+  end
+  if S.spare then
+    function S.OnLoad() if S.timer then callm(S.timer, "Start", CFG.timerMs) end end
+    function S.OnUnload(...)
+      if S.active then return stop(...) end
+      if S.timer then callm(S.timer, "Stop") end
+    end
+  else
+    -- An E16 that is plugged in again: the script is still the same one with all its state, only its timer stands still (OnUnload).
+    local function wake()
+      asleep, quiet, connected = false, 0, false           -- the next heartbeat sends it everything again
+      if S.timer then callm(S.timer, "Start", CFG.timerMs) end
+      log("the E16 is plugged in again")
+    end
+    function S.OnLoad(...) if asleep then wake() else begin(...) end end
+    function S.OnUnload(...)
+      stop(...)
+      asleep = true
+    end
+    function S.HandleMIDICC(ch, num, value)
+      if ch == 15 and num == CCBEAT then                   -- it sends these, but the timer stands still: nobody called OnLoad
+        quiet, at = n == at and quiet + 1 or 0, n
+        if quiet >= 4 then wake() end
+      end
+      return midi(ch, num, value)
+    end
+  end
 end

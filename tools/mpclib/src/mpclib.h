@@ -62,7 +62,7 @@
 
 namespace mpclib {
 
-constexpr int64_t kInterface = 1;                       // goes up when a command changes its meaning
+constexpr int64_t kInterface = 2;                       // goes up with every new command. What is there never changes its meaning
 
 // A std::shared_ptr<void> as the MPC returns it (libstdc++: object, control block, its use count an int at +8). Written out here, so
 // the C++ library this file is built with does not matter. The last reference is never ours; if it were, the object is kept.
