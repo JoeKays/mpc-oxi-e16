@@ -169,10 +169,10 @@ quickstart for both paths. In short:
    shared installer scripts) to a temporary folder on the MPC and run
    `sh install.sh -y` there; it registers the .so in MPC's LD_PRELOAD
    and restarts MPC (save your project first).
-2. Copy the folder `mode-sync/oxie16/` of the release zip to a temporary
-   folder on the MPC too and run `sh install.sh -y` there. It has the
-   library `live-library.so` and the web server. For the layout editor and the mixer
-   copy the folders in `web/` of the zip to `/data/mpc-addins/`.
+2. Copy the folders `mode-sync/live-library/` and `mode-sync/live-web-server/` of the
+   release zip to a temporary folder on the MPC too and run `sh install.sh -y` in each.
+   For the layout editor and the mixer do the same with the folders in `web/` of the zip.
+   The web server is closed for the network then: [who can open the page](EDITOR.md#who-can-open-the-page).
 3. Deploy the current MPC script pair (build_sign flow, restart the
    script service); the banner tracks the internal scene/script
    version, not the release number.

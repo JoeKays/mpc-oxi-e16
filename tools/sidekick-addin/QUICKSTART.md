@@ -27,11 +27,13 @@ scp -r sidekick root@<mpc>:/tmp/oxie16-sidekick
 ssh root@<mpc> "cd /tmp/oxie16-sidekick && sh install.sh -y"
 ```
 
-### 2. The library and the web page
+### 2. The library and the web server
+
+The E16 needs only the library, the web server is for the pages of editor and mixer.
 
 ```sh
-scp -r oxie16 root@<mpc>:/tmp/oxie16-addin
-ssh root@<mpc> "cd /tmp/oxie16-addin && sh install.sh -y"
+scp -r live-library live-web-server root@<mpc>:/tmp/
+ssh root@<mpc> "sh /tmp/live-library/install.sh -y -n && sh /tmp/live-web-server/install.sh -y"
 ```
 
 ## Way B — entirely on the MPC, through the on-screen terminal
@@ -42,14 +44,15 @@ with the MPC online:
 
 ```sh
 mkdir /tmp/ms && cd /tmp/ms
-wget -O oxie16-v1.9.4.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v1.9.4/oxie16-v1.9.4.zip
-unzip oxie16-v1.9.4.zip
+wget -O oxie16-v2.0.0.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v2.0.0/oxie16-v2.0.0.zip
+unzip oxie16-v2.0.0.zip
 sha256sum -c SHA256SUMS.txt
 [ -f /data/mpc-addins/sidekick/panel.so ] || sh mode-sync/sidekick/install.sh -y
-sh mode-sync/oxie16/install.sh -y
+sh mode-sync/live-library/install.sh -y -n
+sh mode-sync/live-web-server/install.sh -y
 ```
 
-(For a later version replace the `1.9.4`s with the number of the
+(For a later version replace the `2.0.0`s with the number of the
 release you want; the asset name carries the same number. These
 commands run unchanged in the on-screen terminal and over SSH — the
 Live III has no curl, its wget and unzip do everything. Note: the

@@ -93,8 +93,8 @@ cannot provide. Both live in the repo as source and ship prebuilt in
 the release zip's `mode-sync/` folder.
 
 1. **The add-ins `live-library` and `live-web-server`** (`scripts/pack-addin.sh`): the library `live-library.so`
-   (`tools/live-library`), the web server and its page. Run `sh install.sh -y` in
-   its folder. Without it there are no mapped pages, no mode sync and no
+   (`tools/live-library`), and the web server. Run `sh install.sh -y` in
+   both folders. Without the library there are no mapped pages, no mode sync and no
    web page; the built-in pages work.
 2. **The vendored Sidekick panel add-in** (`tools/sidekick-addin/`:
    their `panel.c`, MIT, byte-exact; only `addin.manifest` is trimmed —

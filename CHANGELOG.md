@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v2.0.0
+
+*(Released 29.12.2026)*
 
 **Every part is a project of its own now:** mixer, layout editor, recorders, library and web server can be installed one by one and used without the others.
 [Which part does what](https://github.com/JoeKays/mpc-oxi-e16#the-parts)
@@ -48,6 +50,7 @@
 - **Fixed:** `LEARN` in the title of the E16 could come late when encoder 16 showed a channel or nothing.
 - New settings file `live-web-server.conf`: `bind=127.0.0.1` closes the page for the network. The page also works through
   [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway), which adds a password and HTTPS ([how](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/EDITOR.md#who-can-open-the-page)).
+- The zip for the Open MPC catalog, with the controller script only, is a second file of the release: `OXI-E16-for-MPC-2.0.0-mpc-aarch64.zip`.
 - An editor saved on a computer from an older version cannot connect to this one, use the one in the zip.
 
 ## v1.9.3

@@ -1,0 +1,48 @@
+name: addin
+# Builds the zip of addin/ for the OpenMPC catalog, checks it with the catalog's tools and attests where it was built. It goes into the release by hand,
+# next to oxie16-<tag>.zip, which needs the signed scripts and so cannot be made here.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, e.g. 0.3.1 (the one in the sources)
+        required: true
+      dry_run:
+        description: Only build, no attestation
+        type: boolean
+        default: true
+jobs:
+  addin:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+      MPC_VST: ${{ github.workspace }}/mpc-vst-plugins
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: repo }
+      - uses: actions/checkout@v4
+        with:
+          repository: open-mpc/mpc-vst-plugins
+          ref: e1a325dc3cf203a665fa4221dcd7e85c377dd138
+          path: mpc-vst-plugins
+      - uses: docker/setup-qemu-action@v3
+        with: { platforms: arm64 }
+      - name: Test
+        working-directory: repo
+        run: bash addin/test_starter.sh
+      - name: Build and package
+        working-directory: repo
+        run: sh addin/package.sh "$VERSION"
+      - uses: actions/attest-build-provenance@v2
+        if: ${{ !inputs.dry_run }}
+        with:
+          subject-path: repo/build/catalog/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oxi-e16-${{ inputs.version }}
+          path: repo/build/catalog/*.zip
