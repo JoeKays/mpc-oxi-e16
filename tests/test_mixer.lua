@@ -21,7 +21,7 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
   local pic, todo, sides
   local stem, busy, outs, armed = 0, 0, 0, {}
   local tpl, tpl2, ch, both
-  local blocks = 0
+  local blocks, mapping, assigned, free = 0, 0, {}, nil
   local opened, noWin, own = {}, nil, nil
   local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
@@ -79,10 +79,21 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
       for i = 1, #r[1] do local c = r[1]:byte(i); a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff end
       return #routes, r[2] | (r[3] and r[3] + 1 or 0) << 16 | (r[4] and r[4] + 1 or 0) << 24, a, b, 1
     end end
+    if sym == "oxie16_meter_vst" then return function(cmd, page)              -- page 0 starts a search or hands over its result, once
+      if page == 0 then
+        if mapping ~= 2 then mapping = mapping + 1 return -1, 0, 0, 0, 0 end
+        mapping = 0
+      end
+      if page > 0 then return 2, 7, 0, 0, 0 end
+      local a, b = 2166136261, 5381
+      for ch in ("Track 5"):gmatch(".") do a, b = ((a ~ ch:byte()) * 16777619) & 0xffffffff, (b * 33 + ch:byte()) & 0xffffffff end
+      return 2, 7, a, b, 1
+    end end
+    if sym == "oxie16_meter_assign" then return function(id, slot) assigned[#assigned + 1] = id .. ">" .. slot; free = nil return 1, id, slot end end
     if sym == "oxie16_meter_read" then return function(look)
       H.eq(look, both and 1 or 0, "only one script may take the peaks away"); looks = looks + 1
       blocks = blocks + 1
-      local v = { 0x4F584D31, 1, sides and 7 or 0, blocks, 1000000, sides and 4 or -1, sides or 0 }
+      local v = { 0x4F584D31, 1, sides and 7 or 0, blocks, 1000000, sides and not free and 4 or -1, sides or 0 }
       for i = 8, 242 do v[i] = (i - 3) % 5 == 3 and -1 or 0 end
       return table.unpack(v, 1, 242)
     end end
@@ -223,11 +234,11 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
       local function ins(id) for i, c in ipairs(pic.mix.ch) do if c[1] == id then return pic.mix.ins[i] end end end
       local function fx(id) local t = {}; for i, x in ipairs(ins(id)) do t[i] = x == 0 and "-" or (x < 0 and "!" or "") .. pic.mix.fx[math.abs(x)] end return table.concat(t, ",") end
       H.eq(#pic.mix.ins, #pic.mix.ch); H.eq(ins(0), 0, "inserts: not known")
-      fxs = { ["Track 1"] = { { "AIR Reverb", true }, false, { "", true }, { "OXIE16 Meter", false } }, ["Track 2"] = { { "A name that has 31 letters or so\195\164", true }, { "AIR Reverb", false } } }
-      run(400); H.eq(fx(0), "AIR Reverb,-,,!OXIE16 Meter", "the inserts"); H.eq(fx(1), "A name that has 31 letters or so,!AIR Reverb,-,-"); H.eq(#pic.mix.fx, 4, "each name once"); H.eq(ins(6), 0, "two of one name")
+      fxs = { ["Track 1"] = { { "AIR Reverb", true }, false, { "", true }, { "Track Rec", false } }, ["Track 2"] = { { "A name that has 31 letters or so\195\164", true }, { "AIR Reverb", false } } }
+      run(400); H.eq(fx(0), "AIR Reverb,-,,!Track Rec", "the inserts"); H.eq(fx(1), "A name that has 31 letters or so,!AIR Reverb,-,-"); H.eq(#pic.mix.fx, 4, "each name once"); H.eq(ins(6), 0, "two of one name")
       local set = {}
       E.tracks.SetInsertEnabled = function(n, slot, on) assert(type(n) == "string" and math.type(slot) == "integer" and type(on) == "boolean"); if n == "Track 3" then error("no") end fxs[n][slot + 1][2] = on; set[#set + 1] = n .. slot end
-      go(4, { 35, 0, 0 }); H.eq(table.concat(set), "Track 10"); H.eq(fx(0), "!AIR Reverb,-,,!OXIE16 Meter", "off, at once"); go(4, { 35, 0, 7 }); H.eq(fx(0), "!AIR Reverb,-,,OXIE16 Meter", "slot 4 on")
+      go(4, { 35, 0, 0 }); H.eq(table.concat(set), "Track 10"); H.eq(fx(0), "!AIR Reverb,-,,!Track Rec", "off, at once"); go(4, { 35, 0, 7 }); H.eq(fx(0), "!AIR Reverb,-,,Track Rec", "slot 4 on")
       go(8, { 35, 0, 16 }, { 35, 60, 1 }); H.eq(#set, 2, "nonsense does nothing"); go(8, { 35, 2, 1 }); H.eq(pic.mix.say[2], "The MPC could not switch insert 1 of Track 3.")
       local win, mode, cur = {}, E.engineMode.RequestModeChange, E.tracks.currentTrack.Index
       E.engineMode.RequestModeChange = function(n) win[#win + 1] = cur.value .. n end
@@ -284,6 +295,7 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
     sides = 1 << 48 | 1000000 << 24 | 100000
     m.tracks[4].Volume.value, m.tracks[4].Pan.value = 10 ^ (-6 / 40), 0.5
     go(90); H.eq(pic.mix.st, ("-"):rep(48), "a plugin without the switch: no button"); go(8, { 20, 4, 1 }); H.eq(#armed, 0)
+    if not both then free, sides = true, 7 << 48; go(400); H.eq(table.concat(assigned, " "), "7>4", "the insert is told its track, without the script of the E16") end
     sides = 7 << 48 | 1000000 << 24 | 100000; go(20); H.eq(pic.mix.st:sub(1, 6), "----1-", "armed for stems"); H.eq(#pic.mix.st, 48)
     go(8, { 20, 4, 0 }, { 20, 5, 0 }); H.eq(armed[1], 7, "the instance of that track"); H.eq(#armed, 1, "a track without the insert has none"); H.eq(stem, 0, "switched off")
     sides = 3 << 48 | 1000000 << 24 | 100000; go(20); H.eq(pic.mix.st:sub(5, 5), "0", "and the page shows it")

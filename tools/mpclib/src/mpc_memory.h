@@ -1,6 +1,6 @@
 // mpc_memory.h - reading the memory of the MPC software from inside it, and finding its objects by their class.
 // Everything foreign is read through vstPeek, a wrong address gives nothing instead of a crash. Linux only.
-// Used by mpclib (this folder) and by the OXIE16 Meter plugin (../../meterinsert). One copy per library: build with hidden visibility.
+// Used by mpclib (this folder) and by the Live Track Recorder plugin (../../../track-recorder). One copy per library: build with hidden visibility.
 #ifndef MPC_MEMORY_H
 #define MPC_MEMORY_H
 
@@ -248,12 +248,14 @@ inline void findObjects(std::vector<uint64_t>& tracks, std::vector<uint64_t>& in
     if (mem != MAP_FAILED) munmap(mem, kChunk);
 }
 
+// The pointer in the track itself comes first: the MPC's own script functions take it for every kind of track (Track + 0xc08). On audio
+// tracks the way over X can lead to another program, one without the inserts of the track.
 inline uint64_t programOf(uint64_t track)
 {
-    const uint64_t x = peek(track + kTrackX), owner = x ? peek(x + kXOwner) : 0;
-    if (owner && !(owner & 7) && isProgram(owner)) return owner;
     const uint64_t strip = peek(track + kTrackProgram);
-    return strip && !(strip & 7) && isProgram(strip) ? strip : 0;
+    if (strip && !(strip & 7) && isProgram(strip)) return strip;
+    const uint64_t x = peek(track + kTrackX), owner = x ? peek(x + kXOwner) : 0;
+    return owner && !(owner & 7) && isProgram(owner) ? owner : 0;
 }
 
 inline void hashes(const std::string& name, int64_t* vals)

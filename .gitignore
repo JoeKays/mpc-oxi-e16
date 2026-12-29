@@ -8,6 +8,8 @@
 # Build outputs — never committed: the signed artifacts reach users only
 # through the GitHub release upload, the salt never enters the repo
 build/
+build-host/
+build-aarch64/
 
 # Development artifacts (local paths)
 firmware/

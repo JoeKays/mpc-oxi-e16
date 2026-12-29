@@ -29,7 +29,7 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
   can do with a clip, a row or a track is in [the clip panel](#the-clip-panel). `+ Row` adds a row at the end.
 - **Tap the head of a track** to make it the active one and to show it in the panel. A red dot means record arm.
 - **Both:** drag the line between clips and mixer. When the mixer gets smaller, its parts go one after the other: the sends first,
-  then monitor and MIDI input, output, stem, pan, the number of the volume, the buttons; fader and meters stay. A double click on
+  then monitor and MIDI input, output, file recording, pan, the number of the volume, the buttons; fader and meters stay. A double click on
   the line makes it half and half. The browser remembers it.
 - **Tempo, launch quantization and metronome** are on top. Type a tempo, or use the arrow keys up and down in the field. `Q` is the
   `Quantization` of Launch Config: when a clip starts after the tap.

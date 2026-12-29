@@ -1,7 +1,7 @@
 #!/bin/sh
-# OXIE16 metering probe (M0') - run on the MPC OS shell (QEMU console or SSH).
+# Live Output Recorder probe (M0') - run on the MPC OS shell (QEMU console or SSH).
 # Read-only, changes nothing. Paste the output into the project chat.
-echo "=== OXIE16 metering probe (M0') ==="
+echo "=== Live Output Recorder probe (M0') ==="
 PID=$(pidof MPC 2>/dev/null || pidof acvs 2>/dev/null || pidof mpc 2>/dev/null)
 echo "app pid: $PID"
 echo "--- 1. does the app hold a PCM device? (KEY probe) ---"

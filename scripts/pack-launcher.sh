@@ -7,17 +7,17 @@
 #   pkg/OXIE16.lua + OXIE16.ini          signed controller pair
 #   pkg/WebMixer.lua + .ini, webmixer/     mixer and clips: signed script and page
 #   pkg/sidekick/                         Sidekick panel add-in
-#   pkg/metering/                         OXIE16 Meter ALSA add-in
+#   pkg/output-recorder/                         Live Output Recorder
 #   pkg/oxie16/                           library and web server (scripts/pack-addin.sh)
 #   pkg/e16layout/                        layout editor (scripts/pack-editor.sh)
-#   pkg/meter-insert/                     OXIE16 Meter VST2 insert plugin
+#   pkg/track-recorder/                     Live Track Recorder VST2 insert plugin
 #   pkg/addin-restore-patch.sh            reboot persistence patch
 #
 # Prerequisites:
-#   - build/trackmap/OXIE16.lua + .ini    (run: python scripts/build-meterinsert.py && tools/sign_script.py)
+#   - build/trackmap/OXIE16.lua + .ini    (run: python scripts/build-track-recorder.py && tools/sign_script.py)
 #   - tools/sidekick-addin/panel.so       (docker arm64 build)
-#   - tools/metering/build-aarch64/meter.so
-#   - tools/meterinsert/build/JoeKays - VST - OXIE16 Meter/
+#   - output-recorder/build-aarch64/live-output-recorder.so
+#   - track-recorder/build/JoeKays - VST - Track Rec/
 #   - tools/sidekick-addin/addin-restore-patch.sh
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -50,16 +50,16 @@ need tools/sidekick-addin/panel.so
 need tools/sidekick-addin/install.sh
 
 # --- metering ALSA add-in
-need tools/metering/build-aarch64/meter.so
-need tools/metering/install.sh
+need output-recorder/build-aarch64/live-output-recorder.so
+need output-recorder/install.sh
 
 # --- library and web server
 need build/web/mpcweb.arm64              # sh tools/mpcweb/build.sh arm64
 need tools/mpclib/build/mpclib.so        # python tools/mpclib/build.py
 
 # --- VST2 meter insert
-VSTDIR="tools/meterinsert/build/JoeKays - VST - OXIE16 Meter"
-need "$VSTDIR/VST/oxie16-meter-arm64.so"
+VSTDIR="track-recorder/build/JoeKays - VST - Track Rec"
+need "$VSTDIR/VST/live-track-recorder-arm64.so"
 
 # --- addin-restore
 need tools/sidekick-addin/addin-restore-patch.sh
@@ -82,22 +82,22 @@ cp tools/sidekick-addin/panel.so \
    "$PKG/sidekick/"
 
 # 3. metering ALSA add-in
-mkdir -p "$PKG/metering"
-cp tools/metering/build-aarch64/meter.so \
-   tools/metering/addin.manifest \
-   tools/metering/mpc-plugin.json \
-   tools/metering/install.sh \
-   tools/metering/uninstall.sh \
-   tools/metering/addin-lib.sh \
-   "$PKG/metering/"
+mkdir -p "$PKG/output-recorder"
+cp output-recorder/build-aarch64/live-output-recorder.so \
+   output-recorder/addin.manifest \
+   output-recorder/mpc-plugin.json \
+   output-recorder/install.sh \
+   output-recorder/uninstall.sh \
+   output-recorder/addin-lib.sh \
+   "$PKG/output-recorder/"
 
 # 4. library and web server, layout editor
 bash scripts/pack-addin.sh "$PKG/oxie16"
 bash scripts/pack-editor.sh "$PKG"
 
 # 5. VST2 meter insert plugin
-mkdir -p "$PKG/meter-insert"
-cp -r "$VSTDIR" "$PKG/meter-insert/"
+mkdir -p "$PKG/track-recorder"
+cp -r "$VSTDIR" "$PKG/track-recorder/"
 
 # 6. addin-restore patch
 cp tools/sidekick-addin/addin-restore-patch.sh "$PKG/"
@@ -110,7 +110,7 @@ bash scripts/stamp-build.sh "$PKG"
 echo "pack-launcher: pkg/ assembled at $PKG"
 echo "  controller pair:  $(sha256sum "$PKG/OXIE16.lua" | cut -c1-16)…"
 echo "  sidekick:         $(sha256sum "$PKG/sidekick/panel.so" | cut -c1-16)…"
-echo "  metering:         $(sha256sum "$PKG/metering/meter.so" | cut -c1-16)…"
+echo "  metering:         $(sha256sum "$PKG/output-recorder/live-output-recorder.so" | cut -c1-16)…"
 echo "  mpclib, mpcweb:   $(sha256sum "$PKG/oxie16/mpclib.so" | cut -c1-16) $(sha256sum "$PKG/oxie16/mpcweb" | cut -c1-16)"
-echo "  meter-insert:     $(sha256sum "$PKG/meter-insert/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so" | cut -c1-16)…"
+echo "  track-recorder:     $(sha256sum "$PKG/track-recorder/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so" | cut -c1-16)…"
 echo "  addin-restore:    present"

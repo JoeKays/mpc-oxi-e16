@@ -14,10 +14,10 @@
 #   mode-sync/                the optional prebuilt device pieces for the
 #                             Q-Link mode sync (v1.5.0): panel add-in
 #                             package + our bridge .so + a README quickstart
-#   metering/                 the optional prebuilt VU metering add-in
-#                             (v1.4.0): meter.so + installer pair + a README
+#   output-recorder/          the optional Live Output Recorder
+#                             (v1.4.0): live-output-recorder.so + installer pair + a README
 #                             quickstart
-#   meter-insert/             the optional prebuilt OXIE16 Meter VST2 insert
+#   track-recorder/             the optional prebuilt Live Track Recorder VST2 insert
 #                             (v1.5.0): per-track/submix/return VU + a README
 #                             quickstart
 #   OXIE16Setup/              the one-tap MPC 3.11 Launcher installer (v1.6.0,
@@ -81,31 +81,31 @@ if [ -f tools/sidekick-addin/panel.so ]; then
 else
   echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2
 fi
-# optional VU metering add-in (v1.4.0): prebuilt meter.so (local build
+# optional VU metering add-in (v1.4.0): prebuilt live-output-recorder.so (local build
 # artifact, gitignored like build/), so a user needs no docker. Same guard
 # pattern as the mode-sync folder: a tree without the .so packs the zip
 # without this folder, the maintainer's clobber upload completes it
-if [ -f tools/metering/build-aarch64/meter.so ]; then
-  mkdir -p "$rel/metering"
-  cp tools/metering/build-aarch64/meter.so tools/metering/addin.manifest \
-     tools/metering/mpc-plugin.json tools/metering/install.sh \
-     tools/metering/uninstall.sh tools/metering/addin-lib.sh "$rel/metering/"
-  cp tools/metering/QUICKSTART.md "$rel/metering/README.md"
+if [ -f output-recorder/build-aarch64/live-output-recorder.so ]; then
+  mkdir -p "$rel/output-recorder"
+  cp output-recorder/build-aarch64/live-output-recorder.so output-recorder/addin.manifest \
+     output-recorder/mpc-plugin.json output-recorder/install.sh \
+     output-recorder/uninstall.sh output-recorder/addin-lib.sh "$rel/output-recorder/"
+  cp output-recorder/QUICKSTART.md "$rel/output-recorder/README.md"
 else
-  echo "pack-release: no meter.so in tools/metering/build-aarch64 — packing without the metering folder (optional)" >&2
+  echo "pack-release: no live-output-recorder.so in output-recorder/build-aarch64 — packing without the metering folder (optional)" >&2
 fi
-# optional per-track VU meter INSERT (v1.5.0): the prebuilt OXIE16 Meter
-# VST2 plugin. A local build artifact under tools/meterinsert/build
+# optional per-track VU meter INSERT (v1.5.0): the prebuilt Live Track Recorder
+# VST2 plugin. A local build artifact under track-recorder/build
 # (gitignored like build/), so a user needs no SDK and no docker. Same
 # guard pattern as the folders above: a tree without the built plugin
 # packs the zip without this folder, the maintainer's clobber upload
 # completes it
-if [ -f "tools/meterinsert/build/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so" ]; then
-  mkdir -p "$rel/meter-insert"
-  cp -r "tools/meterinsert/build/JoeKays - VST - OXIE16 Meter" "$rel/meter-insert/"
-  cp tools/meterinsert/QUICKSTART.md "$rel/meter-insert/README.md"
+if [ -f "track-recorder/build/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so" ]; then
+  mkdir -p "$rel/track-recorder"
+  cp -r "track-recorder/build/JoeKays - VST - Track Rec" "$rel/track-recorder/"
+  cp track-recorder/QUICKSTART.md "$rel/track-recorder/README.md"
 else
-  echo "pack-release: no built OXIE16 Meter in tools/meterinsert/build — packing without the meter-insert folder (optional)" >&2
+  echo "pack-release: no built Live Track Recorder in track-recorder/build — packing without the track-recorder folder (optional)" >&2
 fi
 # the one-tap MPC 3.11 Launcher installer (v1.6.0): always re-assembled from
 # the same artifacts as the folders above, so it can never ship a stale pair.
@@ -135,8 +135,8 @@ awk -v t="## ${tag}" '
 ' CHANGELOG.md > "$rel/docs/RELEASE_NOTES.md"
 # sums last, written from the archive root, so they cover every packed
 # file — the pair in the complete zip, RELEASE_NOTES.md included — but
-# never themselves. NUL-delimited end to end: the v1.5.0 meter-insert
-# folder is "JoeKays - VST - OXIE16 Meter" and plain xargs splits its
+# never themselves. NUL-delimited end to end: the v1.5.0 track-recorder
+# folder is "JoeKays - VST - Track Rec" and plain xargs splits its
 # paths at every space (the v1.5.0 first-run lesson)
 ( cd "$rel" && find . -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt )
 # PRIVACY GATE (the v1.0.1 lesson: personal references shipped inside the

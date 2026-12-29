@@ -5,7 +5,7 @@ Lua API of the MPC has no function for any of them. This page has the results, t
 firmware update.
 
 - Code: [`tools/mpclib`](../tools/mpclib/README.md), the library for scripts. "The library" below is `src/mpclib.h` in there, a cmd is
-  one of its commands. The OXIE16 Meter plugin has only the search for its own track left (`tools/meterinsert/src/oxie16_trackmap.h`),
+  one of its commands. The Live Track Recorder plugin has only the search for its own track left (`track-recorder/src/oxie16_trackmap.h`),
   `X.outs` and `X.output` in `mixer/WebMixer.lua`, `output` and `input` in `mixer/web/mixer.js`
 - Tool: [`tools/re/mpcre.py`](../tools/re/mpcre.py), looks things up in the MPC program
 - Addresses are those of the program of MPC 3.10.0.49 (arm64, stripped, position independent). They only help to find the
@@ -32,8 +32,8 @@ The names of the functions are ours, the program has no symbols. The class names
 
 ```
 5Track (a secondary base)   +0x058  name (juce::String)
-                            +0x178  X*            normal tracks;  X + 0xa0 = Program*
-                            +0x3f0  Program*      submixes and returns
+                            +0x3f0  Program*      every track (Track + 0xc08), the one the script functions of the MPC use
+                            +0x178  X*            X + 0xa0 = Program* too; on audio tracks it can be another one, without the inserts
 Program                     +0x610  output route, the copy for the screen
                             +0x770  object with the number of output pairs at +0x1c
                             +0xa30  Inserts*
@@ -447,3 +447,9 @@ The tests use stand-ins with the same class names and offsets: `tools/mpclib/tes
 ## Not done
 
 - **Insert effects:** loading and removing them.
+
+## The buttons of the MPC
+
+The MPC reads its own panel with `snd_rawmidi_read` from the ALSA port `... Private`: buttons are notes on channel 1, velocity 0 = let go, pads
+notes on channel 10. The lights go the other way as control changes on channel 1, number = the button. An add-in in `LD_PRELOAD` can sit between, `output-recorder/oxie16_button.h` does.
+On the Live III Shift is `0x31` and Rec to Arrange `0x20`; on the XL `0x20` opens the arrangement and Rec to Arrange is `0x2F` (from the table of MPC Remap Control, not tried).

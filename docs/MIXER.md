@@ -1,10 +1,10 @@
-# The mixer
+# The Live Mixer
 
 All channels of the MPC on a tablet, phone or computer: tracks, submixes, returns and outputs. Open
 
     http://<address of the MPC>:8616/webmixer/
 
-in a browser in the same network, or press `Mixer` in the editor. Mixer and clips are a script and a page of their own, they need no
+in a browser in the same network, or press `Mixer` in the editor. The Live Mixer is a script and a page of its own, with mixer and clips. It needs no
 E16. If you have one, both work side by side and show the same. `Editor` on top leads back to the editor.
 
 The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
@@ -16,10 +16,10 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Pan:** drag sideways, a double tap centers.
 - **Record, Overdub, Stop, Play, Play Start** are in the bar on top. Play is green while the MPC plays, Record and
   Overdub are red while they are on and blink until the MPC plays.
-- **Stems** and **Master** in the same bar start and stop the two recorders and show how long they run. Stems writes one FLAC
-  file per channel, Master one per output pair. They do not start the MPC, press Play too. The files are in
+- **Tracks** and **Outputs** in the same bar start and stop the [Live Track Recorder](../track-recorder/README.md) and the
+  [Live Output Recorder](../output-recorder/README.md) and show how long they run. Tracks writes one FLAC file per channel, Outputs one per output pair. They do not start the MPC, press Play too. **Shift + Rec to Arrange** on the MPC does the same as Outputs. The files are in
   `MPC Documents/Recordings`.
-- **+ Track:** set up a track the way you like it, for example with its output on a submix and the OXIE16 Meter on insert 4,
+- **+ Track:** set up a track the way you like it, for example with its output on a submix and `Track Rec` on insert 4,
   select it and choose `Save the selected track as template`. From then on the same menu makes new tracks from it, with
   output, inserts and sound, without clips. There is one template for each kind of track. Your other tracks stay as they are.
   An encoder of the E16 can do it too: choose `New track from template` for press or hold in the editor.
@@ -43,9 +43,9 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Tap the head of a track** to make it the active track on the MPC.
 - **Follow:** the page scrolls to the track that is selected on the MPC.
 - **Automation:** every tap goes one further: Off, Read, Write.
-- **Stem** (channels with the OXIE16 Meter insert): red text means this channel is recorded by the stem recorder, which writes
-  one FLAC file per channel. New inserts are on. The button is solid red and locked while stems record. On the MPC it is the
-  switch `Arm Track` on the page of the plugin, saved with the project. `Record Stems` next to it starts and stops the recorder
+- **Live** (channels with the insert `Track Rec`): red text means this channel is recorded by it, which writes
+  one FLAC file per channel. New inserts are on. The button is solid red and locked while it records. On the MPC it is the
+  switch `Arm Track` on the page of the plugin, saved with the project. `Record Tracks` next to it starts and stops the recorder
   for all armed channels, no matter in which insert you press it.
 - **Audio in** (audio tracks): the input the track records from, by list or with `-` and `+`: first the stereo pairs, then
   the single channels, `none` are those your MPC does not have. It works like the output, on the MPC Live III (and the
@@ -66,18 +66,18 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 | `WebMixer.lua`, `WebMixer.ini`, in `mixer/` in the zip | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
 | the page, `web/webmixer/` in the zip | `/data/mpc-addins/webmixer/` | the address does not open |
 | [library](../tools/mpclib/README.md) and [web server](../tools/mpcweb/README.md) | `/data/mpc-addins/oxie16/` | the address does not open |
-| OXIE16 Meter add-in | `/data/mpc-addins/oxie16-meter/` | no `Master` button, no meters of the outputs |
-| OXIE16 Meter insert | `/nvme/VST2 Plugins/` | no `Stems` button |
+| Live Output Recorder | `/data/mpc-addins/live-output-recorder/` | no `Outputs` button, no meters of the outputs |
+| Live Track Recorder, the insert `Track Rec` | `/nvme/VST2 Plugins/` | no `Tracks` button |
 
 The templates of `+ Track` are in `MPC Documents/Devices/WebMixer/`, their samples in the folder `track-template_[TrackData]` there. The installer copies those from the folder of OXIE16, where they
 were up to v1.9.3.
 
 ## Good to know
 
-- The OXIE16 Meter insert is only needed on channels you want to record with **Stems**, on insert slot 4. If a firmware is different and the
+- The insert `Track Rec` is only needed on channels you want to record with **Tracks**, on insert slot 4. If a firmware is different and the
   meters of the MPC cannot be read, a channel with the insert still has its meter from there.
 - Two channels of the same name have no meter, rename one of them.
-- The outputs need the meter add-in.
+- The meters of the outputs need the Live Output Recorder.
 - While a window is open on the MPC, the mixer waits until it is closed. Only the window of a single effect does not stop it.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.

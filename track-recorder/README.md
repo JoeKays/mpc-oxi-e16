@@ -1,4 +1,15 @@
-# OXIE16 Meter (VST2 insert, per-track VU for the E16 mixer)
+# Live Track Recorder (VST2 insert)
+
+On the MPC the insert is called `Track Rec`, that fits on a slot. Records your tracks while the MPC plays, one FLAC file (24 bit) per track, all starting in the same moment. It works on tracks, submixes
+and returns, before the fader. The files are in `MPC Documents/Recordings`. This has nothing to do with the stem separation of the MPC.
+
+Its page says how many inserts there are and how many will record (`5/6 tracks armed`; an insert that is switched off or on a
+channel the MPC does not run does not count). Two switches: **Arm Track** (on for new inserts) and **Record Tracks**, which starts and stops all armed ones. The start needs one
+of the two scripts for now: the [Live Mixer](../docs/MIXER.md), which has buttons for it too, or OXIE16 with an E16.
+
+Up to v1.9.3 it was called OXIE16 Meter. The ID is the same, so projects should find it under the new name.
+
+## The meter in it
 
 A pass-through peak-meter insert effect, built on the official
 [MPC Plugin SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk)
@@ -8,7 +19,7 @@ slot. Every instance registers its peaks in a shared registry inside the plugin
 library,
 and the MPC-side device script (`src/OXIE16.lua` in the main repo) reads them
 once per tick via `package.loadlib` — the same in-process route as
-`tools/metering/meter.so`. No filesystem, no MIDI, no state on disk.
+`output-recorder/live-output-recorder.so`. No filesystem, no MIDI, no state on disk.
 
 Provenance: written from scratch; no code from mpc-recorder/Tributary
 (GPL-3.0-only) was read or used. The Lua bridge contract is this project's
@@ -18,12 +29,12 @@ own, device-proven in-place integer-slot pattern.
 
 One command from the mixer repo root (PowerShell or WSL), no cd needed:
 
-    python scripts/build-meterinsert.py
+    python scripts/build-track-recorder.py
 
-The wrapper (`scripts/build-meterinsert.py`) locates the SDK checkout
+The wrapper (`scripts/build-track-recorder.py`) locates the SDK checkout
 (sibling folder `../mpc-plugin-builder-sdk`, override with `--sdk PATH` or
 `MPC_PLUGIN_SDK`), verifies/patches the SDK export map, runs the SDK build
-with `tools/meterinsert` as the project and prints the output folder.
+with `track-recorder` as the project and prints the output folder.
 Extra SDK args go after `--`, e.g. `-- --target arm64` or `-- --verbose`.
 The zig toolchain is fetched automatically on first use (needs network once).
 
@@ -48,7 +59,7 @@ with `return 0` the Lua caller receives an empty result set, even though the
 slots were written (the 12.12.2026 "mi probe: read bad" lesson — meter.c's
 proven `out_nums(...) ? 16 : 0`):
 
-    local rd = package.loadlib("<plugin folder>/VST/oxie16-meter-arm64.so", "oxie16_meter_read")
+    local rd = package.loadlib("<plugin folder>/VST/live-track-recorder-arm64.so", "oxie16_meter_read")
     -- 82 int slots: [1]=magic 0x4F584D31, [2]=instance count, then per
     -- instance (16 max): id, blocks, peak x1e6 (max since last read),
     -- assigned track slot (-1 unknown), reserved.
@@ -95,7 +106,7 @@ submix and return names and stores the slot with
 No MPC Lua API needed at all: select the preset **"Meter N"** on the
 instance inserted in track N. The plugin polls its program index every
 block and writes `slot = N-1` into the registry row itself — the `s` field
-of `oxie16_meter_read` then carries the track index. Program 0 ("OXIE16 Meter", the neutral default)
+of `oxie16_meter_read` then carries the track index. Program 0 ("Track Rec", the neutral default)
 never writes the slot. The program index also rides in the plugin chunk
 (`saveExtraState`), so the marker survives a project reload even if the
 host does not re-send `effSetProgram`.
@@ -111,7 +122,7 @@ The mixer script's TRACK METER block does all of this:
   host has it on. Name and layout changes trigger a refresh, so moves and
   renames update the mapping without touching the project.
 * VOL B cells 0-11 show submix/return inserts (slots 16-27); the output pairs
-  on cells 12-15 keep their existing master meter.so values.
+  on cells 12-15 keep their existing master live-output-recorder.so values.
 * Page-switch ghost clear: CC 9 values live page-independently in the E16, so
   the script zeroes them on switches involving a VOL page and lets the active
   meter re-drive its cells.
@@ -120,9 +131,9 @@ The mixer script's TRACK METER block does all of this:
 
 ## Install
 
-Copy the built folder `JoeKays - VST - OXIE16 Meter` to the `VST2 Plugins`
+Copy the built folder `JoeKays - VST - Track Rec` to the `VST2 Plugins`
 folder on a drive, MPC: Preferences > Enhancements > Enable Enhancements +
-External Plugin Support (already on in this setup). Insert "OXIE16 Meter" on
+External Plugin Support (already on in this setup). Insert "Track Rec" on
 the tracks you want metered. The mixer works unchanged without it; metered
 tracks show VU rings on VOL A.
 

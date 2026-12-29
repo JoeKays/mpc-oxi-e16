@@ -1,4 +1,18 @@
-# oxie16-meter
+# Live Output Recorder (add-in)
+
+Records the outputs 1/2, 3/4, 5/6 and 7/8 while the MPC plays, one FLAC file per pair, after the faders. The files are in
+`MPC Documents/Recordings`. Up to v1.9.3 it was called OXIE16 Meter.
+
+**Hold Shift and press Rec to Arrange** to start, the same again to stop. It needs nothing else, no page and no controller. It does not start
+the MPC, press Play too. While it records the light of the button blinks, bright while Rec to Arrange is on and dimmed while it is off; if it cannot start, the light flickers for a second. Without
+Shift the button does what it always did. `Outputs` in the [Live Mixer](../docs/MIXER.md) and the E16 start and stop the same recording and
+show how long it runs.
+
+- The button is known on the MPC Live III, and on the XL, where nobody has tried it yet. For another model or another button, write its note number, for example `0x20`,
+  into the file `/data/mpc-addins/live-output-recorder/button` and restart the MPC. `off` in that file leaves all buttons alone.
+- The function Shift + Rec to Arrange may have on the MPC itself, or in a remap plugin, is not reached while the recorder has it.
+
+## The meter in it
 
 A read-only master-audio metering tap for MPC Gen2 (Live III / One+ / XL), built as
 an [open-mpc](https://github.com/open-mpc) style LD_PRELOAD add-in. It measures the
@@ -21,8 +35,8 @@ arguments come back through their own slots, the proven `tools/mpclib`
 pattern; wrap the loadlib in `pcall`):
 
 ```lua
-local get = package.loadlib("/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getLevels")
-local info = package.loadlib("/data/mpc-addins/oxie16-meter/meter.so", "oxie16_meter_info")
+local get = package.loadlib("/data/mpc-addins/live-output-recorder/live-output-recorder.so", "oxie16_getLevels")
+local info = package.loadlib("/data/mpc-addins/live-output-recorder/live-output-recorder.so", "oxie16_meter_info")
 
 local pl, pr, rl, rr, blocks = get(0, 0, 0, 0, 0)   -- floats; 0 int literals are fine too
 local ch, fmt, rate, iblocks = info(0, 0, 0, 0)
@@ -36,7 +50,7 @@ version.
 Since v1.6.0 the mixer script uses the pair export instead:
 
 ```lua
-local getpairs = package.loadlib("/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getPairs")
+local getpairs = package.loadlib("/data/mpc-addins/live-output-recorder/live-output-recorder.so", "oxie16_getPairs")
 local t = { getpairs(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) }   -- 16 int slots
 -- t[1]..t[15] = pairs 0..14, t[16] = blocks
 ```
@@ -48,13 +62,13 @@ running block counter (freshness check / stall detection). Peak/RMS of the
 main pair stay available through `oxie16_getLevels`.
 
 Coexists with other add-ins (sidekick wraps `read/write/poll/ppoll/epoll_ctl`;
-this wraps `ioctl`; the shared open and close chain through `RTLD_NEXT`).
+this wraps `ioctl` and, for the button, `snd_rawmidi_open/close/read/write`; all of it goes on through `RTLD_NEXT`).
 
 ## Build (WSL)
 
 ```sh
-make host-test   # x86_64 self-test: must print SELF-TEST PASSED
-make aarch64     # -> build-aarch64/meter.so (docker gcc:14-bookworm arm64 image)
+make host-test   # x86_64 tests: must print SELF-TEST PASSED and BUTTON TEST PASSED
+make aarch64     # -> build-aarch64/live-output-recorder.so (docker gcc:14-bookworm arm64 image)
 ```
 
 ## Install (device, as root)
@@ -66,10 +80,10 @@ sh install.sh
 ```
 
 `install.sh`/`addin-lib.sh` are the generic upstream installer (identical in
-every add-in release): it copies the files to `/data/mpc-addins/oxie16-meter/`,
-adds `meter.so` to the MPC service's `LD_PRELOAD` (extended, never replaced:
+every add-in release): it copies the files to `/data/mpc-addins/live-output-recorder/`,
+adds `live-output-recorder.so` to the MPC service's `LD_PRELOAD` (extended, never replaced:
 other add-ins stay), restarts MPC and verifies the library loaded. Remove with
-`sh /data/mpc-addins/oxie16-meter/uninstall.sh`.
+`sh /data/mpc-addins/live-output-recorder/uninstall.sh`.
 
 ## Probe (before installing anything)
 

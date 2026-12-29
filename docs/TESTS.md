@@ -261,8 +261,8 @@ v1.4.3; the repo file is the single source of truth now.
 3. OLED contrast, the physical left/right orientation of the PAN ring,
    encoder detent feel.
 4. USB re-enumeration, the 20 ms tick actually firing, flash and sign.
-5. The VU metering, both taps: `meter.so` (the output pairs) and the
-   OXIE16 Meter insert registry. The mock has no `package.loadlib`, so
+5. The VU metering, both taps: `live-output-recorder.so` (the output pairs) and the
+   Live Track Recorder insert registry. The mock has no `package.loadlib`, so
    the offline harness always sees the registry as unavailable and the
    whole CC 9 / clip-bitmap path stays dark in tests; both taps are
    field-proven on the device (the insert mapping, verdicts and VU

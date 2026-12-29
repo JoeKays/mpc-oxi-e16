@@ -35,7 +35,7 @@ p{margin:4px 0}
 #mx-go{display:flex;gap:6px;flex:none}
 #mx-go button{width:46px;padding:0;display:grid;place-items:center}
 #mixer #mx-go button.on{background:#2fb457;color:#000}
-#mixer #mx-go .rec{width:64px;font-variant-numeric:tabular-nums}
+#mixer #mx-go .rec{width:78px;font-variant-numeric:tabular-nums}
 #mixer #mx-go .rec[hidden]{display:none}
 #mixer #mx-go [data-go="3"],#mixer #mx-go [data-go="4"],#mixer #mx-go .rec{color:#ff5a73}
 #mixer #mx-go [data-go="3"].on,#mixer #mx-go [data-go="4"].on,#mixer #mx-go .rec.on{background:#e5173f;color:#fff}
@@ -171,10 +171,14 @@ p{margin:4px 0}
 #mixer #cl-quant:disabled{opacity:.45}
 #mixer #cl-met{width:46px;padding:0;display:grid;place-items:center}
 .v-clips #mx-go,.v-both #mx-go{margin-left:auto}
-@media(max-width:1200px){#mx-groups{display:none}#mixer #mx-jump{display:block}#mixer .v-clips #mx-jump{display:none}#mx-go{margin-left:auto}
+@media(max-width:1250px){#mx-groups{display:none}#mixer #mx-jump{display:block}#mixer .v-clips #mx-jump{display:none}#mx-go{margin-left:auto}
   #mixer :is(#cl-config,#mx-follow,#mx-exit){width:46px;padding:0;display:grid;place-items:center}#mixer :is(#cl-config,#mx-follow,#mx-exit) svg{display:block}#mixer :is(#cl-config,#mx-follow,#mx-exit) span{display:none}}
-@media(max-width:1100px){#mx-go button{width:40px}#mixer #mx-go .rec{width:56px;padding:0}}
+@media(max-width:1250px){#mixer #mx-go .rec{width:62px;padding:0;font-size:12px}}
+@media(max-width:1100px){#mx-go button{width:40px}}
+@media(max-width:1130px){.v-both #mx-top{flex-wrap:wrap}.v-both #mx-exit{margin-left:auto}.v-both #mx-go{order:3;flex:1 0 100%}.v-both #mx-go button{flex:1}}
+@media(max-width:1040px){.v-clips #mx-top{flex-wrap:wrap}.v-clips #mx-exit{margin-left:auto}.v-clips #mx-go{order:3;flex:1 0 100%}.v-clips #mx-go button{flex:1}}
 @media(max-width:1010px){#mx-top{flex-wrap:wrap}#mx-exit{margin-left:auto}#mx-go{order:3;flex:1 0 100%}#mx-go button{flex:1}}
+@media(max-width:480px){#mx-go{gap:4px}#mixer #mx-go .rec{min-width:0;flex:1.5}}
 @media(max-width:480px){:is(.v-clips,.v-both) :is(#cl-bar,#mx-follow,#mx-add){order:1}#mixer #cl-bpm{width:66px}#mixer #cl-quant{width:70px}#mixer :is(#cl-met,#cl-info,#cl-config,#mx-follow){width:38px}}
 #cl-grid{gap:2px;width:max-content;min-width:100%;align-items:flex-start}
 /* room for the panel at the end, a real element: Firefox forgets a padding here */

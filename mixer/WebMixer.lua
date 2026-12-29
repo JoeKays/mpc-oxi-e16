@@ -573,16 +573,16 @@ local function checkB()                                    -- another project ma
 end
 
 -- ---------------------------------------------------------------- RECORDERS AND METER INSERTS
--- Both recorders are extras of their own: the outputs (tools/metering, an add-in) and the stems (tools/meterinsert, a VST2 insert).
+-- Both recorders are extras of their own: the outputs (output-recorder/, an add-in) and the tracks (track-recorder/, a VST2 insert). "stem" in this file is the track recorder.
 -- Without them their buttons stay away. The inserts know their peak and whether they are armed, but not on which track they sit; the
 -- track is found by its name and told to the insert. OXIE16.lua does the same for the E16, and reading takes the peak away, so only one
 -- script may do it: as long as OXIE16 gives its sign of life, this one only looks.
-local I = { level = {}, stem = {}, blocks = {}, clip = {}, last = -1e9 }   -- level[id] = { left, right }, stem[id] = { instance, armed 0/1 }, clip[id] = tick of the last overload
+local I = { level = {}, stem = {}, blocks = {}, lost = {}, clip = {}, last = -1e9 }   -- level[id] = { left, right }, stem[id] = { instance, armed 0/1 }, clip[id] = tick of the last overload
 S.ins = I
 do
   local MARK, BEAT = 123456789, "/dev/shm/oxie16-script"       -- MARK comes back when a function refuses the call
-  local METER = "/data/mpc-addins/oxie16-meter/meter.so"
-  local VST = " Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so"
+  local METER = "/data/mpc-addins/live-output-recorder/live-output-recorder.so"
+  local VST = " Plugins/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so"
   local PATHS = { "/nvme/VST2" .. VST, "/media/sda1/VST2" .. VST }
   local CLIP = 0.999                                           -- as clipAt in OXIE16.lua: 0 dBFS
   local NONE = {}
@@ -610,7 +610,7 @@ do
     end
     function R.toggle()
       local st = poll()
-      if not st then R.failed(what == "stems" and 1 or 0) return end
+      if not st then R.failed(what == "tracks" and 1 or 0) return end
       if st == 1 or st == 2 then log(what .. ": stop") stop() return end
       if st ~= 0 then return end                               -- still finishing the last one
       local now, _, err = start()
@@ -638,7 +638,7 @@ do
     local st, n, secs, _, _, err = call(I.rec, 6, 6, cmd, a, b, 0, 0, MARK)
     return st, secs, err, n
   end
-  S.stem = recorder("stems", function() return stem(0, 0, 0) end, function() return stem(1, 0, 2) end, function() return stem(2, 0, 0) end)   -- 2 = FLAC, 24 bit
+  S.stem = recorder("tracks", function() return stem(0, 0, 0) end, function() return stem(1, 0, 2) end, function() return stem(2, 0, 0) end)   -- 2 = FLAC, 24 bit
   S.stem.call = stem
 
   local function decay(id, l, r)
@@ -690,11 +690,13 @@ do
       local ok, n, id, a, b, valid = pcall(I.map, 10, i, 0, 0, 0)
       if ok then return n, id, a, b, valid end
     end
-    local n, rows = row(0), {}
+    local first, rows = { row(0) }, {}                         -- page 0 also starts the next search, so read it only once
+    local n = first[1]
     I.again = tick + (n == -1 and 10 or 100)                   -- -1 = it is still looking
     if type(n) ~= "number" or n < 0 or n > 48 then return end
     for i = 0, n - 1 do
-      local m, id, a, b, valid = row(i)
+      local m, id, a, b, valid = table.unpack(first, 1, 5)
+      if i > 0 then m, id, a, b, valid = row(i) end
       if m ~= n then return end
       if type(id) == "number" and id > 0 and valid == 1 then rows[#rows + 1] = { id, a .. ":" .. b } end
     end
@@ -750,9 +752,13 @@ do
           if math.max(l, r) * S.gain(slot) >= CLIP then I.clip[slot] = tick end
           decay(slot, l, r)
         end
-        local req = lr >> 51 & 3                               -- "Record Stems" was switched in the plugin: 1 off, 2 on
+        local req = lr >> 51 & 3                               -- "Record Tracks" was switched in the plugin: 1 off, 2 on
         if lead and req ~= 0 and (req == 2) ~= S.stem.active then S.stem.toggle() end
-        if slot < 0 then I.dirty = true end
+        if slot < 0 then
+          I.dirty = true
+          if not I.lost[id] then I.again = 0 end               -- just added: do not wait for the next round
+        end
+        I.lost[id] = slot < 0
       end
     end
     if not lead or not next(slots) or not (I.map and I.assign) then return end
@@ -1023,7 +1029,7 @@ do
   local function seen(id, was)                             -- -> raw name, name; was = sum of the name the user saw: tracks move up when one goes
     if popupOpen() then tell("Close the window on the MPC first.") return end
     if X.new.made then tell("A new track is being made, try again in a moment.") return end
-    if S.stem.active then tell("Stop the stem recorder first.") return end
+    if S.stem.active then tell("Stop the track recorder first.") return end
     local raw = get(strip(id) or {}, "Name")
     local name = trim(raw)
     local shown = name

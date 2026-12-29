@@ -2,15 +2,25 @@
 
 ## Unreleased
 
+### Added
+- **Shift + Rec to Arrange starts and stops the recording of the outputs,** without a page or an E16. The light of the button blinks while it records.
+  ([More](https://github.com/JoeKays/mpc-oxi-e16/blob/main/output-recorder/README.md))
+- The insert shows how many tracks are ready before you start, for example `5/6 tracks armed`.
+
 ### Changed
 - **The web server is a program of its own now** ([tools/mpcweb](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpcweb/README.md)) that other
   scripts and add-ins can use for their pages too. `http://<address of the MPC>:8616` shows a list of all pages.
 - **The layout editor is a page of its own:** `http://<address of the MPC>:8616/e16layout/`. Your mapping and Q-Link layouts stay where they are.
   The E16 needs neither the editor nor the server.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
-- **Mixer and clips are a script and a page of their own** and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
+- **Mixer and clips are now the Live Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings
   both and copies the track templates to `Devices/WebMixer/`. [What belongs to it](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md#what-belongs-to-it)
+- **The recorders have names that say what they do.** The insert OXIE16 Meter is now the **Live Track Recorder**, on the MPC it is called `Track Rec`, the add-in is **Live Output Recorder**.
+  In the mixer their buttons are `Tracks` and `Outputs` (before: `Stems` and `Master`) and `Live` on a channel (before: `Stem`), as stems are something
+  else on the MPC. The installer removes the old ones. If the old plugin is on a USB drive or SD card too, delete it there.
+- **Fixed:** inserts of audio tracks were missing in the mixer, and the track recorder did not find its audio track.
+- **Fixed:** a new insert of the track recorder could take 15 seconds until it knew its channel.
 - **Fixed:** a new track kept the name `track-template` when the MPC asked for missing samples while it loaded the template.
 - The meters in the browser show an overload in red, as the E16 does.
 - A recording that was started in the browser shows on the E16 too, and the other way round.

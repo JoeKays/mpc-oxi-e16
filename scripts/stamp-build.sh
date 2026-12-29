@@ -3,17 +3,17 @@
 # installed. The log page of the MPC (/log.html) compares them, so a half installed or mixed setup shows. Run it last.
 set -euo pipefail
 P=${1:?usage: stamp-build.sh <pkg folder>}
-V="JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so"
+V="JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so"
 sum() { printf '%s %s\n' "$(sha256sum "$1" | cut -d' ' -f1)" "$2"; }
 {
     echo "$(git describe --tags --always 2>/dev/null || echo unknown)$(git diff --quiet --ignore-cr-at-eol HEAD -- src shared mixer editor tools scripts 2>/dev/null || echo ' + changes'), built $(date '+%Y-%m-%d %H:%M')"
     sum "$P/OXIE16.lua" "/nvme/MPC Documents/Devices/OXIE16/OXIE16.lua"
     sum "$P/WebMixer.lua" "/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
-    sum "$P/meter-insert/$V" "/nvme/VST2 Plugins/$V"
+    sum "$P/track-recorder/$V" "/nvme/VST2 Plugins/$V"
     for f in "$P"/oxie16/* "$P"/e16layout/* "$P"/webmixer/*; do
         f=${f#"$P/"}
         case "${f#*/}" in *.sh|*.manifest|mpc-plugin.json|mpcweb.conf|build.txt|LICENSE*) ;; *) sum "$P/$f" "/data/mpc-addins/$f" ;; esac
     done
-    sum "$P/metering/meter.so" "/data/mpc-addins/oxie16-meter/meter.so"
+    sum "$P/output-recorder/live-output-recorder.so" "/data/mpc-addins/live-output-recorder/live-output-recorder.so"
 } > "$P/build.txt"
 cp "$P/build.txt" "$P/webmixer/"; mv "$P/build.txt" "$P/e16layout/"

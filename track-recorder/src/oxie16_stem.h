@@ -1,4 +1,4 @@
-// oxie16_stem.h - per-track stem recorder for OXIE16Meter.cpp (header only).
+// oxie16_stem.h - per-track stem recorder for LiveTrackRecorder.cpp (header only).
 //
 // Records the stereo input of every selected meter instance (one file per
 // instance) with SAMPLE-ALIGNED starts, independent of the transport.
@@ -618,7 +618,7 @@ inline void stop()
 
 #ifdef OXIE16_STEM_EXPORT
 // ---------------------------------------------------------------------------
-// Lua bridge (include AFTER the lx* helpers and g_meter of OXIE16Meter.cpp):
+// Lua bridge (include AFTER the lx* helpers and g_meter of LiveTrackRecorder.cpp):
 //   rec(cmd, mask, fmt, 0, 0, mark) -> state, n, secs, kib, gapframes, err      (6 integer slots)
 //   cmd 0 = status, 1 = start, 2 = stop, 3 = arm (mask = instance id, fmt = 1 on, 0 off);  mask: bit s = registry slot s (0 = all mapped);
 //   fmt 0 = float32 WAV, 1 = 24-bit WAV, 2 = 24-bit FLAC (slot 3 of the call; the mark in slot 6 is ignored here)

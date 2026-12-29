@@ -31,7 +31,7 @@
   const ACTIONS = {
     none: 'nothing', toggleMute: 'Mute on/off', toggleSolo: 'Solo on/off', toggleMinMax: '0% / 100%',
     setValue: 'Set value', cycleSend: 'Next send', gotoPage: 'Open page',
-    recStems: 'Record stems', recMaster: 'Record master',
+    recStems: 'Record tracks', recMaster: 'Record outputs',
     newTrack: 'New track from template',
   };
   const DISPLAYS = { auto: 'automatic', db: 'dB', pan: 'Pan (L/C/R)', pct: 'Percent', none: 'no value' };

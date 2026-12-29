@@ -1,4 +1,4 @@
-# oxie16-meter build (run in WSL)
+# live-output-recorder build (run in WSL)
 #
 # host-test: x86_64 self-test, needs nothing but gcc (no Lua, no cross
 #            toolchain, no docker). Gate for any device install.
@@ -12,9 +12,9 @@
 #            (sudo apt install gcc-aarch64-linux-gnu).
 #
 # install:   after `make aarch64`, copy this folder to the device (scp or SSH
-#            stick), then:  cd oxie16-meter && sh install.sh
-#            It copies the files to /data/mpc-addins/oxie16-meter/, adds
-#            meter.so to MPC's LD_PRELOAD (extended, never replaced) and
+#            stick), then:  cd live-output-recorder && sh install.sh
+#            It copies the files to /data/mpc-addins/live-output-recorder/, adds
+#            live-output-recorder.so to MPC's LD_PRELOAD (extended, never replaced) and
 #            restarts MPC.
 
 CC_HOST ?= gcc
@@ -24,20 +24,23 @@ DOCKER  ?= docker
 
 all: aarch64
 
-aarch64: meter.c alsa_abi.h
+aarch64: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h
 	mkdir -p build-aarch64
 	$(DOCKER) run --rm --platform linux/arm64 -v "$(CURDIR)":/w -w /w \
-		gcc:14-bookworm gcc -shared $(DEVFLAGS) -o build-aarch64/meter.so meter.c -lm
+		gcc:14-bookworm gcc -shared $(DEVFLAGS) -o build-aarch64/live-output-recorder.so meter.c -lm
 
-aarch64-cc: meter.c alsa_abi.h
+aarch64-cc: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h
 	mkdir -p build-aarch64
-	aarch64-linux-gnu-gcc -shared $(DEVFLAGS) -o build-aarch64/meter.so meter.c -lm
+	aarch64-linux-gnu-gcc -shared $(DEVFLAGS) -o build-aarch64/live-output-recorder.so meter.c -lm
 
-host-test: meter.c alsa_abi.h test_meter.c
+host-test: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h test_meter.c test_button.c
 	mkdir -p build-host
-	$(CC_HOST) $(CFLAGS) -shared -o build-host/meter.so meter.c -lm
+	$(CC_HOST) $(CFLAGS) -shared -o build-host/live-output-recorder.so meter.c -lm
 	$(CC_HOST) $(CFLAGS) -o build-host/test_meter test_meter.c
-	LD_PRELOAD=$(CURDIR)/build-host/meter.so $(CURDIR)/build-host/test_meter
+	LD_PRELOAD=$(CURDIR)/build-host/live-output-recorder.so $(CURDIR)/build-host/test_meter
+	$(CC_HOST) $(CFLAGS) -shared -DFAKE -o build-host/libfake.so test_button.c -lpthread
+	$(CC_HOST) $(CFLAGS) -o build-host/test_button test_button.c -Lbuild-host -lfake -Wl,-rpath,$(CURDIR)/build-host -ldl
+	LD_PRELOAD=$(CURDIR)/build-host/live-output-recorder.so $(CURDIR)/build-host/test_button
 
 clean:
 	rm -rf build-aarch64 build-host

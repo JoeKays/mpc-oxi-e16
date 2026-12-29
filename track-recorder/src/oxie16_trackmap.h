@@ -3,8 +3,8 @@
 //
 // Chain (MPC 3.x, Live III; from static analysis and device dumps):
 //   Track        : name (juce::String) at +0x58. These fields sit in a secondary base of 5Track.
-//   normal track : X* at +0x178, X+0xa0 = the Program that carries the mixer strip
-//   submix/return: Program* at +0x3f0
+//                  Program* at +0x3f0, for every kind of track; the script functions of the MPC take this one
+//                  X* at +0x178, X+0xa0 = a Program too, on audio tracks it can be another one
 //   Program      : Inserts* (DrumProgram, SubmixProgram: +0xa30)
 //   Inserts      : std::vector<InsertEffect*> at +0xc0
 //   InsertEffect : AudioPluginInstance* at +0xd0 == AEffect.resvd2 of the instance
@@ -12,7 +12,7 @@
 // leaves instances unmapped (the "Meter N" preset still works) and /data/tmp/oxie16-map.txt shows where
 // the chain stopped.
 //
-// Use (OXIE16Meter.cpp), Linux only:
+// Use (LiveTrackRecorder.cpp), Linux only:
 //   1) include after the registry; the plugin class needs  int64_t regId() const
 //   2) OXIE16_TRACKMAP_ENTRY(PluginClass) instead of MPC_PLUGIN_ENTRY
 //   3) after the lx* Lua helpers: #define OXIE16_TRACKMAP_EXPORT, include again, #undef
@@ -23,7 +23,7 @@
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
 
-#include "../../mpclib/src/mpc_memory.h"
+#include "../../tools/mpclib/src/mpc_memory.h"
 
 extern std::atomic<int> g_reg_ok, g_reg_fail;
 
@@ -98,8 +98,7 @@ inline void collect(std::vector<Row>& rows)
     }
 
     // Direct pointer following: Program + kProgramInserts -> Inserts*.
-    // Two chains per Track: owner (normal tracks) and strip (submix/return, or fallback).
-    // Rank 0 = owner path, rank 1 = strip path when owner also exists.
+    // Two chains per Track: its own pointer (strip, rank 0) and, as a fallback, the one over X (owner, rank 1).
     struct Claim { int rank = 9; std::vector<std::string> names; };
     std::vector<Claim> claims(held.size());
     size_t named = 0;
@@ -123,10 +122,9 @@ inline void collect(std::vector<Row>& rows)
         ++named;
         const uint64_t x = peek(t + kTrackX);
         const uint64_t owner = x && mapped(x) ? peek(x + kXOwner) : 0;
-        if (owner && !(owner & 7) && mapped(owner)) tryProgram(owner, name, 0);
+        if (owner && !(owner & 7) && mapped(owner)) tryProgram(owner, name, 1);
         const uint64_t strip = peek(t + kTrackProgram);
-        if (strip && strip != owner && !(strip & 7) && mapped(strip) && isProgram(strip))
-            tryProgram(strip, name, owner ? 1 : 0);
+        if (strip && !(strip & 7) && mapped(strip) && isProgram(strip)) tryProgram(strip, name, 0);
     }
 
     // one row per (instance, track); several tracks can share one Program

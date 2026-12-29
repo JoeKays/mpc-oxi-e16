@@ -1,12 +1,8 @@
-# VU metering: optional device pieces (v1.4.0)
+# Live Output Recorder
 
-These files are optional: they let the E16's VOL B output cells show live
-peak meters (dBFS rings with a clip flash) for the MPC's output pairs
-Out 1/2 (MAIN), 3/4, 5/6 and 7/8. Without them the mixer works exactly as
-before; the VOL B cells keep their value arcs and the MPC journal logs
-one `loadlib FAILED` hint. The full description is in `docs/USER_MANUAL.md`
-("VU metering on VOL B"); this is the short version for the MPC side.
-Everything ships prebuilt — there is nothing to compile.
+Records the outputs 1/2, 3/4, 5/6 and 7/8 of the MPC, one FLAC file per pair, into `MPC Documents/Recordings`. Start and stop it with
+**Shift + Rec to Arrange**, or with `Outputs` in the Live Mixer or on an OXI E16. It also delivers the levels of the outputs to both. Everything ships prebuilt.
+Up to v1.9.3 it was called OXIE16 Meter: run `sh /data/mpc-addins/oxie16-meter/uninstall.sh` first if you install by hand.
 
 You need: an MPC Live III (MPC OS 3.10.x) with Developer Mode enabled
 (Preferences > Enhancements). Developer Mode opens both doors: root SSH
@@ -17,12 +13,12 @@ covers this folder too.
 ## Way A — from a computer, over SSH
 
 ```sh
-scp -r metering root@<mpc>:/data/tmp/oxie16-meter/
-ssh root@<mpc> "cd /data/tmp/oxie16-meter && sh install.sh -y"
+scp -r output-recorder root@<mpc>:/data/tmp/live-output-recorder/
+ssh root@<mpc> "cd /data/tmp/live-output-recorder && sh install.sh -y"
 ```
 
 (The folder itself can live anywhere; the installer copies the pieces to
-`/data/mpc-addins/oxie16-meter/` and registers `meter.so` in MPC's
+`/data/mpc-addins/live-output-recorder/` and registers `live-output-recorder.so` in MPC's
 LD_PRELOAD. Save your MPC project first: install restarts MPC.)
 
 ## Way B — entirely on the MPC, through the on-screen terminal
@@ -33,14 +29,13 @@ MPC online:
 
 ```sh
 mkdir /tmp/ox && cd /tmp/ox
-wget -O oxie16-v1.4.0.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/v1.4.0/oxie16-v1.4.0.zip
-unzip oxie16-v1.4.0.zip
+wget -O oxie16-vX.Y.Z.zip https://github.com/JoeKays/mpc-oxi-e16/releases/download/vX.Y.Z/oxie16-vX.Y.Z.zip
+unzip oxie16-vX.Y.Z.zip
 sha256sum -c SHA256SUMS.txt
-sh metering/install.sh -y
+sh output-recorder/install.sh -y
 ```
 
-(For a later version replace both `1.4.0`s with the number of the release
-you want; the asset name carries the same number. The device's wget does
+(Replace `X.Y.Z` with the number of the release, v1.9.4 or newer. The device's wget does
 not validate TLS certificates, so keep the `sha256sum -c` line: it is the
 integrity check.)
 
@@ -52,8 +47,8 @@ Over SSH or in the terminal:
 journalctl -u acvs | grep -i meter
 ```
 
-must show `meter: getPairs loaded` (from the OXIE16 script, so deploy the
-v1.4.0 script pair first: copy `OXIE16.lua` + `OXIE16.ini` to
+must show `meter: getPairs loaded` (from the OXIE16 script, so install that
+pair first: copy `OXIE16.lua` + `OXIE16.ini` to
 `/nvme/MPC Documents/Devices/OXIE16/`, `systemctl restart acvs`), plus a
 `VU main=… out34=… blocks=…` status line every 2.5 seconds while the
 meter runs. Then play something on the MPC and switch the E16 to VOL B:
@@ -61,7 +56,7 @@ the four top-row cells meter, submix/return cells keep their value arcs.
 
 ## Notes
 
-- **Coexistence:** `meter.so` wraps only `ioctl`; the sidekick panel
+- **Coexistence:** `live-output-recorder.so` wraps `ioctl` and the calls for the MPC's buttons; the sidekick panel
   add-in (Q-Link mode sync) wraps `read/write/poll`. Both can share
   MPC's LD_PRELOAD — the installer extends the list, never replaces it —
   and the install order does not matter.
@@ -70,8 +65,8 @@ the four top-row cells meter, submix/return cells keep their value arcs.
   Restore** patch (see the mode-sync README in this zip) rewrites the
   drop-in for every installed add-in at boot; with it installed you do
   nothing. Without it, re-run
-  `sh /data/mpc-addins/oxie16-meter/install.sh -y` once after a reboot.
-- **Uninstall:** `sh /data/mpc-addins/oxie16-meter/uninstall.sh` removes
+  `sh /data/mpc-addins/live-output-recorder/install.sh -y` once after a reboot.
+- **Uninstall:** `sh /data/mpc-addins/live-output-recorder/uninstall.sh` removes
   the registration and the files (it restarts MPC too).
 
 The meter taps the MPC's ALSA playback device after the output-strip

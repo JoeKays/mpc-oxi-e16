@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Build the OXIE16 Meter insert plugin (tools/meterinsert) from the e16-main repo.
+"""Build the Live Track Recorder insert plugin (track-recorder) from the e16-main repo.
 
 Wraps the official MPC plugin builder SDK (inmusic-software/mpc-plugin-builder-sdk,
 MIT) so the whole build is ONE command run from e16-main — identical in
 PowerShell and WSL/bash:
 
-    python scripts/build-meterinsert.py [options] [-- SDK build.py args...]
+    python scripts/build-track-recorder.py [options] [-- SDK build.py args...]
 
 Examples:
-    python scripts\\build-meterinsert.py                  (PowerShell, full build)
-    python3 scripts/build-meterinsert.py                  (WSL, full build)
-    python scripts/build-meterinsert.py -- --target arm64  (single target)
-    python scripts/build-meterinsert.py -- --verbose      (SDK verbose output)
+    python scripts\\build-track-recorder.py                  (PowerShell, full build)
+    python3 scripts/build-track-recorder.py                  (WSL, full build)
+    python scripts/build-track-recorder.py -- --target arm64  (single target)
+    python scripts/build-track-recorder.py -- --verbose      (SDK verbose output)
 
 What it does:
     1. Locates the SDK checkout. Default: sibling of this repo
@@ -19,8 +19,8 @@ What it does:
        MPC_PLUGIN_SDK environment variable.
     2. Verifies the SDK export map exports the two Lua-bridge symbols
        (oxie16_meter_read / oxie16_meter_assign) and patches it if missing
-       (idempotent, preserves line endings; see tools/meterinsert/README.md).
-    3. Runs the SDK build: <sdk>/tools/build.py <repo>/tools/meterinsert
+       (idempotent, preserves line endings; see track-recorder/README.md).
+    3. Runs the SDK build: <sdk>/tools/build.py <repo>/track-recorder
        with all args after `--` passed through (--target, --toolchain,
        --zig, --debug, --no-ui, --no-validate, --define, --verbose).
        The zig toolchain is fetched automatically on first use (needs network
@@ -28,11 +28,11 @@ What it does:
     4. Prints the output folder and the device deploy hint.
 
 Output (written by the SDK, unchanged):
-    <repo>/tools/meterinsert/build/<Manufacturer> - VST - <Name>/
-        VST/oxie16-meter-arm32.so, VST/oxie16-meter-arm64.so, plugin.json,
+    <repo>/track-recorder/build/<Manufacturer> - VST - <Name>/
+        VST/live-track-recorder-arm32.so, VST/live-track-recorder-arm64.so, plugin.json,
         version.xml
     That whole folder is what gets copied to the "VST2 Plugins" folder on a
-    drive. The MPC Live III uses the arm64 build. tools/meterinsert/build/
+    drive. The MPC Live III uses the arm64 build. track-recorder/build/
     is gitignored (build/ pattern in .gitignore).
 """
 
@@ -56,7 +56,7 @@ def fail(msg):
 
 def main(argv):
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    project = os.path.join(repo, "tools", "meterinsert")
+    project = os.path.join(repo, "track-recorder")
 
     # --- Parse our own args; everything after `--` goes to the SDK build. ---
     sdk = os.environ.get(
@@ -113,7 +113,7 @@ def main(argv):
         if n != 1:
             fail(
                 "Could not patch %s (unexpected content). Add '%s' to the global "
-                "section by hand, see tools/meterinsert/README.md."
+                "section by hand, see track-recorder/README.md."
                 % (exports_map, BRIDGE_SYMBOLS)
             )
         with open(exports_map, "wb") as fh:
@@ -135,10 +135,23 @@ def main(argv):
     out_dir = os.path.join(project, "build", folder)
     if not os.path.isdir(out_dir):
         fail("Build reported success but %s was not created" % out_dir)
+    # --- "5/6 tracks armed": the SDK only knows fixed text, so the label is bound to its parameter here. As text, because the file
+    #     has the same key twice in some objects, which a JSON parser would lose. ---
+    tui = os.path.join(out_dir, "Plugin Skins", "TUI.json")
+    if os.path.isfile(tui):
+        with open(tui, "rb") as fh:
+            text = fh.read().decode("utf-8")
+        text, n = re.subn(r'"justification": "left",(\s*"case": "Original"\s*\},\s*)"type": "Text",\s*"handleName": "Data",\s*"text": "@(Parameter \d+)"',
+                          r'"justification": "left verticallyCentred",\1"type": "Value", "handleName": "\2"', text)
+        if n == 0 and "@Parameter" in text or n > 1:
+            fail("Could not bind the label in %s" % tui)
+        with open(tui, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+
     log("[3/3] done. Deployable plugin folder:")
     log("    %s" % out_dir)
     log("Deploy: copy that folder to the \"VST2 Plugins\" folder on a drive,")
-    log("then insert \"OXIE16 Meter\" on the tracks you want metered.")
+    log("then insert \"Track Rec\" on the tracks you want to record.")
     return 0
 
 

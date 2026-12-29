@@ -1,4 +1,4 @@
-// OXIE16Meter.cpp - pass-through per-track peak meter insert for the OXIE16 mixer.
+// LiveTrackRecorder.cpp - records the tracks it sits on, one file each, and is their peak meter.
 //
 // SPDX-License-Identifier: MIT
 //
@@ -8,7 +8,7 @@
 // or used; the only facts taken from that project are unprotectable findings
 // (inserts run on Gen2 MPCs, inserts sit pre-fader). The Lua bridge contract
 // (in-place integer result slots) comes from this project's own, device-proven
-// tools/metering/meter.c / tools/mpclib.
+// output-recorder/meter.c / tools/mpclib.
 //
 // Design (see README.md in this folder for the full protocol):
 //   * The plugin is a 2-in/2-out pass-through: in-place processing means we
@@ -57,7 +57,7 @@
 // ---------------------------------------------------------------------------
 
 std::atomic<int> g_reg_ok{0}, g_reg_fail{0};
-class OXIE16Meter;
+class LiveTrackRecorder;
 
 namespace {
 
@@ -72,21 +72,41 @@ struct MeterRec
     std::atomic<int64_t> left, right;   // the same for each side
     std::atomic<int64_t> seenLeft, seenRight;   // and once more for the script that only looks: each one has its own "since the last read"
     std::atomic<int64_t> slot;    // track index assigned by the Lua side, -1 = unknown
-    std::atomic<int> armed;       // the parameter "Arm Track": the stem recorder takes this instance
-    OXIE16Meter* owner;           // to set the parameters from Lua; only under g_owner_lock
+    std::atomic<int64_t> seen;    // when process() last ran, ms
+    std::atomic<int> armed;       // the parameter "Arm Track": the track recorder takes this instance
+    LiveTrackRecorder* owner;           // to set the parameters from Lua; only under g_owner_lock
 };
 
 MeterRec g_meter[kMaxMeterInstances];
 std::atomic<int64_t> g_meter_next_id{1};
 std::mutex g_owner_lock;          // never taken by the audio thread
-// Parameter 0 is nudged by the host on every prepare, so "Record Stems" must not be the first.
-constexpr int kArm = 0, kRun = 1;
+// Parameter 0 is nudged by the host on every prepare, so "Record Tracks" must not be the first.
+constexpr int kArm = 0, kRun = 1, kCount = 2;
 
-// "Record Stems" was switched by hand: 1 = stop, 2 = start. The Lua script fetches it and
+// "Record Tracks" was switched by hand: 1 = stop, 2 = start. The Lua script fetches it and
 // starts or stops the recorder, so the E16 and the mixer page know about it too.
 std::atomic<int> g_run_req{0};
 std::atomic<int64_t> g_run_at{0};
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// "5/6 tracks armed" on the page: how many inserts there are and how many of them would record. Only those the MPC lets run count: a
+// deleted one can live on in its Undo. One instance counts for all, four times a second.
+std::atomic<int64_t> g_count_at{0};
+std::atomic<int> g_count{0};      // armed << 8 | all
+void count_tracks(int64_t now)
+{
+    int64_t last = g_count_at.load(std::memory_order_relaxed);
+    if (now - last < 250 || !g_count_at.compare_exchange_strong(last, now)) return;
+    if (now - last > 500) return;                        // the audio stood still: first let every instance run again
+    int all = 0, armed = 0;
+    for (const MeterRec& r : g_meter)
+        if (r.id.load(std::memory_order_relaxed) != 0 && now - r.seen.load(std::memory_order_relaxed) < 1000)
+        {
+            ++all;
+            armed += r.armed.load(std::memory_order_relaxed) != 0;
+        }
+    g_count.store(armed << 8 | all, std::memory_order_relaxed);
+}
 
 MeterRec* meter_register()
 {
@@ -102,6 +122,7 @@ MeterRec* meter_register()
             r.seenLeft.store(0, std::memory_order_relaxed);
             r.seenRight.store(0, std::memory_order_relaxed);
             r.slot.store(-1, std::memory_order_relaxed);
+            r.seen.store(0, std::memory_order_relaxed);
             r.armed.store(1, std::memory_order_relaxed);
             g_reg_ok.fetch_add(1);
             return &r;
@@ -115,7 +136,7 @@ MeterRec* meter_register()
 }   // namespace
 
 #ifdef __linux__
-  // Track mapping + stem recorder are device (Linux) features. Their
+  // Track mapping + track recorder are device (Linux) features. Their
   // headers use Linux syscalls and are excluded from the Windows native build.
   #include "oxie16_trackmap.h"
   #include "oxie16_stem.h"
@@ -127,16 +148,16 @@ MeterRec* meter_register()
 // The plugin
 // ---------------------------------------------------------------------------
 
-class OXIE16Meter : public mpc::Plugin
+class LiveTrackRecorder : public mpc::Plugin
 {
 public:
     static mpc::PluginInfo makeInfo()
     {
         mpc::PluginInfo i;
-        i.name = "OXIE16 Meter";
+        i.name = "Track Rec";                             // short, it has to fit on an insert slot; the project is called Live Track Recorder
         i.vendor = "JoeKays";
-        i.uniqueId = MPC_FOURCC('O', 'x', 'M', 't');   // == "uid" in plugin.json
-        i.version = 100;                                // 0.1.0
+        i.uniqueId = MPC_FOURCC('O', 'x', 'M', 't');   // == "uid" in plugin.json; never change it, projects find the plugin by it
+        i.version = 300;                                // 0.3.0
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -144,9 +165,10 @@ public:
         return i;
     }
 
-    OXIE16Meter() : mpc::Plugin(makeInfo())
+    LiveTrackRecorder() : mpc::Plugin(makeInfo())
     {
-        for (mpc::Param p : { mpc::boolParam("stem", "Arm Track", true), mpc::boolParam("run", "Record Stems", false) })
+        for (mpc::Param p : { mpc::boolParam("stem", "Arm Track", true), mpc::boolParam("run", "Record Tracks", false),
+                              mpc::intParam("count", "Tracks", 0, 0xffff, 0) })     // only shown; the text comes from formatValue
         {
             p.automatable = false;                       // nothing for an automation lane
             addParam(p);
@@ -159,12 +181,12 @@ public:
         }
         // Program 0 doubles as the marker for the Lua preset-name scan
         // (GetPluginPresetName must find a unique name on a metered track).
-        addProgram("OXIE16 Meter", {});
+        addProgram("Track Rec", {});
         for (int t = 1; t <= 16; ++t)
             addProgram(("Meter " + std::to_string(t)).c_str(), {});
     }
 
-    ~OXIE16Meter() override
+    ~LiveTrackRecorder() override
     {
         if (m_rec != nullptr)
         {
@@ -202,6 +224,14 @@ public:
         m_tell.fetch_or(1 << index);
     }
 
+    bool formatValue(int index, float, std::string& out) override
+    {
+        if (index != kCount) return false;
+        const int n = g_count.load(std::memory_order_relaxed);
+        out = std::to_string(n >> 8) + "/" + std::to_string(n & 255) + " tracks armed";
+        return true;
+    }
+
     int64_t regId() const { return m_rec ? m_rec->id.load(std::memory_order_relaxed) : 0; }
 
     void process(mpc::ProcessContext& ctx) override
@@ -223,6 +253,15 @@ public:
 
 
 
+            const int64_t now = now_ms();
+            m_rec->seen.store(now, std::memory_order_relaxed);
+            count_tracks(now);
+            if (const int n = g_count.load(std::memory_order_relaxed); n != m_count)
+            {
+                m_count = n;
+                set(kCount, (float)n);                   // the MPC reads the text again when the value changes
+                m_tell.fetch_or(1 << kCount);
+            }
             if (const int tell = m_tell.exchange(0))
                 for (int i = 0; i < numParams(); ++i)
                     if (tell >> i & 1) notifyHostParameterChanged(i);
@@ -276,6 +315,7 @@ private:
     MeterRec* m_rec = nullptr;
     std::atomic<bool> m_following{false};
     std::atomic<int> m_tell{0};
+    std::atomic<int> m_count{0};    // what the page shows
     const int64_t m_born = now_ms();
     int m_stagedProgram = -1;   // from loadExtraState (UI thread), swapped in reset()
 public:
@@ -291,7 +331,8 @@ public:
     }
     void loadExtraState(const uint8_t* data, size_t size) override
     {
-        g_run_req.store(0);                              // "Record Stems" as it was when the project was saved: no reason to start
+        m_count.store(-1);                               // the count of back then came along
+        g_run_req.store(0);                              // "Record Tracks" as it was when the project was saved: no reason to start
         if (size < 4) return;
         uint32_t v = (uint32_t)data[0] | ((uint32_t)data[1] << 8)
                    | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
@@ -317,7 +358,7 @@ void meter_arm(int64_t id, bool on)
         if (id != 0 && r.id.load(std::memory_order_relaxed) == id && r.owner != nullptr) r.owner->follow(kArm, on);
 }
 
-// Called with every read: hands on what was switched by hand, otherwise "Record Stems"
+// Called with every read: hands on what was switched by hand, otherwise "Record Tracks"
 // of every instance shows whether the recorder runs.
 int meter_run()
 {
@@ -340,9 +381,9 @@ int meter_run()
 #endif
 
 #ifdef __linux__
-OXIE16_TRACKMAP_ENTRY(OXIE16Meter)
+OXIE16_TRACKMAP_ENTRY(LiveTrackRecorder)
 #else
-MPC_PLUGIN_ENTRY(OXIE16Meter)
+MPC_PLUGIN_ENTRY(LiveTrackRecorder)
 #endif
 
 // ---------------------------------------------------------------------------
@@ -367,7 +408,7 @@ namespace {
 // the Lua side keeps its own (wrong) magic and treats the registry as
 // unavailable. The meter itself (process(), registry, presets) runs everywhere.
 // Lua 5.4 leading-field mirrors, device-verified in this project's
-// tools/mpclib and tools/metering/meter.c. LxValue holds no
+// tools/mpclib and output-recorder/meter.c. LxValue holds no
 // pointers, so its layout (16 bytes) is valid on every target.
 struct LxValue
 {

@@ -129,7 +129,7 @@ local nsweep, nsweepAt = {}, -1000                  -- ROTATION METER: decoded Q
 local pv = {}                                            -- MASTER METER: smoothed peak per device pair 0..14 (attack instant, release ~120 ms)
 local pc = {}                                            -- MASTER METER: last-sent 7-bit VU per VOL B cell 0..15 (hysteresis)
 local lastBlocks = -1                                    -- MASTER METER: stream-liveness (stale blocks = decay only, no attack)
-local meterLoaded, meterPairs = false, nil               -- MASTER METER: lazy-loaded meter.so bridge (oxie16_getPairs)
+local meterLoaded, meterPairs = false, nil               -- MASTER METER: lazy-loaded live-output-recorder.so bridge (oxie16_getPairs)
 local clipAt = {}                                        -- MASTER METER: tick of the last 0 dBFS clip per device pair (flash arm window)
 local lastFb, fbAt = -1, -1000                           -- MASTER METER: last-sent clip bitmap + its tick (change-triggered, 10-tick heal while clipping)
 -- TRACK METER: group per-slot VU, mute and fader caches under one local to stay below the MPC chunk-local limit.
@@ -4016,7 +4016,7 @@ end
 -- ---------------------------------------------------------------- receive
 
 -- RECORDER TEST (v1.7.1): control side, see S.recLabel above.
-S.rec.so = "/data/mpc-addins/oxie16-meter/meter.so"
+S.rec.so = "/data/mpc-addins/live-output-recorder/live-output-recorder.so"
 S.rec.mark = 123456789                               -- a refused bridge frame returns the args verbatim: slot 4 gives it away
 S.rec.errs = { [1] = "no playback stream seen yet", [2] = "unsupported sample format", [3] = "pair not available",
   [4] = "out of memory", [5] = "cannot create file (OXIE16_REC_DIR?)", [6] = "thread start failed",
@@ -4032,7 +4032,7 @@ function S.recCall(cmd, a, b)
     else
       if not R.miss then
         R.miss = true
-        log("recorder: oxie16_rec not found in meter.so (" .. tostring(why or f) .. ") -- rebuild meter.so with oxie16_rec.h")
+        log("recorder: oxie16_rec not found in live-output-recorder.so (" .. tostring(why or f) .. ") -- rebuild live-output-recorder.so with oxie16_rec.h")
       end
       return nil
     end
@@ -4229,28 +4229,28 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
   if not ok then log("ERROR: HandleMIDICC failed: " .. tostring(err)) end
 end
 
--- STEM RECORDER (insert side): control from OXIE16.lua. Paste before "function S.HandleTimer()".
+-- TRACK RECORDER (insert side, "stem" in the code): control from OXIE16.lua. Paste before "function S.HandleTimer()".
 -- fmt: 0 = float32 WAV (no clipping above 0 dBFS, recommended for pre-fader stems), 1 = 24-bit WAV, 2 = 24-bit FLAC
 S.stem = S.stem or { active = false, fmt = 2, fn = nil }
 S.stem.errs = { [1] = "no mapped meter instance", [2] = "cannot write to the target folder", [3] = "out of memory",
   [4] = "thread start failed", [5] = "write error (disk full?)", [6] = "busy (still finalising)", [7] = "bad format",
-  [8] = "no track is armed for stem recording" }
+  [8] = "no track is armed for recording" }
 function S.stemCall(cmd, mask, fmt)                    -- 0 status, 1 start, 2 stop, 3 arm (instance id, 1 or 0)
   local R = S.stem
-  if not S.stemPath then log("stems: plugin path unknown yet (track meter registry not loaded)") return nil end
+  if not S.stemPath then log("tracks: plugin path unknown yet (track meter registry not loaded)") return nil end
   if not R.fn then
     local ok, f, why = pcall(package.loadlib, S.stemPath, "oxie16_meter_rec")
     if ok and type(f) == "function" then
       R.fn = f
     else
-      log("stems: oxie16_meter_rec not found (" .. tostring(why or f) .. ") -- rebuild the OXIE16 Meter plugin with oxie16_stem.h")
+      log("tracks: oxie16_meter_rec not found (" .. tostring(why or f) .. ") -- rebuild the Live Track Recorder plugin with oxie16_stem.h")
       return nil
     end
   end
   local MARK = 123456789                               -- a refused bridge frame returns the args verbatim: slot 6 gives it away
   local ok, r = pcall(function() return { R.fn(cmd, mask, fmt, 0, 0, MARK) } end)
-  if not ok then log("stems: call error: " .. tostring(r)) return nil end
-  if type(r) ~= "table" or r[1] == nil or r[6] == MARK then log("stems: bridge call refused (no results)") return nil end
+  if not ok then log("tracks: call error: " .. tostring(r)) return nil end
+  if type(r) ~= "table" or r[1] == nil or r[6] == MARK then log("tracks: bridge call refused (no results)") return nil end
   return r                                            -- { state, n, secs, kib, gapframes, err }
 end
 function S.stemFail(err) S.stem.err, S.stem.fails = err, (S.stem.fails or 0) + 1 end   -- for the mixer of the web page
@@ -4264,18 +4264,18 @@ function S.stemToggle()
     if r[1] == 1 or r[1] == 2 then
       R.active, R.secs, R.count = true, 0, 0
       sendRecState()
-      log(string.format("stems: STARTED (%s), all armed tracks begin in the same host cycle",
+      log(string.format("tracks: STARTED (%s), all armed tracks begin in the same host cycle",
         R.fmt == 0 and "float32 WAV" or (R.fmt == 1 and "24-bit WAV" or "24-bit FLAC")))
     else
       S.stemFail(r[6])
-      log(string.format("stems: start FAILED err=%s (%s)", tostring(r[6]), tostring(R.errs[r[6]] or "?")))
+      log(string.format("tracks: start FAILED err=%s (%s)", tostring(r[6]), tostring(R.errs[r[6]] or "?")))
     end
   elseif s[1] == 1 or s[1] == 2 then
-    log("stems: STOP requested")
+    log("tracks: STOP requested")
     S.stemCall(2, 0, 0)
     sendRecState()
   else
-    log("stems: busy (finalising), state " .. tostring(s[1]))
+    log("tracks: busy (finalising), state " .. tostring(s[1]))
   end
 end
 function S.stemPoll()                                 -- twice a second: report progress, notice the end
@@ -4293,10 +4293,10 @@ function S.stemPoll()                                 -- twice a second: report 
     R.active = false
     if r[6] ~= 0 then S.stemFail(r[6]) end
     sendRecState()
-    log(string.format("stems: FINISHED %d s, %d KiB, %d silence frames inserted (host skips/dropped blocks), err=%d%s",
+    log(string.format("tracks: FINISHED %d s, %d KiB, %d silence frames inserted (host skips/dropped blocks), err=%d%s",
       r[3], r[4], r[5], r[6], r[6] ~= 0 and (" (" .. tostring(R.errs[r[6]] or "?") .. ")") or ""))
   elseif tick % 250 == 7 then
-    log(string.format("stems: running, %d tracks, %d s, %d KiB, %d silence frames", r[2], r[3], r[4], r[5]))
+    log(string.format("tracks: running, %d tracks, %d s, %d KiB, %d silence frames", r[2], r[3], r[4], r[5]))
   end
 end
 
@@ -4328,7 +4328,7 @@ function S.HandleTimer()
     end
     local mOk, mErr = pcall(S.lev.step)
     if not mOk and mErr ~= S.lev.err then S.lev.err = mErr; log("meters: " .. tostring(mErr)) end
-    -- MASTER METER (oxie16-meter M2): per-pair peaks from the interposer.
+    -- MASTER METER (live-output-recorder M2): per-pair peaks from the interposer.
     -- getPairs returns all 15 device channel pairs (each = max of the pair's
     -- two channels, scaled 1e6) plus the raw block counter, all integers via
     -- the in-place bridge contract. VOL B's cells are submixes 1-8, returns
@@ -4341,7 +4341,7 @@ function S.HandleTimer()
     -- lights MAIN), their cells keep the value arc.
     if not meterLoaded then
       meterLoaded = true
-      local ok, f = pcall(package.loadlib, "/data/mpc-addins/oxie16-meter/meter.so", "oxie16_getPairs")
+      local ok, f = pcall(package.loadlib, "/data/mpc-addins/live-output-recorder/live-output-recorder.so", "oxie16_getPairs")
       if ok and type(f) == "function" then
         meterPairs = f
         log("meter: getPairs loaded")
@@ -4424,7 +4424,7 @@ function S.HandleTimer()
     -- changes insert enable, mute or track-name state. Name changes are checked
     -- twice a second so moves/renames update the slot assignment. The VU path
     -- below remains pre-fader and sends CC 9 on VOL A (normal tracks) or VOL B
-    -- (submixes/returns); output masters keep their existing meter.so path.
+    -- (submixes/returns); output masters keep their existing live-output-recorder.so path.
     local T = S.tmi or {}
     S.tmi = T
     if not T.prepped then
@@ -4448,9 +4448,9 @@ function S.HandleTimer()
       end
       -- Lazy cmd-10 name map: load only when an unmapped instance or track-layout change needs it.
       T.paths = {
-        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-        "/media/sda1/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
-        "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm32.so",
+        "/nvme/VST2 Plugins/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so",
+        "/media/sda1/VST2 Plugins/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so",
+        "/nvme/VST2 Plugins/JoeKays - VST - Track Rec/VST/live-track-recorder-arm32.so",
       }
       T.loadNameMap = function()
         if T.nameMap then return T.nameMap end
@@ -4477,7 +4477,7 @@ function S.HandleTimer()
         end
       elseif not T.gaveUp then
         T.gaveUp = true
-        log("track meter: plugin not found -- copy 'JoeKays - VST - OXIE16 Meter' into a drive's 'VST2 Plugins' folder (no track VU without it)")
+        log("track meter: plugin not found -- copy 'JoeKays - VST - Track Rec' into a drive's 'VST2 Plugins' folder (no track VU without it)")
       end
     end
     if T.read then
@@ -4554,7 +4554,7 @@ function S.HandleTimer()
             local x = (db > 0) and pk or 0
             local lr = p[7 + i * 5]                          -- both sides, plugins before v1.8.0 have 0 here
             lr = type(lr) == "number" and math.floor(lr) or 0
-            local req = lr >> 51 & 3                         -- "Record Stems" was switched in the plugin: 1 off, 2 on
+            local req = lr >> 51 & 3                         -- "Record Tracks" was switched in the plugin: 1 off, 2 on
             if req ~= 0 and (req == 2) ~= S.stem.active then S.stemToggle() end
             if slot >= 0 and slot <= 127 then            -- mapped pages reach past track 16
               TVU.tpv[slot] = math.max(x, (TVU.tpv[slot] or 0) * 0.94)
@@ -4716,7 +4716,7 @@ function S.HandleTimer()
         end
         -- VU out, part 2: VOL B cells 0-11 = submixes/returns via meter
         -- INSERTS (slots 128..139; the outputs on cells 12-15 stay with the
-        -- master meter above, meter.so pairs). The effective level folds
+        -- master meter above, live-output-recorder.so pairs). The effective level folds
         -- in faderGain (the MPC fader law) from the TVU.smvol cache.
         if CFG.meterVU and connected and S.bp() == 14 and tick % 25 ~= 0 then
           if tick % 25 == 1 then
@@ -4892,7 +4892,7 @@ function S.OnLoad(...)
     callAndLog(mpc.currentSequence, "GetBPM")
   end
   log("mixer v1.9.3 V162 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
-      .. " VOL B VU + track VU via OXIE16 Meter, non-invasive track mapping from host objects)")
+      .. " VOL B VU + track VU via Live Track Recorder, non-invasive track mapping from host objects)")
 end
 
 function S.OnUnload(...)

@@ -3,10 +3,11 @@
   "qlinkGroups": "rows",
   "pages": [
     {
-      "name": "STEMS",
+      "name": "RECORDER",
       "controls": [
         { "param": "Arm Track", "widget": "switch" },
-        { "param": "Record Stems", "widget": "switch" }
+        { "param": "Record Tracks", "widget": "switch" },
+        { "widget": "text", "text": "@Parameter 2" }
       ]
     }
   ]

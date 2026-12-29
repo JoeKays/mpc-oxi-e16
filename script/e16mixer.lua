@@ -287,7 +287,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   -- (the same luminance scale, so the hue stays put). At silence (VU 0) and
   -- inside the OWN window the value arc returns: the fader is what the user
   -- is reading then, and a turned knob must not hide its echo. v1.7.0: VOL A
-  -- too (per-track VU via the OXIE16 Meter insert); VOL B cells 12-15 keep
+  -- too (per-track VU via the Live Track Recorder insert); VOL B cells 12-15 keep
   -- the master pair VU, cells 0-11 the submix/return insert VU.
   local isVol = (pg == P_VOL or pg == PVOLB) and not qc(i)   -- a Q-Link looks the same on every page: a plain arc
   local mtr = nil

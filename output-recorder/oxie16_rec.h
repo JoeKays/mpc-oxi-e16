@@ -1,5 +1,5 @@
 /*
- * oxie16_rec.h - stage 1 recorder for the oxie16-meter tap.
+ * oxie16_rec.h - stage 1 recorder for the live-output-recorder tap.
  *
  * Included by oxie16_meter.c right before the interposers (see the 5 hooks
  * listed in README-rec.txt). Records one or two stereo pairs of the live
@@ -14,7 +14,7 @@
  *    24-bit packed, writes with raw syscalls (bypasses every libc wrapper,
  *    including the sidekick add-in's), refreshes the WAV header every ~2 s
  *    of audio, finalizes on stop.
- *  - control thread (the Lua caller): rec_start() / rec_stop() / status via
+ *  - control thread (the Lua caller, or the one of oxie16_button.h): rec_start() / rec_stop() / status via
  *    oxie16_rec(), same in-place INTEGER slot contract as the other bridge
  *    functions. Inputs are read from the argument slots, results are written
  *    back into the same slots.
@@ -314,7 +314,7 @@ static void *rec_writer(void *unused)
 /* ---- control thread ------------------------------------------------ */
 static int rec_fail(int code) { dbg("rec: start failed, code=%d\n", code); atomic_store(&g_rec.err, code); return 0; }
 
-static int rec_start(int64_t p0, int64_t p1)
+static int rec_begin(int64_t p0, int64_t p1)
 {
     Rec *r = &g_rec;
     init_syms();
@@ -425,6 +425,18 @@ static int rec_start(int64_t p0, int64_t p1)
         return rec_fail(REC_E_THREAD);
     }
     return 1;
+}
+
+/* a script and the button may ask at the same time */
+static void rec_started(void);                       /* oxie16_button.h */
+static int rec_start(int64_t p0, int64_t p1)
+{
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&one);
+    int ok = rec_begin(p0, p1);
+    pthread_mutex_unlock(&one);
+    if (ok) rec_started();
+    return ok;
 }
 
 static void rec_stop(void)

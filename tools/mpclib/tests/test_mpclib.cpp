@@ -142,6 +142,13 @@ int main()
     Track* drum = new Track; drum->name = strdup("Drum Track"); drum->x = new TrackX; drum->x->owner = programWith(nullptr, 3);
     Track* submix = new Track; submix->name = strdup("Submix 1"); submix->strip = programWith(nullptr, 0);
     g_tracks[0] = drum; g_tracks[1] = submix;
+    {   // an audio track: its own pointer counts, over X there is a program without its inserts
+        Track* t = new Track; t->strip = programWith(nullptr, 3); t->x = new TrackX; t->x->owner = new Program;
+        const uint64_t view = (uint64_t)static_cast<TrackView*>(t);
+        if (mpclib::programOf(view) != (uint64_t)t->strip) { printf("program of an audio track\n"); return 1; }
+        t->strip = nullptr; if (mpclib::programOf(view) != (uint64_t)t->x->owner) { printf("program over X\n"); return 1; }
+        delete t;
+    }
     int64_t v[5] = {};
     call(0, v, 0); if (v[0] != 1 || v[1] != mpclib::kInterface) { printf("version\n"); return 1; }
     if (lua(10, 0, 0, 0, 0) || lua(33, 0, 0, 0, 0) || lua(-1, 0, 0, 0, 0) || lua(17, 0, 0, 0, 0, 4) || lua(17, 0, 0, 0, 0, 0x13, 1)) { printf("not refused\n"); return 1; }

@@ -1,5 +1,5 @@
 /*
- * oxie16-meter: master audio metering tap for Akai MPC Gen2 (aarch64, glibc).
+ * live-output-recorder: master audio metering tap for Akai MPC Gen2 (aarch64, glibc).
  *
  * Two roles in one shared object, installed as an LD_PRELOAD add-in (open-mpc
  * addin pattern; install.sh/addin-lib.sh are the generic upstream ones):
@@ -506,6 +506,7 @@ static void dbg(const char *fmt, ...)
 
 #include "oxie16_flac.h"
 #include "oxie16_rec.h"
+#include "oxie16_button.h"
 
 #define OPEN_COMMON(flags)                                            \
     int mode = 0;                                                      \

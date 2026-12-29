@@ -1,5 +1,5 @@
-// The two switches of the insert: "Arm Track" and "Record Stems". See README.md for the command.
-#include "../src/OXIE16Meter.cpp"
+// The two switches of the insert: "Arm Track" and "Record Tracks". See README.md for the command.
+#include "../src/LiveTrackRecorder.cpp"
 
 #include <cstdio>
 #include <thread>
@@ -16,7 +16,7 @@ static intptr_t host(AEffect*, int32_t opcode, int32_t, intptr_t, void*, float)
     g_told += opcode == audioMasterAutomate;
     return 0;
 }
-static void block(OXIE16Meter& p)
+static void block(LiveTrackRecorder& p)
 {
     static float l[128], r[128];
     float* io[2] = { l, r };
@@ -26,7 +26,7 @@ static void block(OXIE16Meter& p)
 int main()
 {
     AEffect fx{};
-    OXIE16Meter a, b;
+    LiveTrackRecorder a, b;
     a.effect_ = b.effect_ = &fx;
     a.host_ = b.host_ = host;
     check(a.getBool(kArm) && !a.getBool(kRun), "new: armed, not recording");
@@ -37,7 +37,7 @@ int main()
     block(a); block(a); block(b);
     check(g_told == 1, "the host hears of it once");
     const std::vector<uint8_t> saved = a.internalSaveState();
-    { OXIE16Meter c; c.internalLoadState(saved.data(), saved.size()); check(!c.getBool(kArm), "saved with the project"); }
+    { LiveTrackRecorder c; c.internalLoadState(saved.data(), saved.size()); check(!c.getBool(kArm), "saved with the project"); }
 
     a.set(kRun, 1.0f); wait(150);
     check(meter_run() == 0, "ignored right after the start");
@@ -62,6 +62,16 @@ int main()
 
     a.setNormalised(kArm, 1.0f); a.setNormalised(kArm, 0.0f); wait(150);
     check(meter_run() == 0, "the host nudges parameter 0: nothing starts");
+    const auto run = [&](int ms, bool both) { for (int i = 0; i < ms / 10; ++i) { block(a); if (both) block(b); wait(10); } };
+    meter_arm(a.regId(), true); meter_arm(b.regId(), true); run(600, true);
+    check(a.displayText(kCount) == "2/2 tracks armed" && b.get(kCount) == (2 << 8 | 2), "the page counts the inserts");
+    g_told = 0; run(300, true); check(g_told == 0, "and is quiet while nothing changes");
+    meter_arm(b.regId(), false); run(600, true);
+    check(a.displayText(kCount) == "1/2 tracks armed" && g_told >= 3, "one is not armed: every insert shows it");
+    a.internalLoadState(saved.data(), saved.size()); run(600, true);
+    check(a.displayText(kCount) == "0/2 tracks armed" && (int)a.get(kCount) == 2, "a project brings no old number along");
+    run(1600, false); check(a.displayText(kCount) == "0/1 tracks armed", "a deleted insert that waits for Undo does not count");
+    wait(1500); block(a); check(a.displayText(kCount) == "0/1 tracks armed", "nor does a pause of the audio change it");
     printf("%d failed\n", g_failed);
     return g_failed != 0;
 }

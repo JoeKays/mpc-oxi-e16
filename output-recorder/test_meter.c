@@ -1,5 +1,5 @@
 /*
- * Host self-test for meter.so (LD_PRELOAD route, M1' gate). No Lua needed:
+ * Host self-test for live-output-recorder.so (LD_PRELOAD route, M1' gate). No Lua needed:
  * this builds fake Lua 5.4 call frames with the same layout the MPC
  * interpreter presents (lua_State.top at 16, ci at 32, 16-byte TValues,
  * func slot first, top right above the args) and drives the real exports
@@ -81,7 +81,7 @@ static void hw_params_fill(struct ox_snd_pcm_hw_params *hp,
 
 int main(void)
 {
-    const char *dir = "/tmp/oxie16-meter-test";
+    const char *dir = "/tmp/live-output-recorder-test";
     char pcmpath[256], plain[256];
     mkdir(dir, 0755);
     snprintf(pcmpath, sizeof pcmpath, "%s/pcmtest0", dir);
@@ -95,7 +95,7 @@ int main(void)
 
     int (*getLevels)(void *) = (int (*)(void *))dlsym(RTLD_DEFAULT, "oxie16_getLevels");
     int (*info)(void *)      = (int (*)(void *))dlsym(RTLD_DEFAULT, "oxie16_meter_info");
-    CHECK(getLevels != NULL && info != NULL, "exports found (meter.so preloaded?)");
+    CHECK(getLevels != NULL && info != NULL, "exports found (live-output-recorder.so preloaded?)");
     if (!getLevels || !info) return 1;
 
     /* --- bridge before any audio: all zeros, no crash --- */

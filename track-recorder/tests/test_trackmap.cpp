@@ -14,12 +14,12 @@
 #include <vector>
 #include "../src/oxie16_trackmap.h"
 
-std::atomic<int> g_reg_ok{0}, g_reg_fail{0};      // OXIE16Meter.cpp has them
+std::atomic<int> g_reg_ok{0}, g_reg_fail{0};      // LiveTrackRecorder.cpp has them
 
 class Meter : public mpc::Plugin
 {
 public:
-    static mpc::PluginInfo info() { mpc::PluginInfo i; i.name = "OXIE16 Meter"; i.vendor = "JoeKays"; i.uniqueId = MPC_FOURCC('O', 'x', 'M', 't'); i.numInputs = 2; i.numOutputs = 2; return i; }
+    static mpc::PluginInfo info() { mpc::PluginInfo i; i.name = "Track Rec"; i.vendor = "JoeKays"; i.uniqueId = MPC_FOURCC('O', 'x', 'M', 't'); i.numInputs = 2; i.numOutputs = 2; return i; }
     Meter() : mpc::Plugin(info()) { static int next = 1; id_ = next++; }
     int64_t regId() const { return id_; }
     void process(mpc::ProcessContext&) override {}
@@ -62,7 +62,7 @@ struct TrackView
 };
 struct Track : TrackHead, TrackView {};
 
-static Track* volatile g_tracks[2];      // keeps the stand-ins from being optimised away
+static Track* volatile g_tracks[3];      // keeps the stand-ins from being optimised away
 
 static Program* programWith(AEffect* fx, size_t slot)
 {
@@ -99,28 +99,30 @@ static bool rowIs(const int64_t* v, const char* name)
 
 int main()
 {
-    static char wrapper[3][64];
+    static char wrapper[4][64];
     std::vector<AEffect*> fx;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         fx.push_back(VSTPluginMain(host));
         fx.back()->resvd2 = (VstIntPtr)wrapper[i];       // the host's per-instance object
     }
     Track* drum = new Track; drum->name = strdup("Drum Track"); drum->x = new TrackX; drum->x->owner = programWith(fx[0], 3);
     Track* submix = new Track; submix->name = strdup("Submix 1"); submix->strip = programWith(fx[1], 0);
-    g_tracks[0] = drum; g_tracks[1] = submix;
+    Track* audio = new Track; audio->name = strdup("Audio 001"); audio->strip = programWith(fx[3], 3);     // over X: a program without its inserts
+    audio->x = new TrackX; audio->x->owner = new Program;
+    g_tracks[0] = drum; g_tracks[1] = submix; g_tracks[2] = audio;
 
-    const char* expected[3] = { "Drum Track", "Submix 1", nullptr };
+    const char* expected[4] = { "Drum Track", "Submix 1", nullptr, "Audio 001" };
     int64_t v[5] = {};
-    if (snapshot(v) != 3) { printf("rows=%lld, expected 3\n", (long long)v[0]); return 1; }
-    for (int page = 0; page < 3; ++page)
+    if (snapshot(v) != 4) { printf("rows=%lld, expected 4\n", (long long)v[0]); return 1; }
+    for (int page = 0; page < 4; ++page)
     {
         if (page) call(page, v);
         if (v[1] != page + 1 || !rowIs(v, expected[page]))
         { printf("wrong row: page=%d id=%lld valid=%lld\n", page, (long long)v[1], (long long)v[4]); return 1; }
     }
     fx[2]->dispatcher(fx[2], 1, 0, 0, nullptr, 0.0f);    // effClose removes the instance
-    if (snapshot(v) != 2) { printf("rows=%lld after effClose, expected 2\n", (long long)v[0]); return 1; }
+    if (snapshot(v) != 3) { printf("rows=%lld after effClose, expected 3\n", (long long)v[0]); return 1; }
     call(0, v, 11, 0, 0, 0, true);
     printf("track map: ok\n");
     return 0;

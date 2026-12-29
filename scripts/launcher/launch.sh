@@ -3,14 +3,14 @@
 # Started from the mode menu; MPC runs it with /bin/sh (BusyBox ash), cwd and
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
-#      and the one of mixer and clips     -> /nvme/MPC Documents/Devices/WebMixer/
+#      and the one of the Live Mixer      -> /nvme/MPC Documents/Devices/WebMixer/
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
-#   3. the OXIE16 Meter add-in            -> /data/mpc-addins/oxie16-meter/
+#   3. the Live Output Recorder            -> /data/mpc-addins/live-output-recorder/
 #   4. the library mpclib.so and the web server
 #                                          -> /data/mpc-addins/oxie16/
 #      and the pages of mixer and editor   -> /data/mpc-addins/webmixer/, e16layout/
-#   5. the OXIE16 Meter VST2 insert       -> /nvme/VST2 Plugins/
+#   5. the Live Track Recorder VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
 #   7. one `systemctl restart acvs` at the very end
 # The E16 scene (e16mixer.lua) can NOT be installed from here: the E16 is a
@@ -64,7 +64,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     fi
     MIXDIR="$ROOT/nvme/MPC Documents/Devices/WebMixer"        # it names no port, so the MPC loads it without an E16 too
     if mkdir -p "$MIXDIR" && cp "$PKG/WebMixer.lua" "$PKG/WebMixer.ini" "$MIXDIR/"; then
-        ok "script of mixer and clips copied to $MIXDIR"
+        ok "script of the Live Mixer copied to $MIXDIR"
         for f in "$DEVDIR"/track-template.*; do               # up to v1.9.3 they were there; the old ones stay
             [ ! -f "$f" ] || [ -f "$MIXDIR/${f##*/}" ] || cp "$f" "$MIXDIR/" || log "WARN: could not copy $f"
         done
@@ -79,7 +79,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
         rm -f "$OLDWEB/OXIE16Web.lua" "$OLDWEB/OXIE16Web.ini"
         [ ! -d "$OLDWEB" ] || rmdir "$OLDWEB" 2>/dev/null || log "WARN: $OLDWEB is not empty, left there"
     else
-        fail "could not copy the script of mixer and clips to $MIXDIR"
+        fail "could not copy the script of the Live Mixer to $MIXDIR"
     fi
 fi
 
@@ -106,6 +106,16 @@ page() {   # id what
     fi
 }
 
+# The add-in of an older version under another name: out of LD_PRELOAD and its files away
+retire() {   # its-folder its-library what
+    [ -f "$ADDINS/$1/$2" ] || return 0
+    if (cd "$ADDINS/$1" && sh uninstall.sh -y -n -t "$ADDINS/$1" >> "$LOG" 2>&1) && [ ! -f "$ADDINS/$1/$2" ]; then
+        ok "$3 of an older version removed"
+    else
+        log "WARN: $3 of an older version could not be removed"
+    fi
+}
+
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "2/$STEPS Sidekick panel add-in -> $ADDINS/sidekick/"
     SK="$ADDINS/sidekick"
@@ -125,41 +135,41 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "3/$STEPS OXIE16 Meter add-in -> $ADDINS/oxie16-meter/"
-    addin metering oxie16-meter "OXIE16 Meter add-in"
+    step "3/$STEPS Live Output Recorder -> $ADDINS/live-output-recorder/"
+    addin output-recorder live-output-recorder "Live Output Recorder"
+    [ "$FAILED" = 1 ] || retire oxie16-meter meter.so "the meter add-in"      # its name up to v1.9.3
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "4/$STEPS library, web server and pages -> $ADDINS/oxie16/"
     OLD="$ADDINS/oxie16"
-    if [ -f "$OLD/oxie16bridge.so" ]; then          # up to v1.9.3: takes its library out of LD_PRELOAD and its files away
-        if (cd "$OLD" && sh uninstall.sh -y -n -t "$OLD" >> "$LOG" 2>&1) && [ ! -f "$OLD/oxie16bridge.so" ]; then
-            ok "the bridge of an older version removed"
-        else
-            log "WARN: the bridge of an older version could not be removed, it does no harm"
-        fi
-    fi
+    retire oxie16 oxie16bridge.so "the bridge"            # up to v1.9.3
     addin oxie16 oxie16 "library and web server"
     if [ "$FAILED" = 0 ]; then                                # the editor was in there up to v1.9.3
         for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt; do rm -f "$OLD/$f"; done
     fi
-    page webmixer "mixer and clips"
+    page webmixer "the Live Mixer"
     page e16layout "the layout editor"
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "5/$STEPS OXIE16 Meter VST2 insert -> /nvme/VST2 Plugins/"
-    VSTPKG="$PKG/meter-insert/JoeKays - VST - OXIE16 Meter"
+    step "5/$STEPS Live Track Recorder VST2 insert -> /nvme/VST2 Plugins/"
+    VSTPKG="$PKG/track-recorder/JoeKays - VST - Track Rec"
     VSTDST="$ROOT/nvme/VST2 Plugins"
     if [ -d "$VSTPKG" ]; then
-        rm -rf "$VSTDST/JoeKays - VST - OXIE16 Meter"
+        rm -rf "$VSTDST/JoeKays - VST - Track Rec"
         if mkdir -p "$VSTDST" && cp -r "$VSTPKG" "$VSTDST/"; then
-            ok "OXIE16 Meter VST2 plugin copied to $VSTDST/"
+            ok "Live Track Recorder copied to $VSTDST/"
+            # its names up to v1.9.3 and in test versions; all have the same ID, so only one may be there
+            for o in "OXIE16 Meter" "Live Track Recorder"; do
+                rm -rf "$VSTDST/JoeKays - VST - $o"
+                for d in "$ROOT"/media/*/"VST2 Plugins/JoeKays - VST - $o"; do [ ! -d "$d" ] || log "WARN: please delete the old plugin $d"; done
+            done
         else
             fail "could not copy the VST2 plugin to $VSTDST/"
         fi
     else
-        fail "pkg/meter-insert/JoeKays - VST - OXIE16 Meter/ missing"
+        fail "pkg/track-recorder/JoeKays - VST - Track Rec/ missing"
     fi
 fi
 

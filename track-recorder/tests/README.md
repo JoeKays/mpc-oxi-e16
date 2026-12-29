@@ -2,7 +2,7 @@
 
 `tools/build.py` compiles **every** `.cpp` in `../src/` into the plugin `.so`/`.dll`.
 These two files are standalone Linux test programs with their own `main()`, so
-they live here instead of in `src/` — otherwise they collide with `OXIE16Meter.cpp`
+they live here instead of in `src/` — otherwise they collide with `LiveTrackRecorder.cpp`
 (duplicate `VSTPluginMain`, duplicate `oxie16_meter_vst`, conflicting `g_meter`
 and Linux-only syscalls in the Windows native build).
 

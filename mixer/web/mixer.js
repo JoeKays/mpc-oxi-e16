@@ -100,7 +100,7 @@
     if (id < 128) { s.head.type = 'button'; s.head.title = 'Select this track on the MPC. Right click or long press: rename, settings, delete'; hold(s); s.head.addEventListener('click', () => choose(s)); }
     s.keys = h('div', { className: 'mx-keys' }, but('mute', 'M', 'Mute'), but('solo', 'S', 'Solo'),
       s.a = h('button', { type: 'button', className: 'mx-auto', title: 'Automation: off, read, write' }), but('arm', '\u25CF', 'Record arm'));
-    s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Record this channel with the stem recorder (FLAC)' }, '\u25CF Stem'); s.keys.append(s.st); s.stem = '-';
+    s.st = h('button', { type: 'button', className: 'mx-stem', title: 'Live Track Recorder: record this channel to a file (FLAC)' }, '\u25CF Live'); s.keys.append(s.st); s.stem = '-';
     s.st.addEventListener('click', () => { s.stem = s.stem === '1' ? '0' : '1'; s.until.stem = performance.now() + 900; marks(s); Live.mix(OP.stem, id, +s.stem); });
     s.a.addEventListener('click', () => { s.auto = (s.auto + 1) % 3; s.until.auto = performance.now() + 900; marks(s); Live.mix(OP.auto, id, s.auto); });
     s.mon = h('button', { type: 'button', className: 'mx-mon' }); s.st.before(s.mon); s.f = {};
@@ -370,7 +370,7 @@
     for (const w of ['mute', 'solo', 'arm']) { s.b[w].classList.toggle('on', !!s.on[w]); s.b[w].setAttribute('aria-pressed', String(!!s.on[w])); }
     s.el.classList.toggle('muted', !!s.on.mute);
     s.st.hidden = s.stem === '-'; s.st.disabled = rolling; s.st.className = 'mx-stem' + (s.stem !== '1' ? '' : rolling ? ' on rec' : ' on');
-    s.st.setAttribute('aria-pressed', String(s.stem === '1')); s.st.setAttribute('aria-label', 'Stem recording ' + s.title);
+    s.st.setAttribute('aria-pressed', String(s.stem === '1')); s.st.setAttribute('aria-label', 'Record to a file: ' + s.title);
     s.a.hidden = s.auto < 0; s.a.className = 'mx-auto a' + s.auto; s.a.textContent = AUTO[s.auto] || '';
     s.a.setAttribute('aria-label', 'Automation ' + (AUTO[s.auto] || '') + ' ' + s.title);
   }
@@ -379,11 +379,11 @@
   let chosen = 0;                                             // until then our own choice counts, the MPC needs a moment
   const FULL_DRIVE = 'writing failed. Is the drive full?';
   const RECS = [                                              // the two recorders; fails = count of errors, a new one is said for a while
-    { key: 'stems', go: 5, bit: 2, name: 'Stems', fails: null, err: { 1: 'no channel with the OXIE16 Meter insert was found.', 2: 'the folder for recordings cannot be written.', 3: 'not enough memory.', 5: FULL_DRIVE, 6: 'the last recording is still being finished.', 8: 'no channel is switched on. Tap Stem on the channels to record.' } },
-    { key: 'master', go: 6, bit: 1, name: 'Master', fails: null, err: { 0: 'the meter add-in is missing or too old.', 1: 'no sound was played yet.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
+    { key: 'stems', go: 5, bit: 2, name: 'Tracks', what: 'Track recorder', fails: null, err: { 1: 'no channel with the insert Track Rec was found.', 2: 'the folder for recordings cannot be written.', 3: 'not enough memory.', 5: FULL_DRIVE, 6: 'the last recording is still being finished.', 8: 'no channel is switched on. Tap File on the channels to record.' } },
+    { key: 'master', go: 6, bit: 1, name: 'Outputs', what: 'Output recorder', fails: null, err: { 0: 'the Live Output Recorder is missing or too old.', 1: 'no sound was played yet.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
   ];
   let failed = '', failedAt = 0, said = null;
-  let rolling = false;                                        // the stem recorder runs: no switching now
+  let rolling = false;                                        // the track recorder runs: no switching now
   const sets = (e, name, v) => { if (e.getAttribute(name) !== v) e.setAttribute(name, v); };     // this runs with every picture: write only what changed
   function take(mix) {
     rolling = !!(Live.data.rec & 2);
@@ -391,9 +391,9 @@
       const t = mix[r.key], b = $('mx-go').querySelector(`[data-go="${r.go}"]`), on = !!(Live.data.rec & r.bit);
       b.hidden = !t; b.classList.toggle('on', on); sets(b, 'aria-pressed', String(on)); sets(b, 'aria-label', 'Record ' + r.name);
       if (!t) continue;
-      const text = on ? `\u25CF ${Math.floor(t[0] / 60)}:${String(t[0] % 60).padStart(2, '0')}` : r.name;
+      const text = on ? `\u25CF ${Math.floor(t[0] / 60)}:${String(t[0] % 60).padStart(2, '0')}` : '\u25CF ' + r.name;
       if (b.textContent !== text) b.textContent = text;
-      if (r.fails !== null && t[3] !== r.fails) { failed = r.name + ': ' + (r.err[t[2]] || 'the recorder does not answer (error ' + t[2] + ').'); failedAt = performance.now(); }
+      if (r.fails !== null && t[3] !== r.fails) { failed = r.what + ': ' + (r.err[t[2]] || 'the recorder does not answer (error ' + t[2] + ').'); failedAt = performance.now(); }
       r.fails = t[3];
     }
     for (const [x, on] of [[1, mix.play], [3, mix.rec], [4, mix.dub]]) {
@@ -554,7 +554,7 @@
     view = v; since = performance.now(); selected = null; Clips.reset();
     for (const x of Object.keys(VIEWS)) $('mixer').classList.toggle('v-' + x, x === v);
     for (const b of $('mx-view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', String(b.dataset.view === v)); }
-    document.title = VIEWS[v];
+    document.title = 'Live Mixer' + (v === 'mixer' ? '' : ': ' + VIEWS[v]);
     split(high);
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
     if (open) ask();

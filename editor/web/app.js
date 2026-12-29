@@ -392,7 +392,7 @@
     const out = h('output', {}, String(sim.counts.track));
     $('project').replaceChildren(h('label', {}, 'Tracks in the test project', h('input', { type: 'range', min: 0, max: 32, value: sim.counts.track, oninput: (ev) => { sim.counts.track = +ev.target.value; out.textContent = ev.target.value; } }), out),
       h('label', {}, h('input', { type: 'checkbox', checked: sim.signal, onchange: (ev) => { sim.signal = ev.target.checked; } }), 'Meter signal'),
-      ...[['master', 'Record master'], ['stems', 'Record stems']].map(([k, t]) => h('label', {}, h('input', { type: 'checkbox', id: 'rec-' + k, checked: sim.rec[k], onchange: (ev) => { sim.rec[k] = ev.target.checked; } }), t)));
+      ...[['master', 'Record outputs'], ['stems', 'Record tracks']].map(([k, t]) => h('label', {}, h('input', { type: 'checkbox', id: 'rec-' + k, checked: sim.rec[k], onchange: (ev) => { sim.rec[k] = ev.target.checked; } }), t)));
   }
   function renderProblems() {
     $('problems').replaceChildren(...C.validate(map).slice(0, 12).map((e) => btn(e.msg, () => {
@@ -489,8 +489,8 @@
     const pickOne = (k, name) => select(name, entries(C.TITLE_CHOICES[k]), tb[k], (v) => set(k, v));
     const type = (k, name, max, tip) => text(name, tb[k], (v) => set(k, v, k + id), { maxLength: max, title: tip || '' });
     return [field('Alignment', pickOne('align', 'Title alignment')),
-      field('Record master', type('recMaster', 'Text while the master records', C.REC_TEXT_MAX, 'Empty = no mark')),
-      field('Record stems', type('recStems', 'Text while stems record', C.REC_TEXT_MAX, 'Empty = no mark')),
+      field('Record outputs', type('recMaster', 'Text while the outputs record', C.REC_TEXT_MAX, 'Empty = no mark')),
+      field('Record tracks', type('recStems', 'Text while tracks record', C.REC_TEXT_MAX, 'Empty = no mark')),
       field('Both', type('recBoth', 'Text while both record', C.REC_TEXT_MAX, 'Empty = no mark')),
       field('Mark sits', pickOne('recPlace', 'Place of the record mark')),
       field('Mixer value', pickOne('mixer', 'Show the last mixer value')), field('Q-Link value', pickOne('qlink', 'Show the last Q-Link value')),
@@ -533,7 +533,7 @@
     return [h('h2', {}, 'Mapping'), group('Title bar (all pages)', titleBarFields(C.titleBar(map, null), (k, v, typing) => edit(() => { (map.titleBar = map.titleBar || {})[k] = v; }, typing), 'map')),
     group('Short channel names', h('p', { className: 'mut' }, 'For channels that still have their default name, like “Submix 1”. Renamed channels show their own name.'),
       entries(C.TYPES).filter(([k]) => k !== 'qlink').map(([k, t]) => field(t.name, text('Short name for ' + t.name, C.abbrOf(map)[k], (v) => edit(() => { (map.names = map.names || {})[k] = v; }, 'abbr' + k), { maxLength: C.ABBR_MAX }))),
-      field('Recording', text('Short name for a recording output', C.abbrOf(map).record, (v) => edit(() => { (map.names = map.names || {}).record = v; }, 'abbrrec'), { maxLength: C.ABBR_MAX, title: 'Shown on output encoders while the master records, e.g. RO11' }))),
+      field('Recording', text('Short name for a recording output', C.abbrOf(map).record, (v) => edit(() => { (map.names = map.names || {}).record = v; }, 'abbrrec'), { maxLength: C.ABBR_MAX, title: 'Shown on output encoders while the outputs record, e.g. RO11' }))),
     group('Short parameter names', h('p', { className: 'mut' }, 'Used by {short_param} in the title bar. Sends add their number: Snd1.'),
       entries(PNAMES).map(([k, t]) => field(t, text('Short name for parameter ' + t, map.params && map.params[k] !== undefined ? map.params[k] : C.PARAM_SHORT[k], (v) => edit(() => { (map.params = map.params || {})[k] = v; }, 'pshort' + k), { maxLength: C.PARAM_SHORT_MAX })))),
     group('Colors per parameter', h('p', { className: 'mut' }, 'Used by every encoder whose color is set to “per parameter”.'),

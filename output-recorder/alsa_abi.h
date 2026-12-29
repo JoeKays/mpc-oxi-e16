@@ -1,6 +1,6 @@
 /*
  * alsa_abi.h - minimal mirror of the kernel uapi PCM ABI (include/uapi/sound/asound.h)
- * for oxie16-meter. Verified against torvalds/linux master 2026-12-11.
+ * for live-output-recorder. Verified against torvalds/linux master 2026-12-11.
  *
  * The PCM uapi is a frozen ABI. We mirror the pieces meter.c needs instead of
  * depending on linux-libc-dev, so the .so builds with a bare aarch64 glibc
