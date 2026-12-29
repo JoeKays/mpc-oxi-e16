@@ -46,6 +46,8 @@ dir presets = /nvme/MPC Documents/Devices/MyApp | preset-
 
 A new app and a changed `web.conf` count at once, no restart.
 
+There is a small one to start with in [`example/`](https://github.com/JoeKays/mpc-live-web-server/tree/main/example).
+
 ## The script
 
 The server needs nothing else. For the way between page and script there is `live-web-server.lua`, which uses the [Live Library](../live-library/README.md), as the Lua of
@@ -102,6 +104,6 @@ the patch *restore addins after a reboot* of OpenMPC is installed. Without it th
 
 ```
 sh build.sh              # for this computer, with "arm64" for the MPC (docker)
-bash test_starter.sh     # after build.sh
+bash test_starter.sh     # after build.sh, in its repository there is test_server.sh too
 build/live-web-server -f -a <folder with app folders> -d /tmp/live-web-server        # try a page on a Linux computer
 ```
