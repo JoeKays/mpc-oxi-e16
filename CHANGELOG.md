@@ -1,5 +1,36 @@
 # Changelog
 
+## v1.9.1
+
+*(Released 29.12.2026)*
+
+**The clip panel:** the settings of a clip, its row and the arrangement beside the clip matrix. Guide:
+[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md#the-clip-panel)
+
+> **Updating from v1.9.0 or v1.8.0:** only the MPC side changed, the E16 keeps its scene.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. Open `http://<address of the MPC>:8616/#clips` or `/#both` in a browser in the same network and reload the page once.
+>
+> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too.
+
+### Added
+- **Clips:** start, end, loop, launch mode, launch quantization, legato and color. Flatten for audio clips. Edit Clip, Grid View, Copy Clip To
+  Arrangement and Clip Settings open on the MPC for the clip.
+- **Rows:** color, also for all clips of the row, and a tempo of their own.
+- **Follow actions** with their time, for one row or for all.
+- **Snapshots** of a row: take and clear.
+- **Arrangement:** loop, punch in and punch out.
+- The row buttons show the color of the row, a follow action and a snapshot.
+
+### Changed
+- While a window is open on the MPC, the clips, the mixer and the settings on the page are locked, so nothing gets lost.
+
+### Fixed
+- `Close the window on the MPC first` stayed for ten seconds, even when the window was closed long ago.
+- A mapping with escaped letters (`\u00e4`) could not be read on the MPC.
+
 ## v1.9.0
 
 *(Released 28.12.2026)*

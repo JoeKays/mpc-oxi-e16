@@ -179,6 +179,25 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | 32 | tempo in 1/50 BPM |
 | 33 | the sum of the name of the clip on the screen, right before 29 with delete or rename. The new name comes with 22 and 24 |
 | 34 | the clip to copy: channel = column, value = row; right before 29 with paste. Never over another clip |
+| 37 | "the panel shows this slot", every second: channel = column (155 = the row alone), value = row (0 = the arrangement). `one` stops 3 seconds after the last one |
+| 38, 39, 40 | one value of the panel, 24 bits in three lines, channel = which one (below). 38: the upper 10 bits + 1024 * check, 39: the lower 14 bits `n`, 40: does it, value = column * 128 + row. check = the lowest 4 bits of `n ^ n>>4 ^ n>>8 ^ n>>12`; if it is wrong, or a part is missing, nothing happens |
+
+What 40 sets. Positions are pulses, 960 for a quarter:
+
+| Channel | Of | Value |
+| --- | --- | --- |
+| 0 to 4 | clip | launch mode (0 trigger, 1 toggle), quantization (0 global, 1 off, 2 8 bars, 3 4 bars, 4 2 bars, 5 1 bar, 6 1/2 to 11 1/64), color, legato, loop |
+| 7 to 11 | clip | start, end, loop start, loop end, color as the track |
+| 26 to 30 | clip | flatten, flatten Elastique, edit clip, open Copy Clip To Arrangement, open Grid View |
+| 5, 6, 12 to 15 | arrangement | loop start, loop end, loop, punch, punch in, punch out |
+| 16, 17 | row | follow action (0 none, else the action + 1), its time |
+| 19, 20 | row | this follow action for all rows, no row has one |
+| 21, 22 | row | take a snapshot, clear it |
+| 23 | row | tempo in 1/50 BPM, 0 = none |
+| 24, 25 | row | color, the color of the row for its clips |
+
+Follow actions: 0 stop, 1 back to the arrangement, 2 previous, 3 previous or last, 4 next, 5 next or first, 6 the one that played before, 7 random
+with this one, 8 random without it, 9 + n row n.
 
 `mix` then has a field `clip`:
 
@@ -195,6 +214,11 @@ The clip pages (`web/clips.js`) use the same lines. Column = track 0-127, row 0 
 | `q` | launch quantization: 1 off, 2 8 bars, 3 4 bars, 4 2 bars, 5 1 bar, 7 1/4, 8 1/8, 9 1/16; `null` = not known |
 | `no` | why `set` is `null`: 1 no plugin or an old one, 2 the plugin does not know this version of the MPC software, 3 still looking; 0 = it is known |
 | `set` | `[fixed length, bars, record launch, clip record to, record arm, a tap selects, arrangement in the matrix]`, `null` = the plugin does not know them. Record launch: 0 clip, 1 record or clip, 2 record then clip, 3 record to selection. Clip record to: 0 overdub, 1 play. Record arm: 0 single, 1 multi |
+| `l` | rows in this part with something to show: `[row, color or -1, follow action + 1 or 0, snapshot]` |
+| `one` | the slot of the panel, `null` = no page shows one: `c`, `r` and, as far as they are known, the three below |
+| `one.clip` | `[start, end, loop start, loop end, loop, legato, launch mode, quantization, color (-1 = as the track), bits of what can be set (channel 0 to 6), beats of a bar, pulses of a beat, audio track]` |
+| `one.row` | `[color or -1, follow action + 1 or 0, its time, tempo or 0, snapshot, name]` |
+| `one.arr` | `[loop, loop start, loop end, punch (-1 = not known), punch in, punch out, beats of a bar, pulses of a beat]` |
 
 The states come from the meter plugin (`oxie16_meter_vst`, commands 19 and 20), all in one go. Without the plugin the script asks
 `mpc.clipMatrix` slot by slot; that knows playing, recording and stopped only. The clip matrix aperture of the device is not used: the MPC

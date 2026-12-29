@@ -26,7 +26,9 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   for all channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
 - **Clip matrix in the browser** - since v1.9.0: `#clips`, or `#both` with the mixer below:
   launch, record and edit clips and rows, with the launch and record settings
-  of the MPC. Guide: [`docs/CLIPS.md`](docs/CLIPS.md)
+  of the MPC. Since v1.9.1 with a panel for loop, launch settings and color of a
+  clip, follow actions, snapshots and tempo of a row, loop and punch of the
+  arrangement. Guide: [`docs/CLIPS.md`](docs/CLIPS.md)
 - **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
   MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 

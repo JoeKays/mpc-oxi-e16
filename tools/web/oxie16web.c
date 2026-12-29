@@ -335,7 +335,7 @@ static int todo(void) {                 // 1 = something waits
 }
 static void mixer(int op, int ch, int x) {
 	int i = 0;
-	if (op < 1 || op > 36 || ch < 0 || ch > 155 || x < 0 || x > 16383) return;
+	if (op < 1 || op > 40 || ch < 0 || ch > 155 || x < 0 || x > 16383) return;
 	while (i < mixn && (mix[i].op != op || (op != 1 && mix[i].ch != ch))) i++;
 	if (i == 64) return;
 	if (i == mixn) mixn++;

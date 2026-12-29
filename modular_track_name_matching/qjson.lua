@@ -30,7 +30,10 @@ return (function()
               cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); j = j + 6
             end
           end
-          out[#out + 1] = utf8.char(cp)
+          if cp < 0x80 then out[#out + 1] = string.char(cp)     -- the scripts of the MPC have no library utf8
+          elseif cp < 0x800 then out[#out + 1] = string.char(0xC0 | cp >> 6, 0x80 | cp & 63)
+          elseif cp < 0x10000 then out[#out + 1] = string.char(0xE0 | cp >> 12, 0x80 | cp >> 6 & 63, 0x80 | cp & 63)
+          else out[#out + 1] = string.char(0xF0 | cp >> 18, 0x80 | cp >> 12 & 63, 0x80 | cp >> 6 & 63, 0x80 | cp & 63) end
         else fail(s, j, "bad escape") end
       else out[#out + 1] = c; j = j + 1 end
     end

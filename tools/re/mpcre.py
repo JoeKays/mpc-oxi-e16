@@ -207,6 +207,36 @@ def check(e):
     same = bool(at) and min(at) in lay
     good &= same
     print("clip matrix in the engine  at %s: %s" % (hex(min(at)) if at else "-", "a known layout" if same else "UNKNOWN LAYOUT, kLayouts needs a new line"))
+    # what a clip and a row can be told: the functions by their code, which one is which by the command they make
+    same = bool(main)
+    for slot, word, want in re.findall(r"\{ (k\w+), (\d), (0x\w+) \}", re.search(r"known\[\] = \{(.*?)\};", src, re.S)[1]):
+        fn = e.pointer.get(main[0] + int(re.search(r"\b" + slot + r" = (0x\w+)", src)[1], 16)) if main else None
+        same = same and fn is not None and int(c[(fn - e.base) // 4 + int(word)]) == int(want, 16)
+    for at in (0x188, 0x190, 0x1a8, 0x1b0):
+        i = (e.pointer[main[0] + at] - e.base) // 4 if main else 0
+        same = same and [int(x) for x in c[i:i + 6]] == [0xd503245f, 0xf9418800, 0xf9400002, 0xf9400042 | (at - 0x188 + 16) // 8 << 10, 0xaa0203f0, 0xd61f0200]
+    good &= same
+    print("clips and rows             %s" % ("as expected" if same else "DIFFERENT, the panel beside the clips stays empty"))
+    def find(name):
+        w, m = table(name), table(name + "Mask")
+        ok = np.nonzero((c[:-len(w)] == w[0]) & (c[1:1 - len(w)] == w[1]))[0]
+        return [int(i) for i in ok if all((int(x) & k) == (y & k) for x, y, k in zip(c[i:i + len(w)], w, m))]
+    def makes(i):                                        # the vtables whose address the function called at word 38 loads
+        imm = int(c[i + 38]) & 0x3FFFFFF
+        i, page, out = i + 38 + imm - (1 << 26 if imm >> 25 else 0), {}, set()
+        for k in range(i, i + 80):
+            w = int(c[k])
+            if w & 0x9F000000 == 0x90000000:
+                x = (w >> 5 & 0x7FFFF) << 2 | w >> 29 & 3
+                page[w & 31] = (e.base + 4 * k & ~0xFFF) + (x - (1 << 21 if x >> 20 else 0) << 12)
+            elif w & 0xFFC00000 == 0x91000000 and w >> 5 & 31 in page: out.add(page[w >> 5 & 31] + (w >> 10 & 0xFFF))
+        return out
+    ints, bools = find("kClipSet"), find("kClipSwitch")
+    for name, cmd, where in (("launch mode", "24SetClipLaunchModeCommand", ints), ("launch quantization", "28SetClipLaunchQuantiseCommand", ints), ("colour", "20SetClipColourCommand", ints),
+                             ("legato", "20SetClipLegatoCommand", bools), ("loop", "18SetClipLoopCommand", bools), ("loop start", None, find("kLoopStart")), ("loop end", None, find("kLoopEnd"))):
+        hit = [i for i in where if cmd is None or makes(i) & {v for v, top in e.vtables(cmd)}]
+        good &= len(hit) == 1
+        print("%-26s at %s: %s" % ("set " + name, [hex(e.base + 4 * i) for i in hit], "as expected" if len(hit) == 1 else "NOT FOUND, it is greyed out"))
     print("The offsets of the data (docs/HOST_INTERNALS.md) cannot be checked here, look at the mixer on the device.")
     return 0 if good else 1
 

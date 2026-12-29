@@ -404,7 +404,10 @@ S.qjson = (function()
               cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); j = j + 6
             end
           end
-          out[#out + 1] = utf8.char(cp)
+          if cp < 0x80 then out[#out + 1] = string.char(cp)     -- the scripts of the MPC have no library utf8
+          elseif cp < 0x800 then out[#out + 1] = string.char(0xC0 | cp >> 6, 0x80 | cp & 63)
+          elseif cp < 0x10000 then out[#out + 1] = string.char(0xE0 | cp >> 12, 0x80 | cp >> 6 & 63, 0x80 | cp & 63)
+          else out[#out + 1] = string.char(0xF0 | cp >> 18, 0x80 | cp >> 12 & 63, 0x80 | cp >> 6 & 63, 0x80 | cp & 63) end
         else fail(s, j, "bad escape") end
       else out[#out + 1] = c; j = j + 1 end
     end
@@ -3708,13 +3711,17 @@ do
   -- CLIP MATRIX of the web page: only while it asks (op 28 with the rows it shows, op 1 has the columns). A column is a
   -- track (0-127), row 0 the arrangement. The states come from the meter plugin (oxie16_trackmap.h, cmd 19 and 20), all at once.
   -- Without it the matrix itself is asked, slot by slot. Not the aperture: the MPC shows that window on its screen.
-  local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, pos = {}, rows = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 } }
+  local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, pos = {}, rows = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 }, big = {}, small = {}, lines = {} }
   X.clip = K
   local function cm(name, ...)
     local ok, v = callm(mpc.clipMatrix, name, ...)
     if ok then return v end
   end
   local function int(v) return type(v) == "number" and math.floor(v) or nil end
+  local function safe(f, ...)                              -- an error in the panel must not stop the mixer and the clips
+    local ok, why = pcall(f, ...)
+    if not ok and why ~= K.bad then K.bad = why; log("clip panel: " .. tostring(why)) end
+  end
   function K.on() return tick - K.at < 150 and X.on() end
   function K.view()                                        -- first column and how many
     local o, a, b = sorted(), nil, nil
@@ -3803,6 +3810,8 @@ do
   end
   function K.step()
     if not K.on() then return end
+    safe(K.panel)
+    safe(K.deco)
     if tick % 5 == 0 or not K.first then K.head(); K.first = K.turn == 4 or K.first end
     local x, w = K.view()
     if w == 0 then return end
@@ -3829,10 +3838,11 @@ do
   function K.json()
     if not K.on() then return "" end
     local x, w = K.view()
-    local s, info, rows, pos = {}, {}, {}, {}
+    local s, info, rows, pos, signs = {}, {}, {}, {}, {}
     for c = x, x + w - 1 do pos[#pos + 1] = string.format("%02x", K.pos[c] or 255) end
     for r = K.y, K.y + K.h - 1 do
       rows[#rows + 1] = string.format("%x", math.min(15, K.row[r] or 0))
+      signs[#signs + 1] = K.lines[r]
       for c = x, x + w - 1 do
         local k = c << 8 | r
         s[#s + 1] = string.format("%x", math.min(15, K.st[k] or 0))
@@ -3840,15 +3850,24 @@ do
       end
     end
     local n = K.set
-    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"no":%d,"q":%s,"set":%s}',
+    return string.format(',"clip":{"rows":%d,"x":%d,"y":%d,"w":%d,"h":%d,"s":"%s","r":"%s","p":"%s","i":[%s],"sel":[%d,%d],"org":[%d,%d],"bpm":%s,"met":%s,"cnt":%s,"no":%d,"q":%s,"set":%s,'
+      .. '"l":[%s],"one":%s}',
       K.rows, x, K.y, w, K.h, table.concat(s), table.concat(rows), table.concat(pos), table.concat(info, ","), K.sel[1], K.sel[2], K.org[1], K.org[2],
       K.bpm and string.format("%.2f", K.bpm) or "null", tostring(K.met == true or type(K.met) == "number" and K.met > 0),
       tostring(K.cnt == true or type(K.cnt) == "number" and K.cnt > 0), K.no or 3, K.q or "null",
-      n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null")
+      n and "[" .. table.concat(n, ",", 0, 6) .. "]" or "null", table.concat(signs, ","), K.one or "null")
   end
   local function act(what, ok, why)
     log("clips: " .. what .. " " .. tostring(ok) .. (why ~= nil and " " .. tostring(why) or ""))
     if not ok then tell("The MPC did not do that: " .. what) end
+  end
+  function K.window(c, r, what)                            -- a window of the MPC for one clip
+    if not cm("HasClip", c, r) then return end
+    act("SelectClip track " .. (c + 1) .. " row " .. r, callm(mpc.clipMatrix, "SelectClip", c, r))
+    X.open(c, function()
+      if int(cm("GetSelectedClipColumn")) ~= c or int(cm("GetSelectedClipRow")) ~= r then tell("The MPC did not select the clip.") return end
+      X.mode(what)
+    end)
   end
   function K.clip(c, x)                                    -- x = row + action * 256
     local a, r = x >> 8, x & 255
@@ -3865,13 +3884,7 @@ do
     elseif r == 0 then return
     elseif a == 2 then
       if not cm("HasClip", c, r) then go("CreateClip", c, r) end
-    elseif a == 7 then                                     -- the window Clip Settings of the MPC
-      if not cm("HasClip", c, r) then return end
-      go("SelectClip", c, r)
-      X.open(c, function()
-        if int(cm("GetSelectedClipColumn")) ~= c or int(cm("GetSelectedClipRow")) ~= r then tell("The MPC did not select the clip.") return end
-        X.mode("Clip Settings")
-      end)
+    elseif a == 7 then K.window(c, r, "Clip Settings")
     elseif a == 4 then
       local f = K.from
       if not f or not cm("HasClip", f[1], f[2]) then tell("The copied clip is gone.") return end
@@ -3903,6 +3916,149 @@ do
       go(a == 4 and "ClearRow" or "DeleteRow", r)
     end
     K.info = {}
+  end
+  -- THE PANEL beside the matrix: one clip, its row or the arrangement (op 37 says which, every second). All positions are in
+  -- pulses. Reading is up to the plugin (cmd 24-27), setting to a script function if there is one, else to the plugin (cmd 28).
+  local function ask(cmd, a, b, c, d)
+    local fn = X.o.fn
+    local ok, r = pcall(function() return { fn(cmd, a or 0, b or 0, c or 0, d or 0) } end)
+    if not fn or not ok or #r ~= 5 then return { 0, 0, 0, 0, 0 } end
+    return r
+  end
+  local function low(v) return v & 0xFFFFFFFF end
+  local function sign(v) if v == 0 then return 4, 960 end return v & 0xFFFF, v >> 16 & 0xFFFF end      -- beats of a bar, pulses of a beat
+  function K.readClip(c, r)
+    local v = ask(24, c, r)
+    if v[1] ~= 1 then return nil, v[1] end
+    local n, p = sign(v[5])
+    return { from = low(v[2]), to = v[2] >> 32, ls = low(v[3]), le = v[3] >> 32, color = low(v[4]), q = v[4] >> 32 & 255, mode = v[4] >> 40 & 15,
+      loop = v[4] >> 44 & 1, legato = v[4] >> 45 & 1, can = v[4] >> 48 & 127, n = n, p = p }
+  end
+  function K.readRow(r)
+    local v = ask(25, r)
+    if v[1] ~= 1 then return nil, v[1] end
+    local bpm = v[4] >> 32 & 1 == 1 and string.unpack("<f", string.pack("<I4", low(v[4]))) or 0
+    if not (bpm >= 20 and bpm <= 1000) then bpm = 0 end
+    return { color = v[2] >> 32 & 1 == 1 and v[2] & 0xFFFFFF or -1, act = v[3] >> 32, pos = low(v[3]), bpm = bpm, snap = v[4] >> 33 & 1 }
+  end
+  function K.readArr()
+    local v = ask(27)
+    if v[1] ~= 1 then return nil, v[1] end
+    local n, p = sign(v[5])
+    local function at(x) return ((x & 0xFFFFF) * n + (x >> 20 & 0xFFF)) * p + (x >> 32 & 0xFFFF) end
+    local ok, on = callm(mpc.sequencer, "GetLoop")
+    return { loop = ok and (on == true or on == 1) and 1 or 0, ls = low(v[2]), le = v[2] >> 32,
+      punch = v[3] < 0 and -1 or v[3] >> 62 & 1, pin = v[3] < 0 and 0 or at(v[3]), out = v[3] < 0 and 0 or at(v[4]), n = n, p = p }
+  end
+  function K.deco()                                        -- what the launch buttons of the rows show, one row a time
+    K.at2 = ((K.at2 or 0) + 1) % math.max(1, K.h)
+    local r = K.y + K.at2
+    local line = X.o.fn and r < K.rows and K.readRow(r)
+    K.lines[r] = line and (line.color >= 0 or line.act > 0 or line.snap > 0) and string.format("[%d,%d,%d,%d]", r, line.color, line.act, line.snap) or nil
+  end
+  function K.panel()
+    local l = K.look
+    if not l or tick - l.at > 149 then K.one = nil return end
+    if tick % 10 ~= 0 and l.new ~= true then return end
+    l.new = nil
+    local c, r, clip, why = l.c, l.r, nil, nil
+    local a, line, n
+    if r == 0 then a, why = K.readArr()
+    else
+      if c < 128 and X.ch[c] then clip, why = K.readClip(c, r) end
+      line, n = K.readRow(r)
+      why = n or why
+    end
+    if (clip or line or a) == nil and why ~= K.whyOne then log("clips: the panel stays empty, reason " .. tostring(why)) end
+    K.whyOne = (clip or line or a) == nil and why or nil
+    local t = { string.format('"c":%d,"r":%d', c, r) }
+    if clip then
+      local ok, audio = callm(mpc.tracks, "IsTrackAudio", X.ch[c].raw)
+      t[#t + 1] = string.format('"clip":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]', clip.from, clip.to, clip.ls, clip.le, clip.loop, clip.legato, clip.mode, clip.q,
+        clip.color == 0 and -1 or clip.color & 0xFFFFFF, clip.can, clip.n, clip.p, ok and audio and 1 or 0)
+    end
+    if line then
+      local v = ask(26, r)
+      local s = v[1] == 1 and string.pack("<i8i8i8i8", v[2], v[3], v[4], v[5]):gsub("%z.*", ""):gsub("%c", " ") or ""
+      local head, last = s:match("^(.-)([\xC0-\xFF][\x80-\xBF]*)$")
+      if head and #last < (last:byte() < 0xE0 and 2 or last:byte() < 0xF0 and 3 or 4) then s = head end      -- cut in the middle of a character
+      t[#t + 1] = string.format('"row":[%d,%d,%d,%.2f,%d,%s]', line.color, line.act, line.pos, line.bpm, line.snap, str(s))
+    end
+    if a then t[#t + 1] = string.format('"arr":[%d,%d,%d,%d,%d,%d,%d,%d]', a.loop, a.ls, a.le, a.punch, a.pin, a.out, a.n, a.p) end
+    K.one = "{" .. table.concat(t, ",") .. "}"
+  end
+  local MARGIN = { [7] = "SetClipStart", [8] = "SetClipEnd", [9] = "SetClipLoopStart", [10] = "SetClipLoopEnd" }
+  local OPENS = { [29] = "Copy Clip To Arrangment", [30] = "Grid View" }                 -- the names of the MPC, with its typo
+  function K.change(f, c, r, x)                            -- docs/PROTOCOL.md, op 40
+    if popupOpen() then tell("Close the window on the MPC first.") return end
+    local at = r == 0 and " arrangement" or (c < 128 and f < 16 or f > 25) and " track " .. (c + 1) .. " row " .. r or " row " .. r
+    local function plugin(what, n, where, v, more)
+      local got = ask(28, n, where, v, more)[1]
+      act(what .. at .. " = " .. v, got == 1, got)
+      return got == 1
+    end
+    local function matrix(name, ...) act(name .. at, callm(mpc.clipMatrix, name, ...)) end
+    if K.look then K.look.new = true end
+    if f == 5 or f == 6 or f >= 12 and f <= 15 then        -- the arrangement
+      local a = K.readArr()
+      if r ~= 0 or not a then return end
+      if f == 5 and x < a.le or f == 6 and x > a.ls then plugin(f == 5 and "loop start" or "loop end", f, 0, x, 0)
+      elseif f == 12 then act("SetLoop", callm(mpc.sequencer, "SetLoop", x == 1))
+      elseif f > 12 then
+        local ok, p = pcall(function() return mpc.sequencer.recorderProperties end)
+        if not ok or a.punch < 0 then return end
+        if f == 13 then act("EnablePunchIn", callm(p, "EnablePunchIn", x == 1)) return end
+        if f == 14 and x >= a.out or f == 15 and x <= a.pin then tell("Punch in has to be before punch out.") return end
+        local bar = a.n * a.p
+        act("punch " .. (f == 14 and "in " or "out ") .. x, callm(p, f == 14 and "SetPunchInStartBBP" or "SetPunchInEndBBP", x // bar + 1, x % bar // a.p + 1, x % a.p))
+      end
+      return
+    end
+    if r < 1 or r >= (int(cm("GetRows")) or 0) then return end
+    if f < 12 or f > 25 then                               -- a clip
+      if c > 127 or not X.ch[c] or not cm("HasClip", c, r) then return end
+      if f < 5 then plugin(({ [0] = "launch mode", "quantization", "colour", "legato", "loop" })[f], f, c | r << 16, f == 2 and 0xFF000000 | x or x, 0)
+      elseif f == 11 then plugin("colour as track", 2, c | r << 16, 0, 0)
+      elseif f < 11 then
+        local v = K.readClip(c, r)
+        if not v then return end
+        if f == 7 and x >= v.to or f == 8 and x <= v.from or f == 9 and x >= v.le or f == 10 and x <= v.ls then return end
+        matrix(MARGIN[f], c, r, x)
+      elseif f == 26 or f == 27 then matrix(f == 26 and "FlattenClip" or "FlattenClipElastique", c, r)
+      elseif f == 28 then matrix("EditClip", c, r)
+      elseif OPENS[f] then K.window(c, r, OPENS[f]) end
+      if f == 2 or f == 11 then K.info[c << 8 | r] = nil end
+      return
+    end
+    if f == 21 or f == 22 then plugin(f == 21 and "take snapshot" or "clear snapshot", f - 4, r << 16, 0, 0) return end
+    if f == 23 then
+      if x == 0 then plugin("no tempo", 19, r << 16, 0, 0)
+      elseif x >= 1500 and x <= 15000 then matrix("SetRowTempoTrigger", r, x / 50) end
+      return
+    end
+    if f == 24 then matrix("SetRowColour", r, 0xFF000000 | x) return end
+    local line = K.readRow(r)
+    if not line then return end
+    if f == 25 then                                        -- the colour of the row for all its clips
+      if line.color < 0 then return end
+      for i = 0, 127 do
+        if X.ch[i] and cm("HasClip", i, r) and ask(28, 2, i | r << 16, 0xFF000000 | line.color, 0)[1] ~= 1 then tell("The MPC did not do that: colour of the clips") break end
+      end
+      log("clips: colour of row " .. r .. " for its clips")
+      K.info = {}
+      return
+    end
+    local function follow(n, v, pos) return ask(28, 16, n << 16, v - 1, pos)[1] end         -- v = 0 none, else the action + 1
+    if f == 16 then
+      local got = follow(r, x, line.act > 0 and line.pos or 15360)
+      act("follow action" .. at .. " = " .. (x - 1), got == 1, got)
+    elseif f == 17 then
+      if line.act > 0 and x >= 120 then local got = follow(r, line.act, x); act("action time" .. at .. " = " .. x, got == 1, got) end
+    elseif f == 19 or f == 20 then                         -- all rows like this one, or none
+      local bad
+      for n = 1, (int(cm("GetRows")) or 1) - 1 do if follow(n, f == 19 and line.act or 0, line.pos) ~= 1 then bad = n end end
+      act(f == 19 and "follow action for all rows" or "no follow actions", not bad, bad)
+    end
   end
   local KEYS = { [0] = "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix" }
   local MOST = { [0] = 1, 128, 3, 1, 1, 1, 1 }
@@ -3952,7 +4108,17 @@ do
     elseif op == 31 then K.setting(id, x)
     elseif op == 32 then K.tempo(x)
     elseif op == 33 then K.sum = x
-    elseif op == 34 then K.from = { id, x } end
+    elseif op == 34 then K.from = { id, x }
+    elseif op == 37 then
+      local l = K.look
+      K.look = { c = id, r = x, at = tick, new = not l or l.c ~= id or l.r ~= x or l.new }
+    elseif op == 38 then K.big[id] = x
+    elseif op == 39 then K.small[id] = x
+    elseif op == 40 then                                   -- a number of 24 bits came in two parts, the first with four bits to check them
+      local a, b = K.big[id], K.small[id]
+      K.big[id], K.small[id] = nil, nil
+      if a and b and (b ~ b >> 4 ~ b >> 8 ~ b >> 12) & 15 == a >> 10 then safe(K.change, id, x >> 7, x & 127, (a & 1023) << 14 | b) end
+    end
   end
   function X.run()                                         -- always, an encoder can start it too
     if X.made and tick >= X.made.at then made() end
@@ -3963,10 +4129,8 @@ do
   end
   function X.step()
     if tick % 5 == 0 then X.playing() end
-    if tick % (X.pop and 5 or 25) == 1 or X.pop == nil then
-      X.pop = popupOpen()
-      X.sel = X.current()
-    end
+    if tick % 5 == 1 or X.pop == nil then X.pop = popupOpen() end      -- the page locks its controls meanwhile
+    if tick % (X.pop and 5 or 25) == 1 or X.sel == nil or X.sel < 0 then X.sel = X.current() end
     if X.pop then return end                               -- a window is open on the MPC: hands off (LIMITATIONS L8)
     K.step()
     X.outs()
@@ -5115,7 +5279,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.9.0 V161 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
+  log("mixer v1.9.1 V161 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
       .. " VOL B VU + track VU via OXIE16 Meter, non-invasive track mapping from host objects)")
 end
 

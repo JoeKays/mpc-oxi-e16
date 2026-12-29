@@ -755,6 +755,90 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   end
 end)
 
+H.test("the panel beside the clips: a clip, its row, the arrangement", function()
+  local pic, todo, sent, old = nil, nil, {}, false
+  local clip = { 0, 7680, 0, 3840, 1, 0, 1, 0, 0xFF40E080 }                    -- start, end, loop start and end, loop, legato, mode, quantization, colour
+  local rows = {}; for r = 1, 9 do rows[r] = { act = 0, pos = 0, bpm = 0, snap = 0, color = nil } end
+  local arr = { 0, 15360, 1, { 2, 1, 30 }, { 6, 0, 0 } }
+  local function vst(cmd, a, b, c, d)
+    for _, x in ipairs({ a, b, c, d }) do assert(math.type(x) == "integer", "integers only") end
+    if old then return 0, 0, 0, 0, 0 end
+    if cmd == 24 then
+      if a ~= 2 or b ~= 3 then return -2, 0, 0, 0, 0 end
+      return 1, clip[1] | clip[2] << 32, clip[3] | clip[4] << 32, clip[9] | clip[8] << 32 | clip[7] << 40 | clip[5] << 44 | clip[6] << 45 | 127 << 48, 3 | 960 << 16
+    elseif cmd == 25 then
+      local r = rows[a]; if not r then return -2, 0, 0, 0, 0 end
+      return 1, r.color and r.color | 1 << 32 or 0, r.act > 0 and r.pos | r.act << 32 or 0, (r.bpm > 0 and string.unpack("<I4", string.pack("<f", r.bpm)) | 1 << 32 or 0) | r.snap << 33, 0
+    elseif cmd == 26 then local p, q, s, t = string.unpack("<i8i8i8i8", (((a == 5 and ("x"):rep(31) .. "\xC3" or a == 6 and "Stra\xC3\x9Fe \xC3\xA4" or "Row \"" .. a .. "\" ")) .. ("\0"):rep(32)):sub(1, 32)); return 1, p, q, s, t
+    elseif cmd == 27 then local p, q = arr[4], arr[5]; return 1, arr[1] | arr[2] << 32, p[1] | p[2] << 20 | p[3] << 32 | arr[3] << 62, q[1] | q[2] << 20 | q[3] << 32, 0
+    elseif cmd == 28 then
+      sent[#sent + 1] = table.concat({ a, b & 0xFFFF, b >> 16, c, d }, " ")
+      if a == 16 then rows[b >> 16].act = c + 1; rows[b >> 16].pos = d elseif a == 17 or a == 18 then rows[b >> 16].snap = 18 - a elseif a == 19 then rows[b >> 16].bpm = 0
+      elseif a < 5 then clip[({ [0] = 7, 8, 9, 6, 5 })[a]] = c elseif a < 7 then arr[a - 4] = c end
+      return 1, 0, 0, 0, 0
+    end
+    return 0, 0, 0, 0, 0
+  end
+  local function lib(_, sym)
+    if sym == "oxie16_meter_vst" then return vst end
+    if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
+    if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
+  end
+  local w = pair({ ntracks = 24, lib = lib, default = true })
+  local E, log, sel, win = w.m.env.mpc, {}, { 0, 1 }, {}
+  local function did(...) log[#log + 1] = table.concat({ ... }, " ") end
+  E.clipMatrix = { GetRows = function() return 10 end, HasClip = function(c, r) return c == 2 and r == 3 or c == 5 and r == 3 end, GetClipName = function() return "Beat" end, GetClipColour = function() return clip[9] end,
+    ClipIsStopped = function() return true end, ClipIsPlaying = function() return false end, ClipIsRecording = function() return false end, GetSelectedClipColumn = function() return sel[1] end, GetSelectedClipRow = function() return sel[2] end,
+    SelectClip = function(c, r) sel = { c, r } end, FlattenClip = function(c, r) did("flatten", c, r) end, FlattenClipElastique = function(c, r) did("elastique", c, r) end, EditClip = function(c, r) did("edit", c, r) end,
+    SetRowColour = function(r, x) did("row colour", r, x); rows[r].color = x end, SetRowTempoTrigger = function(r, x) did("tempo", r, x); rows[r].bpm = x end }
+  for i, n in ipairs({ "SetClipStart", "SetClipEnd", "SetClipLoopStart", "SetClipLoopEnd" }) do E.clipMatrix[n] = function(c, r, x) assert(math.type(x) == "integer"); did(n, c, r, x); clip[i] = x end end
+  E.sequencer = E.sequencer or {}
+  local loop = false
+  E.sequencer.GetLoop = function() return loop end; E.sequencer.SetLoop = function(x) assert(type(x) == "boolean"); loop = x end
+  E.sequencer.recorderProperties = { EnablePunchIn = function(x) arr[3] = x and 1 or 0 end, SetPunchInStartBBP = function(...) did("in", ...) end, SetPunchInEndBBP = function(...) did("out", ...) end }
+  E.tracks.currentTrack = { Index = { value = 2 } }; E.tracks.SetCurrentTrack = function(n) E.tracks.currentTrack.Index.value = type(n) == "string" and tonumber(n:match("%d+")) - 1 or n end
+  E.engineMode.RequestModeChange = function(n) win[#win + 1] = sel[1] .. "/" .. sel[2] .. n end
+  local at = { 2, 3 }
+  local function go(n, ...)
+    local list = { { 1, 0, 24 }, { 28, 0, 10 }, at and { 37, at[1], at[2] }, ... }
+    while #list > 0 do
+      local b = ("\0"):rep(48)
+      for _ = 1, 4 do local x = table.remove(list, 1) or { 0, 0, 0 }; b = b .. string.pack("<BBH", x[1], x[2], x[3]) end
+      todo = b; w.ticks(4)
+    end
+    w.ticks(n)
+  end
+  local function set(f, x, c, r)                           -- as clips.js sends it
+    local lo = x & 0x3FFF
+    go(16, { 38, f, x >> 14 | ((lo ~ lo >> 4 ~ lo >> 8 ~ lo >> 12) & 15) << 10 }, { 39, f, lo }, { 40, f, (c or at[1] % 128) << 7 | (r or at[2]) })
+  end
+  local function one(k) return pic.mix.clip.one[k] and table.concat((function() local t = {} for i, x in ipairs(pic.mix.clip.one[k]) do t[i] = tostring(x) end return t end)(), " ") end
+  w.ticks(200); go(100); go(100); go(100)
+  H.eq(one("clip"), "0 7680 0 3840 1 0 1 0 " .. 0x40E080 .. " 127 3 960 0"); H.eq(one("row"):match('^%-1 0 0 0%.0 0 Row "3" $') ~= nil, true, one("row")); H.eq(one("arr"), nil)
+  set(0, 0); H.eq(sent[1], "0 2 3 0 0", "launch mode"); H.eq(pic.mix.clip.one.clip[7], 0); set(1, 5); H.eq(sent[2], "1 2 3 5 0"); set(3, 1); set(4, 0); H.eq(clip[6] .. clip[5], "10", "legato, loop")
+  set(2, 0x102030); H.eq(clip[9], 0xFF102030, "colour"); set(11, 0); H.eq(clip[9], 0); H.eq(pic.mix.clip.one.clip[9], -1, "as the track")
+  set(8, 200000); H.eq(log[#log], "SetClipEnd 2 3 200000", "more than 16 bits"); set(7, 200000); H.eq(#log, 1, "the start stays before the end"); set(9, 3840); H.eq(#log, 1); set(10, 100000); set(9, 3840); H.eq(log[#log], "SetClipLoopStart 2 3 3840"); set(7, 960); H.eq(clip[1], 960)
+  local n = #sent + #log
+  go(16, { 38, 0, 1 }, { 39, 0, 5 }, { 40, 0, 2 << 7 | 3 }); go(16, { 40, 0, 2 << 7 | 3 }); H.eq(#sent + #log, n, "half of a number does nothing"); set(0, 1, 4, 3); set(0, 1, 2, 12); H.eq(#sent + #log, n, "no clip, no row")
+  set(26, 0); set(27, 0); set(28, 0); H.eq(table.concat(log, ",", #log - 2), "flatten 2 3,elastique 2 3,edit 2 3"); set(29, 0); go(20); H.eq(win[1], "2/3Copy Clip To Arrangment"); set(30, 0); go(20); H.eq(win[2], "2/3Grid View")
+  -- the row
+  set(24, 0x334455); H.eq(log[#log], "row colour 3 " .. 0xFF334455); H.eq(pic.mix.clip.one.row[1], 0x334455); set(25, 0); H.eq(sent[#sent - 1] .. "," .. sent[#sent], "2 2 3 " .. 0xFF334455 .. " 0,2 5 3 " .. 0xFF334455 .. " 0", "for every clip in it")
+  set(23, 5025); H.eq(log[#log], "tempo 3 100.5"); H.eq(pic.mix.clip.one.row[4], 100.5); set(23, 0); H.eq(pic.mix.clip.one.row[4], 0.0); n = #log; set(23, 100); H.eq(#log, n)
+  set(17, 960); H.eq(rows[3].act, 0, "no action, no time"); set(16, 5); H.eq(rows[3].act .. " " .. rows[3].pos, "5 15360", "to next"); set(17, 1920); H.eq(rows[3].act .. " " .. rows[3].pos, "5 1920"); set(16, 12); H.eq(rows[3].act .. " " .. rows[3].pos, "12 1920", "the time stays"); H.eq(pic.mix.clip.one.row[2] .. " " .. pic.mix.clip.one.row[3], "12 1920")
+  set(19, 0); H.eq(rows[1].act .. " " .. rows[9].act .. " " .. rows[9].pos, "12 12 1920", "all rows"); set(20, 0); H.eq(rows[1].act + rows[3].act + rows[9].act, 0)
+  set(21, 0); H.eq(rows[3].snap, 1); H.eq(pic.mix.clip.one.row[5], 1); set(22, 0); H.eq(rows[3].snap, 0)
+  at = { 155, 4 }; go(40); H.eq(one("clip"), nil, "a row alone"); H.eq(pic.mix.clip.one.r, 4); set(21, 0, 0); H.eq(rows[4].snap, 1)
+  at = { 155, 5 }; go(40); H.eq(pic.mix.clip.one.row[6], ("x"):rep(31), "a name cut in the middle of a character"); at = { 155, 6 }; go(40); H.eq(pic.mix.clip.one.row[6], "Stra\xC3\x9Fe \xC3\xA4")
+  -- the arrangement
+  at = { 0, 0 }; go(40); H.eq(one("arr"), "0 0 15360 1 8670 23040 4 960", "loop and punch in pulses"); set(12, 1); H.eq(loop, true); H.eq(pic.mix.clip.one.arr[1], 1); set(6, 3840); set(5, 960); H.eq(arr[1] .. " " .. arr[2], "960 3840"); set(5, 3840); H.eq(arr[1], 960)
+  set(13, 0); H.eq(arr[3], 0); set(14, 3840 + 960 + 5); H.eq(log[#log], "in 2 2 5"); set(15, 7680); H.eq(log[#log], "in 2 2 5", "not before punch in"); H.eq(pic.mix.say[2], "Punch in has to be before punch out."); set(15, 11520); H.eq(log[#log], "out 4 1 0")
+  n = #sent + #log; set(0, 1); set(24, 5); H.eq(#sent + #log, n, "neither a clip nor a row"); at = { 2, 3 }; go(20); set(12, 0); H.eq(loop, true, "and the other way round")
+  E.engineMode.CurrentPopup.value = "Something"; set(0, 1); H.eq(#sent + #log, n, "a window is open: hands off"); E.engineMode.CurrentPopup.value = nil
+  old = true; go(100); H.eq(one("clip") or one("row"), nil, "an older plugin"); set(0, 1); old = false; at = nil; for _ = 1, 4 do go(50) end H.eq(pic.mix.clip.one, nil, "nobody looks at it")
+  H.eq(w.S.qjson.decode('["A\\u0041\\u00e4\\u20ac\\ud83d\\ude00"]')[1], "AA\xC3\xA4\xE2\x82\xAC\xF0\x9F\x98\x80", "escaped letters, without the library utf8")
+  H.eq(w.S.web.mix.clip.bad, nil, "none in the panel"); H.eq(w.errors(), nil, "no errors"); H.eq(w.S.web.err, nil, "none in the live part")
+end)
+
 H.test("Q-Link layouts: the names tell the screen, order, labels and turns follow", function()
   local ql, pic = {}, nil
   local SCREENS = { a = { "Cutoff", "Reso", "Env", "Drive", "Atk", "Dec" }, b = { "Zoom", "Scroll", "Swing", "Snap" }, c = { "Cutoff", "Width" }, none = {} }

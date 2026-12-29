@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <vector>
 #include "../src/oxie16_trackmap.h"
 
@@ -60,7 +61,17 @@ static_assert(offsetof(MpcEngine, at) == 8, "the data right behind the vtable po
 // the clip matrix: the state of a slot at +0x20, that of a row at +0x170
 #define V8(n) V(n##0) V(n##1) V(n##2) V(n##3) V(n##4) V(n##5) V(n##6) V(n##7)
 struct MpcClipLanes { virtual ~MpcClipLanes() {} V(0) V(1) virtual int slot(uint64_t c, uint64_t r) const { return c < 3 && r < 9 ? (int)(c + r + 1) : 0; }
-    V8(1) V8(2) V8(3) V8(4) V8(5) V(2) virtual int row(uint64_t r) const { return r < 9 ? 4 : 0; } Block at; };
+    V(10) virtual std::shared_ptr<void> clip(uint64_t c, uint64_t r) const { return c == 2 && r == 1 ? held : nullptr; } V(12) V(13) V(14) V(15) V(16) V(17) V8(2) V8(3) V8(4) V(50) V(51) V(52) V(53) V(54) V(55) V(56)
+    virtual uint64_t colour(uint64_t r) const { return r == 1 ? 0x1ff112233ULL : 0x77; } virtual const char* const& name(uint64_t r) const { static const char* n[2] = { "", "Row one has a rather long name, longer than 32" }; return n[r == 1]; }
+    virtual int row(uint64_t r) const { return r < 9 ? 4 : 0; }
+    virtual trackmap::Follow follow(uint64_t r) const { return r == 1 ? now : trackmap::Follow{}; } virtual void setFollow(uint64_t r, const trackmap::Follow* f) { last = (int)r; now = *f; }
+    virtual void take(uint64_t r) { snap = (int)r; } virtual void forget(uint64_t) { snap = 0; } V(62) V(63) virtual void noTempo(uint64_t) { bpm = 0; }
+    virtual bool has(uint64_t r) const { return snap == (int)r; } virtual uint64_t tempo(uint64_t) const { uint32_t x; memcpy(&x, &bpm, 4); return bpm > 0 ? x | 1ULL << 32 : 0; }
+    Block at; std::shared_ptr<void> held; trackmap::Follow now = {}; int last = 0, snap = 0; float bpm = 0; };
+struct Keys { V(0) V(1) V(2) V(3) virtual const void* key(uint64_t c) const { return (const char*)this + c; } };
+static struct { void* factory; int value; uint64_t sequence; const void* key; int row; int n; } g_clip;
+static void setClip(void* f, int value, uint64_t sequence, const void* key, int row) { g_clip = { f, value, sequence, key, row, g_clip.n + 1 }; }
+static void setEnd(void* f, int value) { g_clip.factory = f; g_clip.value = value; ++g_clip.n; }
 struct TrackX { uint64_t pad[20] = {}; Program* owner = nullptr; };
 // ... and name, X and the program of a mixer channel live in a secondary base of 5Track
 struct TrackView;
@@ -272,6 +283,43 @@ int main()
     n2->put(0, n2->b); at(2);                              // a list that never ends
     n2->put(0, (uint64_t)0x4242424242); if (at(2) != 250) { printf("a broken list\n"); return 1; }
     std::thread([&] { call(0, v, 20, 0); }).join(); if (v[0]) { printf("the matrix on another thread\n"); return 1; }
+    // cmd 24-28: a clip, a row, the arrangement
+    {
+        call(2, v, 24, 1); if (v[0]) { printf("a clip from a class nobody checked\n"); return 1; }
+        trackmap::g_lanes = (uint64_t)vt; lanes->at.put<uint64_t>(0x68 - 8, 3); lanes->at.put<uint64_t>(0x90 - 8, 9);
+        auto clip = std::make_shared<Block>(); lanes->held = clip; Block* sign = new Block; Block* node = new Block;
+        clip->put<int>(0x328, 0); clip->put<int>(0x3a0, 7680); clip->put<int>(0x418, 960); clip->put<int>(0x490, 3840); clip->put<int>(0x2d0, 5); clip->put<int>(0x5c0, 1); clip->put<uint32_t>(0x618, 0xff40e080); clip->put<char>(0x510, 1);
+        call(2, v, 24, 1); if (v[0] != 1 || v[1] != 7680LL << 32 || v[2] != (960 | 3840LL << 32) || v[3] != (0xff40e080LL | 5LL << 32 | 1LL << 40 | 1LL << 44) || v[4]) { printf("a clip: %lld %llx %llx %llx\n", (long long)v[0], (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
+        clip->put(0x268 + 8, sign); sign->put(0x30, node); node->put(0, sign->b + 0x30); node->put<int>(0x10, 7); node->put<int>(0x14, 480);
+        call(2, v, 24, 1); if (v[4] != (7 | 480 << 16)) { printf("time signature: %llx\n", (long long)v[4]); return 1; }
+        if (clip.use_count() != 2) { printf("the clip is not given back: %ld\n", clip.use_count()); return 1; }
+        for (const auto& p : { std::pair<int, int>{ 1, 1 }, { 3, 1 }, { 2, 0 }, { 2, 9 }, { -1, 1 } }) { call(p.first, v, 24, p.second); if (v[0] != -2) { printf("no clip at %d %d\n", p.first, p.second); return 1; } }
+        clip->put<int>(0x5c0, 9); call(2, v, 24, 1); if (v[0] != -3) { printf("another kind of clip\n"); return 1; } clip->put<int>(0x5c0, 1);
+        lanes->now = { 3840, 5, 0, 1, {} }; lanes->bpm = 98.5f; lanes->snap = 1;
+        float bpm; call(1, v, 25); memcpy(&bpm, v + 3, 4); if (v[0] != 1 || v[1] != 0x1ff112233LL || v[2] != (3840 | 6LL << 32) || bpm != 98.5f || (v[3] >> 32) != 3) { printf("a row: %llx %llx %llx\n", (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
+        call(2, v, 25); if (v[0] != 1 || v[1] || v[2] || (v[3] >> 33)) { printf("a plain row\n"); return 1; } call(9, v, 25); if (v[0] != -2) { printf("no such row\n"); return 1; }
+        call(1, v, 26); if (v[0] != 1 || memcmp(v + 1, "Row one has a rather long name, longer than 32", 32)) { printf("name of a row\n"); return 1; } call(2, v, 26); if (v[1] || v[4]) { printf("no name\n"); return 1; }
+        Block* all = new Block; Block* song = new Block; Block* factory = new Block; Keys* keys = new Keys;
+        call(0, v, 27); if (v[0]) { printf("no sequence\n"); return 1; }
+        lanes->at.put(0x300 - 8, all); all->put(0x1c8, song); song->put<int>(0x258, 1920); song->put<int>(0x2d0, 9600);
+        rec->put<char>(0x4b, 1); rec->put<int>(0xe4, 2); rec->put<int>(0xe8, 1); rec->put<int>(0xec, 30); rec->put<int>(0x12c, 6);
+        call(0, v, 27); if (v[0] != 1 || v[1] != (1920 | 9600LL << 32) || v[2] != (2 | 1 << 20 | 30LL << 32 | 1LL << 62) || v[3] != 6) { printf("arrangement: %llx %llx %llx\n", (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
+        auto set = [&](int what, int c, int r, int64_t x, int64_t more = 0) { call(what, v, 28, c | r << 16, x, more); return v[0]; };
+        if (set(0, 2, 1, 1)) { printf("set without a factory\n"); return 1; } lanes->at.put(0x2f0 - 8, factory);
+        if (set(0, 2, 1, 1)) { printf("set without the function\n"); return 1; }
+        for (int i = 0; i < 5; ++i) trackmap::g_set[i] = (uint64_t)(uintptr_t)&setClip; trackmap::g_set[5] = trackmap::g_set[6] = (uint64_t)(uintptr_t)&setEnd;
+        if (set(0, 2, 1, 1) || g_clip.n) { printf("set without the key of the track\n"); return 1; }
+        lanes->at.put(0x178 - 8, *(uint64_t*)keys); trackmap::g_trackKey = (*(uint64_t**)keys)[4];
+        if (set(0, 2, 1, 1) != 1 || g_clip.factory != factory || g_clip.value != 1 || g_clip.sequence || g_clip.row != 1 || g_clip.key != (char*)lanes + 0x178 + 2) { printf("not set: %lld\n", (long long)v[0]); return 1; }
+        if (set(2, 2, 1, 0xff102030) != 1 || (uint32_t)g_clip.value != 0xff102030) { printf("colour\n"); return 1; }
+        const int n = g_clip.n;
+        if (set(0, 2, 1, 2) != -2 || set(1, 2, 1, 12) != -2 || set(3, 2, 1, -1) != -2 || set(0, 1, 1, 1) != -2 || set(0, 2, 0, 1) != -2 || set(20, 2, 1, 1) != -2 || g_clip.n != n) { printf("nonsense was set\n"); return 1; }
+        if (set(5, 0, 0, 960) != 1 || g_clip.value != 960 || set(6, 0, 0, -1) != -2) { printf("loop of the arrangement\n"); return 1; }
+        if (set(16, 0, 1, 9 + 3, 1920) != 1 || lanes->now.action != 12 || lanes->now.pos != 1920 || !lanes->now.valid || lanes->last != 1) { printf("follow action\n"); return 1; }
+        if (set(16, 0, 1, 9 + 9, 1920) != -2 || set(16, 0, 1, 4, 100) != -2 || set(16, 0, 0, 4, 960) != -2 || set(16, 0, 1, -1) != 1 || lanes->now.valid) { printf("no such follow action\n"); return 1; }
+        if (set(17, 0, 4, 0) != 1 || lanes->snap != 4 || set(18, 0, 4, 0) != 1 || lanes->snap || set(19, 0, 1, 0) != 1 || lanes->bpm > 0) { printf("snapshot\n"); return 1; }
+        std::thread([&] { set(0, 2, 1, 1); }).join(); if (v[0] != -1) { printf("set on another thread\n"); return 1; }
+    }
     // the other firmware: the engine has everything elsewhere
     for (int fw = 0; fw < 2; ++fw)
     {

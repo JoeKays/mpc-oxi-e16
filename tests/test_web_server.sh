@@ -190,7 +190,7 @@ post $'m 1 0 8\n' >/dev/null; post $'m 2 155 1\nm 2 155 2\nm 8 3 1\nm 1 4 9\nm 9
 check "first the one that waits" is "$(t)" "48=1 50=8"; sleep 0.1
 check "four at a time, only the newest of each" is "$(t)" "48=2 49=-101 50=2 52=8 53=3 54=1 56=1 57=4 58=9 60=9 61=3 62=1"; sleep 0.1
 check "then the others" is "$(t)" "48=10 49=3 50=1 52=11 53=3"
-post $'m 0 1 1\nm 37 1 1\nm 2 156 1\nm 2 1 16384\nm 2 1 -1\nm 2 1\n' >/dev/null
+post $'m 0 1 1\nm 41 1 1\nm 2 156 1\nm 2 1 16384\nm 2 1 -1\nm 2 1\n' >/dev/null
 check "no nonsense" is "$(t)" none
 check "a foreign page may not turn" is "$(post $'t 3 1 0\n' -H 'Origin: https://example.com')" 403
 post $'t 3 9 0\n' >/dev/null; sleep 1.4

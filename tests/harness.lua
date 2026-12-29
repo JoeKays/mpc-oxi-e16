@@ -24,7 +24,7 @@ end
 -- what the test explicitly provides (mpc, print, ring, midi, ...).
 function M.loadenv()
   local env = {}
-  setmetatable(env, { __index = _G })
+  setmetatable(env, { __index = function(_, k) if k ~= "utf8" then return _G[k] end end })   -- the MPC has no utf8
   env._G = env          -- the MPC script does _G[NAME] = _G[NAME] or {}
   return env
 end

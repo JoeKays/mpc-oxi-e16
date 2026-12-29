@@ -24,6 +24,7 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
   that track. `Stop all` is at the top right.
 - **Tap an empty slot** to stop the clip of that track, as on the MPC. On a track with record arm on, `Record launch` in the settings
   decides whether the tap records. **Tap it twice** to create a clip.
+- **The strip on the left of a row button** has the color of the row, `↴` means a follow action, `◉` a snapshot.
 - **Right click or a long press on a slot:** select, rename, copy, delete, stop the clips of the track. `Clip settings on the
   MPC` selects the clip and opens that window on the MPC. On an empty one: create, paste.
 - **Right click or a long press on a row:** insert a row or 8, insert and capture what plays, copy, paste, clear, delete.
@@ -36,6 +37,49 @@ Every column is a track, every line a row, `Arrange` first. The colors and words
   `Quantization` of Launch Config: when a clip starts after the tap.
 - **Follow:** off, the page scrolls on its own. On, it goes where the MPC goes: to the part of the matrix the MPC shows, and to the
   selected track.
+
+## The clip panel
+
+The button with the split window on top opens it, right of the row buttons; on a phone held upright it is at the bottom. It shows the slot
+you tapped last, or the one selected on the MPC, marked with a dashed frame in the matrix. The arrows at the top go to the slot above and
+below. A tap launches as always; the
+arrows, a right click or a long press show a slot without launching it. The button of a row shows only the row, `Arrange` in that column shows the arrangement.
+
+Positions are `bar.beat.tick`, 960 ticks for a quarter. Type `3`, `3.2` or `3.2.480`; `-` and `+` go to the bar before and after.
+
+**A clip**
+
+| | |
+| --- | --- |
+| Start, End, Loop, Loop start, Loop end | as in Edit Clip on the MPC. A start behind its end is not taken |
+| Launch | `Toggle`: a tap on the playing clip stops it. `Trigger`: it starts again |
+| Quantize | when it starts after the tap; `Global` = the one on top |
+| Legato | goes on from the place where the clip before it was |
+| Color | one of the list, any other, or `As track` |
+| Time signature | shown here, `Change...` opens Clip Settings on the MPC |
+| Rename, Copy, Delete | as in the menu of the slot |
+| Edit clip, Grid View, To arrangement | open the editor, Grid View or Copy Clip To Arrangement on the MPC |
+| Flatten, Flatten Elastique | audio tracks only |
+
+An empty slot has `Create clip` and `Paste` instead.
+
+**The row** of the clip
+
+| | |
+| --- | --- |
+| Color | of the row; `Color for all clips` gives it to every clip in it |
+| Tempo | the song goes to this tempo when the row is launched, 30 to 300. Empty = no tempo of its own |
+| Follow action | what comes after the row: the next, the one before, the one that played before, any, a certain one, back to the arrangement, or stop |
+| Action time | after how many bars, beats and ticks, at least 120 ticks |
+| For all rows, Clear all | copies the follow action of this row to all, or removes all |
+| Snapshot | `Take` keeps the automation parameters as they are now, they come back when the row is launched. `Clear` forgets them |
+
+The name of a row is shown; scripts cannot change it, so rename it on the MPC.
+
+**The arrangement:** loop on or off, its start and end, punch in and out for recording.
+
+What you change here can be undone on the MPC wherever the MPC itself has an undo for it. The values need the OXIE16 Meter plugin of the same
+version on the drive.
 
 ## Settings
 
@@ -52,10 +96,10 @@ launch, record arm or the metronome would jump back. So the plugin tells the MPC
 
 - How far a clip is, and the blinking while a clip or a row waits, need the OXIE16 Meter plugin in the version of this page on the drive.
   Without it, the page still shows what plays, records and stops.
-- While a window is open on the MPC, the page waits until it is closed.
+- While a window is open on the MPC, the clips, the mixer and all settings here are locked until it is closed. The views and the transport go on.
 - Submixes, returns and outputs have no clips here.
-- Not on this page: the color and the launch settings of a single clip (`Clip settings on the MPC` in its menu opens them there),
-  the settings of a row, follow actions and snapshots.
+- Not on this page: the time signature of a clip, the name of a row, and the settings of Copy Clip To Arrangement. The panel opens the windows
+  of the MPC for the clip.
 - Something does not work? `Log` in `Settings` (or `http://<address of the MPC>:8616/log.html`) shows the versions, whether all files are
   from the same package, and the messages. `Copy all` takes it along for a report.
 - There is no password. Everybody in the same network can launch and delete clips.

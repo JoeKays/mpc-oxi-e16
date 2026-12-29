@@ -301,6 +301,31 @@ Where a clip is (cmd 20, the MPC does the same at `0x1642f0c`, `0x24361c4`, `0x2
 
 Another thread changes these lists. They are only read, with checked reads and a limit, never called.
 
+**One clip, one row, the arrangement** (cmd 24 to 28, the same places in 3.10.0.49, 3.10.1.12 and 3.11.0.12). `MpcClipLanes+0x30` (column, row)
+hands out the clip. Its values are properties:
+
+| Place in the clip | Value |
+| --- | --- |
+| `+0x268` | time signatures, the first entry counts |
+| `+0x2d0` | launch quantization |
+| `+0x328`, `+0x3a0` | start, end (pulses) |
+| `+0x418`, `+0x490`, `+0x510` | loop start, loop end, loop on |
+| `+0x568`, `+0x5c0`, `+0x618` | legato, launch mode, color (0 = as the track) |
+
+| Slot of the vtable of `MpcClipLanes` | What |
+| --- | --- |
+| `+0x160`, `+0x168` | color and name of a row |
+| `+0x178`, `+0x180` | follow action: get, set (an optional: none = no action) |
+| `+0x188`, `+0x190`, `+0x1b0` | snapshot: take, clear, is there one |
+| `+0x1a8`, `+0x1b8` | tempo of a row: clear, get |
+
+The arrangement is a sequence: loop start and end at `+0x258` and `+0x2d0`, time signature at `+0xe0`; punch belongs to the recorder.
+
+Start, end and loop of a clip, color and tempo of a row, punch and the loop switch have script functions, so the script sets them. For the rest the plugin calls
+the setters the screen of the MPC uses, so Undo knows the change. They are not virtual: they are searched by their code, and those that look the
+same are told apart by the command they make. If one is not found, only that value cannot be set. `tools/re/mpcre.py check` tests all of
+this for a firmware.
+
 ## Insert effects
 
 `Program+0xa30` -> `Inserts`: a vector of `InsertEffect*` at `+0xc0`, one per slot, and one bit per slot at `+0x160` (set = on; the

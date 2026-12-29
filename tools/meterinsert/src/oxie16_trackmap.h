@@ -56,12 +56,16 @@
 // Lua: oxie16_meter_vst(23, page, slot, nameHash1, nameHash2) -> (status, code, effects, mode, 0): the MPC opens the window of that
 //   effect. status 1 done, 0 not in this firmware (then the next three say what was found), -1 not the main thread, -2 another track
 //   or an empty slot. page -1 only asks
+// Lua: oxie16_meter_vst(24, column, row, 0, 0), (25, row, 0, 0, 0), (26, row, 0, 0, 0), (27, 0, 0, 0, 0): a clip, a row, its name and the
+//   arrangement; oxie16_meter_vst(28, what, column | row << 16, value, extra) -> (status, 0, 0, 0, 0): sets something there. See clip(),
+//   row(), arrangement() and change() below
 #ifndef OXIE16_TRACKMAP_EXPORT
 #ifndef OXIE16_TRACKMAP_H
 #define OXIE16_TRACKMAP_H
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -915,6 +919,9 @@ inline void setQuantise(int64_t to, int64_t* vals)
 
 inline uint64_t scannedOpen = 0, g_open = 0;            // the function that opens the window of an effect, 0 = not found
 inline uint64_t findOpenEffect();
+constexpr int kSetCount = 7;
+inline uint64_t scannedSet[kSetCount] = {}, g_set[kSetCount] = {};      // the functions that set something in a clip, 0 = not found
+inline void findSetters();
 
 inline void collectRoutes(std::vector<RouteTrack>& rows)
 {
@@ -925,7 +932,7 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
     scannedEngines = (int64_t)engines.size();
     scannedUsb = usbInputs(channels);
     static bool looked = false;                         // once is enough, the program does not change
-    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); scannedQuantise = findQuantiseSetter(); scannedOpen = findOpenEffect(); }
+    if (!looked) { looked = true; scannedMonitor = findMonitorSetter(); scannedSend = findSendSetter(); scannedQuantise = findQuantiseSetter(); scannedOpen = findOpenEffect(); findSetters(); }
     if (g_hardware < 0)
     {
         char code[16] = {};
@@ -1077,7 +1084,7 @@ inline void readRoutes(int page, int64_t* vals)
         g_routes.swap(scannedRoutes);
         g_usb = scannedUsb;
         g_monitor = scannedMonitor;
-        g_send = scannedSend; g_quantise = scannedQuantise; g_open = scannedOpen;
+        g_send = scannedSend; g_quantise = scannedQuantise; g_open = scannedOpen; memcpy(g_set, scannedSet, sizeof g_set);
         g_engine = scannedEngine;
         g_engines = scannedEngines;
         routeState.store(0);
@@ -1324,6 +1331,368 @@ inline void openEffect(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* 
     ((void (*)(void*, void*, int, void*))(uintptr_t)g_open)((void*)(uintptr_t)effects, (void*)(uintptr_t)(prog + kMixable), (int)slot, (void*)(uintptr_t)mode);
 }
 
+// ---- one clip, one row, the arrangement ------------------------------------------------------------------
+// cmd 24-28. Reading: MpcClipLanes hands out the clip itself (+0x30) and what a row has. The values are properties of the clip,
+// at the same places in 3.10.0.49, 3.10.1.12 and 3.11.0.12. Setting: the functions the screen of the MPC calls, so Undo knows
+// them. Those of a clip are not virtual. They are searched by their code (three look the same, two others too); which is which
+// says the command each of them makes.
+constexpr uint64_t kLanesClip = 0x30, kRowColour = 0x160, kRowName = 0x168, kFollowGet = 0x178, kFollowSet = 0x180;
+constexpr uint64_t kSnapTake = 0x188, kSnapClear = 0x190, kTempoClear = 0x1a8, kSnapHas = 0x1b0, kTempoGet = 0x1b8;
+constexpr uint64_t kLanesRows = 0x90, kLanesFactory = 0x2f0, kLanesSequences = 0x300, kSequenceNow = 0x1c8, kLanesKeys = 0x178;
+constexpr uint64_t kClipSignature = 0x268, kSequenceSignature = 0xe0, kPunch = 0x4b, kPunchIn = 0xe4, kPunchOut = 0x12c;
+constexpr int kCommandCall = 38;                        // the word that calls the constructor of the command
+constexpr uint32_t kClipSet[40] = {
+    0xd503233f, 0xd10203ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4, 0xb0030460, 0xf9442c00,
+    0xa9045bf5, 0x2a0103f6, 0xf9401685, 0xa90563f7, 0xaa0303f8, 0xa9066bf9, 0xaa0203f7, 0x2a0403f9,
+    0xf949f8ba, 0xf9003bfb, 0xf949fcbb, 0xf9400001, 0xf9000fe1, 0xd2800001, 0xd2801200, 0x97b13ad6,
+    0xaa0003f3, 0xaa0003f5, 0xb20003e1, 0xf002e520, 0x91014000, 0xf9000661, 0x2a1903e6, 0xf80106a0,
+    0xaa1803e5, 0xaa1b03e4, 0xaa1a03e3, 0xaa1703e2, 0x2a1603e1, 0xaa1503e0, 0x97ffc05a, 0xd0030461,
+};
+constexpr uint32_t kClipSetMask[40] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000,
+    0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0x9f00001f,
+};
+constexpr uint32_t kClipSwitch[40] = {
+    0xd503233f, 0xd10203ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4, 0xb0030460, 0xf9442c00,
+    0xa9045bf5, 0xaa0203f6, 0xf9401685, 0xa90563f7, 0xaa0303f7, 0xa9066bf9, 0x12001c39, 0x2a0403f8,
+    0xf949f8ba, 0xf9003bfb, 0xf949fcbb, 0xf9400001, 0xf9000fe1, 0xd2800001, 0xd2801100, 0x97b13b3f,
+    0xaa0003f3, 0xaa1303f5, 0xb20003e1, 0xf002e520, 0x91006000, 0xf9000661, 0x2a1803e6, 0xf80106a0,
+    0xaa1703e5, 0xaa1b03e4, 0xaa1a03e3, 0xaa1603e2, 0x2a1903e1, 0xaa1503e0, 0x97ffc15a, 0xd0030461,
+};
+constexpr uint32_t kClipSwitchMask[40] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000,
+    0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0x9f00001f,
+};
+constexpr uint32_t kLoopStart[40] = {
+    0xd503233f, 0xd101c3ff, 0xa9037bfd, 0x9100c3fd, 0xa90453f3, 0xaa0003f3, 0xb0030400, 0xf9442c00,
+    0xa9055bf5, 0x2a0103f5, 0xf9401663, 0xf9400001, 0xf90017e1, 0xd2800001, 0xf940e474, 0xb4000094,
+    0xb942d280, 0x6b15001f, 0x540001cc, 0xb0030400, 0xf9442c00, 0xf94017e2, 0xf9400001, 0xeb010042,
+    0xd2800001, 0x54000a01, 0xa9437bfd, 0xa94453f3, 0xa9455bf5, 0x9101c3ff, 0xd50323bf, 0xd65f03c0,
+    0xf9405260, 0xa90663f7, 0x910063f8, 0xaa1803e8, 0x97f65b7b, 0xf9400fe0, 0xb4000100, 0xf9401660,
+};
+constexpr uint32_t kLoopStartMask[40] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xfc000000, 0xffffffff, 0xffffffff, 0xffffffff,
+};
+constexpr uint32_t kLoopEnd[34] = {
+    0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f3, 0x2a0103f4, 0xd0030460,
+    0xf9442c00, 0xa9045bf5, 0xf9401661, 0xf9400002, 0xf9000fe2, 0xd2800002, 0xf940e435, 0xb4000095,
+    0xb9425aa0, 0x6b14001f, 0x540001cb, 0xd0030460, 0xf9442c00, 0xf9400fe2, 0xf9400001, 0xeb010042,
+    0xd2800001, 0x540006c1, 0xa9427bfd, 0xa94353f3, 0xa9445bf5, 0x910183ff, 0xd50323bf, 0xd65f03c0,
+    0xd2800e00, 0xf9002bf7,
+};
+constexpr uint32_t kLoopEndMask[34] = {
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f,
+    0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0x9f00001f, 0xffc003ff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
+    0xffffffff, 0xffffffff,
+};
+constexpr uint32_t kTrackKey[14] = {
+    0xd503245f, 0xd1402002, 0xf97f7842, 0xeb02003f, 0x54000142, 0xf940fc00, 0xa9408002, 0xcb020000,
+    0xeb800c3f, 0x540000a2, 0xf8617840, 0xb4000060, 0x9121c000, 0xd65f03c0,
+};
+
+enum { kSetMode, kSetQuantise, kSetColour, kSetLegato, kSetLoop, kSetLoopStart, kSetLoopEnd };       // places in g_set
+inline uint64_t g_lanes = 0, g_trackKey = 0;            // the vtable and the function that were checked
+
+#if defined(__aarch64__)
+inline uint64_t callAt(uint64_t at)                     // where the bl at this address goes
+{
+    uint32_t c = 0;
+    if (!vstPeek(&c, (const void*)(uintptr_t)at, 4) || c >> 26 != 0x25) return 0;
+    const int64_t words = (int64_t)(c & 0x3ffffff) - (c & 0x2000000 ? 0x4000000 : 0);
+    return at + (uint64_t)(words * 4);
+}
+inline bool makes(uint64_t fn, const std::vector<uint64_t>& vts)        // does this code load the address of one of these vtables?
+{
+    uint32_t v[80];
+    uint64_t page[32] = {};
+    if (!fn || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v)) return false;
+    for (int i = 0; i < 80; ++i)
+    {
+        const uint32_t w = v[i];
+        if ((w & 0x9f000000) == 0x90000000)
+        {
+            const int64_t imm = (int64_t)((uint64_t)((w >> 5 & 0x7ffff) << 2 | (w >> 29 & 3)) << 43) >> 31;
+            page[w & 31] = ((fn + (uint64_t)i * 4) & ~0xfffULL) + (uint64_t)imm;
+        }
+        else if ((w & 0xffc00000) == 0x91000000 && page[w >> 5 & 31]
+                 && std::find(vts.begin(), vts.end(), page[w >> 5 & 31] + (w >> 10 & 0xfff)) != vts.end()) return true;
+    }
+    return false;
+}
+#endif
+
+inline void findSetters()                               // after readRegions()
+{
+#if defined(__aarch64__)
+    char exe[160] = {};
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) <= 0) return;
+    std::vector<unsigned char> buf(kChunk);
+    std::vector<uint64_t> ints, bools, start, end;
+    for (const Region& r : regions())
+        if (r.readable && !strcmp(r.name, exe))
+            chunks(r, buf.data(), sizeof kClipSet - 4, [&](uint64_t base, const unsigned char* b, size_t size)
+            {
+                for (size_t o = 0; o + sizeof kClipSet <= size; o += 4)
+                {
+                    uint32_t v[40];
+                    memcpy(v, b + o, 8);
+                    if (v[0] != kClipSet[0] || (v[1] != kClipSet[1] && v[1] != kLoopStart[1] && v[1] != kLoopEnd[1])) continue;
+                    memcpy(v, b + o, sizeof v);
+                    if (looksLike(v, kClipSet, kClipSetMask, 40)) ints.push_back(base + o);
+                    else if (looksLike(v, kClipSwitch, kClipSwitchMask, 40)) bools.push_back(base + o);
+                    else if (looksLike(v, kLoopStart, kLoopStartMask, 40)) start.push_back(base + o);
+                    else if (looksLike(v, kLoopEnd, kLoopEndMask, 34)) end.push_back(base + o);
+                }
+            });
+    if (start.size() == 1 && end.size() == 1) { scannedSet[kSetLoopStart] = start[0]; scannedSet[kSetLoopEnd] = end[0]; }
+    const struct { int what; const char* command; const std::vector<uint64_t>& in; } all[] = {
+        { kSetMode, "24SetClipLaunchModeCommand", ints }, { kSetQuantise, "28SetClipLaunchQuantiseCommand", ints },
+        { kSetColour, "20SetClipColourCommand", ints }, { kSetLegato, "20SetClipLegatoCommand", bools }, { kSetLoop, "18SetClipLoopCommand", bools } };
+    for (const auto& a : all)
+    {
+        const std::vector<uint64_t> vts = findVtables(a.command, buf.data());
+        int n = 0;
+        for (const uint64_t fn : a.in) if (makes(callAt(fn + kCommandCall * 4), vts)) { scannedSet[a.what] = fn; ++n; }
+        if (n != 1) scannedSet[a.what] = 0;
+    }
+#endif
+}
+
+// the functions of MpcClipLanes used here are where they should be
+inline bool lanesKnown(uint64_t vt)
+{
+    if (vt && vt == g_lanes) return true;
+#if defined(__aarch64__)
+    static const struct { uint64_t slot; int word; uint32_t is; } known[] = {
+        { kLanesClip, 0, 0xd503233f }, { kLanesClip, 6, 0xf9403404 }, { kRowColour, 5, 0xf9404800 }, { kRowName, 5, 0xf9404800 },
+        { kFollowGet, 6, 0xf9418c00 }, { kFollowSet, 6, 0xf941bc00 } };
+    uint32_t v[8];
+    for (const auto& k : known)
+    {
+        const uint64_t fn = peek(vt + k.slot);
+        if (!fn || (fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) || v[k.word] != k.is) return false;
+    }
+    // five that only hand on to the object with the snapshots: ldr x0, [x0, #784]; ldr x2, [x0]; ldr x2, [x2, #its slot]; br
+    for (const uint64_t slot : { kSnapTake, kSnapClear, kTempoClear, kSnapHas })
+    {
+        const uint32_t want[6] = { 0xd503245f, 0xf9418800, 0xf9400002, (uint32_t)(0xf9400042 | ((slot - kSnapTake + 16) / 8) << 10), 0xaa0203f0, 0xd61f0200 };
+        const uint64_t fn = peek(vt + slot);
+        if (!fn || (fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof want) || memcmp(v, want, sizeof want)) return false;
+    }
+    const uint32_t tempo[8] = { 0xd503245f, 0xf9418800, 0xd10043ff, 0xf9400002, 0xf9402042, 0x910043ff, 0xaa0203f0, 0xd61f0200 };
+    const uint64_t fn = peek(vt + kTempoGet);
+    if (!fn || (fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) || memcmp(v, tempo, sizeof v)) return false;
+    g_lanes = vt;
+    return true;
+#else
+    return false;
+#endif
+}
+
+struct Follow { int64_t pos; int32_t action; int32_t pad; uint8_t valid; uint8_t rest[7]; };     // std::optional of 24 bytes, comes back through x8
+static_assert(sizeof(Follow) == 24, "returned through memory");
+struct Bbt { int32_t bar, beat, pulse; };
+
+struct Matrix { uint64_t lanes = 0, vt = 0; const Layout* layout = nullptr; void* self() const { return (void*)(uintptr_t)lanes; } };
+
+// 1 there, 0 not in this firmware, -1 wrong thread
+inline int matrix(Matrix& m)
+{
+    if ((pid_t)syscall(SYS_gettid) != getpid()) return -1;
+    m.layout = engineThere() ? layoutOf(g_engine) : nullptr;
+    m.lanes = m.layout ? lanesOf(g_engine, *m.layout) : 0;
+    m.vt = m.lanes ? peek(m.lanes) : 0;
+    return m.vt && lanesKnown(m.vt);
+}
+
+// beats of a bar | pulses of a beat << 16: the first entry of the list of time signatures; 0 = not known
+inline int64_t signatureOf(uint64_t map)
+{
+    const uint64_t list = peek(map + 8), node = list ? peek(list + 0x30) : 0;
+    int32_t v[2] = {};
+    if (!node || node == list + 0x30 || !vstPeek(v, (const void*)(uintptr_t)(node + 0x10), sizeof v)) return 0;
+    return v[0] > 0 && v[0] < 100 && v[1] >= 30 && v[1] <= 3840 ? v[0] | v[1] << 16 : 0;
+}
+
+constexpr uint64_t kClipLoop = 0x510, kClipLegato = 0x568;
+
+inline uint64_t rowsOf(const Matrix& m) { const uint64_t n = peek(m.lanes + kLanesRows); return n < 4096 ? n : 0; }
+
+inline std::shared_ptr<void> clipAt(const Matrix& m, int64_t col, int64_t row)
+{
+    if (col < 0 || row < 1 || (uint64_t)col >= peek(m.lanes + kLanesColumns) || row >= (int64_t)rowsOf(m)) return nullptr;
+    return ((std::shared_ptr<void> (*)(const void*, uint64_t, uint64_t))(uintptr_t)peek(m.vt + kLanesClip))(m.self(), (uint64_t)col, (uint64_t)row);
+}
+
+struct Clip { int32_t start = 0, end = 0, loopStart = 0, loopEnd = 0, quantise = -1, mode = -1; uint32_t colour = 0; uint8_t loop = 9, legato = 9; };
+
+inline bool readClip(const void* clip, Clip& c)
+{
+    const uint64_t p = (uint64_t)(uintptr_t)clip;
+    auto get = [&](uint64_t at, auto& v) { return vstPeek(&v, (const void*)(uintptr_t)(p + at), sizeof v); };
+    return p && get(0x328, c.start) && get(0x3a0, c.end) && get(0x418, c.loopStart) && get(0x490, c.loopEnd) && get(0x2d0, c.quantise)
+        && get(0x5c0, c.mode) && get(0x618, c.colour) && get(kClipLoop, c.loop) && get(kClipLegato, c.legato)
+        && c.quantise >= 0 && c.quantise < 12 && c.mode >= 0 && c.mode < 2 && c.loop < 2 && c.legato < 2 && c.end >= c.start;
+}
+
+// cmd 24: a clip. vals: status, start | end << 32, loop start | loop end << 32, colour | quantization << 32 | mode << 40 | loop << 44 |
+// legato << 45 | what can be set << 48 (one bit for each of kSet...), time signature. status -2 = no clip, -3 = it looks different
+inline void clip(int64_t col, int64_t row, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    Matrix m;
+    if ((vals[0] = matrix(m)) != 1) return;
+    const std::shared_ptr<void> p = clipAt(m, col, row);
+    Clip c;
+    if (!p) { vals[0] = -2; return; }
+    if (!readClip(p.get(), c)) { vals[0] = -3; return; }
+    int64_t can = 0;
+    for (int i = 0; i < kSetCount; ++i) can |= (int64_t)(g_set[i] != 0) << i;
+    vals[1] = (int64_t)(uint32_t)c.start | (int64_t)c.end << 32;
+    vals[2] = (int64_t)(uint32_t)c.loopStart | (int64_t)c.loopEnd << 32;
+    vals[3] = (int64_t)c.colour | (int64_t)c.quantise << 32 | (int64_t)c.mode << 40 | (int64_t)c.loop << 44 | (int64_t)c.legato << 45 | can << 48;
+    vals[4] = signatureOf((uint64_t)(uintptr_t)p.get() + kClipSignature);
+}
+
+// cmd 25: a row. vals: status, colour | known << 32, follow action: pulses | (action + 1) << 32 (0 = none), tempo as float | set << 32 |
+// snapshot << 33, 0.  cmd 26: its name, 32 bytes with zeros at the end
+inline void row(int cmd, int64_t r, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    Matrix m;
+    if ((vals[0] = matrix(m)) != 1) return;
+    if (r < 0 || r >= (int64_t)rowsOf(m)) { vals[0] = -2; return; }
+    if (cmd == 26)
+    {
+        const uint64_t s = ((uint64_t (*)(const void*, uint64_t))(uintptr_t)peek(m.vt + kRowName))(m.self(), (uint64_t)r), text = s ? peek(s) : 0;
+        char name[33] = {};
+        if (text) for (int i = 0; i < 32 && vstPeek(name + i, (const void*)(uintptr_t)(text + (uint64_t)i), 1) && name[i]; ++i) {}
+        const size_t len = strnlen(name, 32);
+        memset(name + len, 0, sizeof name - len);
+        memcpy(vals + 1, name, 32);
+        return;
+    }
+    const uint64_t colour = ((uint64_t (*)(const void*, uint64_t))(uintptr_t)peek(m.vt + kRowColour))(m.self(), (uint64_t)r);
+    const Follow f = ((Follow (*)(const void*, uint64_t))(uintptr_t)peek(m.vt + kFollowGet))(m.self(), (uint64_t)r);
+    vals[1] = colour >> 32 & 1 ? (int64_t)(colour & 0x1ffffffffULL) : 0;
+    if (f.valid == 1 && f.action >= 0 && f.action < 9 + 4096) vals[2] = (int64_t)((uint64_t)f.pos & 0xffffffffULL) | (int64_t)(f.action + 1) << 32;
+    if (r > 0)                                          // the arrangement has neither
+    {
+        const uint64_t tempo = ((uint64_t (*)(const void*, uint64_t))(uintptr_t)peek(m.vt + kTempoGet))(m.self(), (uint64_t)r);
+        const uint64_t snap = ((uint64_t (*)(const void*, uint64_t))(uintptr_t)peek(m.vt + kSnapHas))(m.self(), (uint64_t)r) & 1;
+        vals[3] = (tempo >> 32 & 1 ? (int64_t)(tempo & 0x1ffffffffULL) : 0) | (int64_t)snap << 33;
+    }
+}
+
+inline uint64_t sequenceOf(const Matrix& m)
+{
+    const uint64_t all = peek(m.lanes + kLanesSequences);
+    return all ? peek(all + kSequenceNow) : 0;
+}
+
+// cmd 27: the arrangement. vals: status, loop start | loop end << 32, punch in, punch out (bar | beat << 20 | pulse << 32, from 0; punch in
+// has the switch in bit 62), time signature
+inline void arrangement(int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    Matrix m;
+    if ((vals[0] = matrix(m)) != 1) return;
+    const uint64_t s = sequenceOf(m);
+    int32_t from = 0, to = 0;
+    if (!s || !vstPeek(&from, (const void*)(uintptr_t)(s + 0x258), 4) || !vstPeek(&to, (const void*)(uintptr_t)(s + 0x2d0), 4)) { vals[0] = 0; return; }
+    vals[1] = (int64_t)(uint32_t)from | (int64_t)to << 32;
+    vals[4] = signatureOf(s + kSequenceSignature);
+    const uint64_t seq = peek(g_engine + m.layout->sequencer), all = seq ? peek(seq + m.layout->recorder) : 0, head = all ? peek(all + kRecorderHead) : 0;
+    const uint64_t rec = head ? peek(head + kRecorderSettings) : 0;
+    uint8_t on = 9;
+    Bbt a = {}, b = {};
+    auto fine = [](const Bbt& x) { return x.bar >= 0 && x.bar < 1 << 20 && x.beat >= 0 && x.beat < 100 && x.pulse >= 0 && x.pulse < 4000; };
+    auto pack = [](const Bbt& x) { return (int64_t)x.bar | (int64_t)x.beat << 20 | (int64_t)x.pulse << 32; };
+    vals[2] = vals[3] = -1;
+    if (!rec || !vstPeek(&on, (const void*)(uintptr_t)(rec + kPunch), 1) || on > 1 || !vstPeek(&a, (const void*)(uintptr_t)(rec + kPunchIn), sizeof a)
+        || !vstPeek(&b, (const void*)(uintptr_t)(rec + kPunchOut), sizeof b) || !fine(a) || !fine(b)) return;
+    vals[2] = pack(a) | (int64_t)on << 62;
+    vals[3] = pack(b);
+}
+
+inline uint64_t keyOf(const Matrix& m, int64_t col)     // how the commands name a track
+{
+    const uint64_t part = m.lanes + kLanesKeys, vt = peek(part), fn = vt ? peek(vt + 0x20) : 0;
+#if defined(__aarch64__)
+    uint32_t v[14];
+    if (fn != g_trackKey && (!fn || (fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) || memcmp(v, kTrackKey, sizeof v))) return 0;
+    g_trackKey = fn;
+#endif
+    return fn && fn == g_trackKey ? ((uint64_t (*)(const void*, uint64_t))(uintptr_t)fn)((const void*)(uintptr_t)part, (uint64_t)col) : 0;
+}
+
+// cmd 28: sets one of these. what: 0-4 of the clip (kSet...), 5 and 6 start and end of the loop of the arrangement, 16 follow action
+// (value = action, extra = pulses; value -1 = none), 17 take a snapshot, 18 clear it, 19 no tempo of its own. where = column | row << 16.
+// status 1 sent, 0 not in this firmware, -1 wrong thread, -2 no such clip, row or value
+inline void change(int64_t what, int64_t where, int64_t value, int64_t extra, int64_t* vals)
+{
+    for (int i = 0; i < 5; ++i) vals[i] = 0;
+    Matrix m;
+    if ((vals[0] = matrix(m)) != 1) return;
+    const int64_t col = where & 0xffff, r = where >> 16;
+    const uint64_t factory = peek(m.lanes + kLanesFactory);
+    vals[0] = 0;
+    if (!factory) return;
+    if (what >= 0 && what < kSetLoopStart)
+    {
+        if (!g_set[what]) return;
+        vals[0] = -2;
+        Clip c;
+        const std::shared_ptr<void> p = clipAt(m, col, r);
+        if (!p || !readClip(p.get(), c)) return;
+        if (what == kSetQuantise ? value < 0 || value > 11 : what == kSetColour ? value < 0 || value > 0xffffffffLL : value < 0 || value > 1) return;
+        const uint64_t key = keyOf(m, col);
+        vals[0] = 0;
+        if (!key) return;
+        ((void (*)(void*, int, uint64_t, const void*, int))(uintptr_t)g_set[what])((void*)(uintptr_t)factory, (int)(uint32_t)value, 0, (const void*)(uintptr_t)key, (int)r);
+    }
+    else if (what == kSetLoopStart || what == kSetLoopEnd)
+    {
+        const uint64_t s = sequenceOf(m);
+        if (!g_set[what] || !s) return;
+        vals[0] = -2;
+        if (value < 0 || value > 0x7fffffff) return;
+        ((void (*)(void*, int))(uintptr_t)g_set[what])((void*)(uintptr_t)factory, (int)value);
+    }
+    else
+    {
+        vals[0] = -2;
+        if (r < 1 || r >= (int64_t)rowsOf(m)) return;
+        if (what == 16)
+        {
+            Follow f = {};
+            if (value >= 0)
+            {
+                if (value > 8 && value - 9 >= (int64_t)rowsOf(m)) return;
+                if (extra < 120 || extra > 0x7fffffff) return;      // the MPC does not take less than 1/32
+                f.pos = extra; f.action = (int32_t)value; f.valid = 1;
+            }
+            ((void (*)(void*, uint64_t, const Follow*))(uintptr_t)peek(m.vt + kFollowSet))(m.self(), (uint64_t)r, &f);
+        }
+        else if (what >= 17 && what <= 19)
+            ((void (*)(void*, uint64_t))(uintptr_t)peek(m.vt + (what == 17 ? kSnapTake : what == 18 ? kSnapClear : kTempoClear)))(m.self(), (uint64_t)r);
+        else return;
+    }
+    vals[0] = 1;
+}
+
 // vals: rows, id, hash1, hash2, valid
 inline void read(int page, int64_t* vals)
 {
@@ -1387,8 +1756,17 @@ extern "C" MPC_EXPORT int oxie16_meter_vst(void* L)
     unsigned char* func = lxFrame(L, kN);
     if (func == nullptr) return 0;
     int64_t cmd = 0, page = 0, vals[kN] = {};
-    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 23 || !lxReadInt(func, 1, &page)) return 0;
-    if (cmd > 21)
+    if (!lxReadInt(func, 0, &cmd) || cmd < 10 || cmd > 28 || !lxReadInt(func, 1, &page)) return 0;
+    if (cmd > 23)
+    {
+        int64_t a = 0, b = 0, c = 0;
+        if (!lxReadInt(func, 2, &a) || !lxReadInt(func, 3, &b) || !lxReadInt(func, 4, &c)) return 0;
+        if (cmd == 24) trackmap::clip(page, a, vals);
+        else if (cmd < 27) trackmap::row((int)cmd, page, vals);
+        else if (cmd == 27) trackmap::arrangement(vals);
+        else trackmap::change(page, a, b, c, vals);
+    }
+    else if (cmd > 21)
     {
         int64_t slot = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &slot) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;

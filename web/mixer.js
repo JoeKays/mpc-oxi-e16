@@ -388,7 +388,7 @@
       b.classList.toggle('on', !!on); b.classList.toggle('armed', x > 1 && !!on && !mix.play); sets(b, 'aria-pressed', String(!!on));
     }
     if (mix.say) {
-      if (said !== null && mix.say[0] !== said) { asked = -1e9; failed = mix.say[1]; failedAt = performance.now(); }
+      if (said !== null && mix.say[0] !== said) { asked = -1e9; if (!/^Close the window on the MPC/.test(mix.say[1])) { failed = mix.say[1]; failedAt = performance.now(); } }   // that one the page says itself, as long as it is true
       said = mix.say[0];
     }
     $('mx-add').hidden = !mix.say;
@@ -540,6 +540,15 @@
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
     if (open) ask();
   }
+  // While a window is open on the MPC nothing can be changed there: the controls are locked. Views, transport and recorders go on.
+  let locked = false;
+  function lock(x) {
+    if (x === locked) return;
+    locked = x;
+    if (x) for (const d of document.querySelectorAll('#mixer dialog')) if (d.open) d.close();
+    for (const e of [$('cl-grid'), $('mx-strips'), document.querySelector('#cl-panel .pn-body'), $('cl-bpm'), $('cl-quant'), $('cl-met'), $('cl-config'), $('mx-add')]) if (e) e.inert = x;
+    $('mixer').classList.toggle('locked', x);
+  }
   function note() {
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && (!mix || view !== 'mixer' && !Clips.there()) && performance.now() - since > 4000;
     const text = st === 'off' ? 'Open this page from the MPC: http://<address of the MPC>:8616' : st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
@@ -549,6 +558,7 @@
     if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
     $('mx-note').classList.toggle('none', !say);              // its place at the bottom stays, nothing moves
     $('mixer').classList.toggle('wait', !!text);
+    lock(st !== 'on' || !!(mix && mix.pop));
   }
   function update(what) {
     if (what === 'status') { since = performance.now(); if (Live.status === 'on') ask(); }

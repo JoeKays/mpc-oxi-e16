@@ -2,14 +2,14 @@
 // mixer.js brings the data ("clip" in the mixer's part of the live picture, docs/PROTOCOL.md) and owns the page around it.
 (function () {
   'use strict';
-  const Live = window.Live, $ = (id) => document.getElementById(id);
+  const Live = window.Live, Panel = window.Panel, $ = (id) => document.getElementById(id);
   const OP = { window: 28, clip: 29, row: 30, set: 31, tempo: 32, sum: 33, from: 34, text: 22, textEnd: 24 };
   const CLIP = { launch: 0, select: 1, create: 2, remove: 3, paste: 4, rename: 5, stop: 6, window: 7 };
   const ROW = { launch: 0, insert: 1, capture: 3, clear: 4, remove: 5, paste: 6, stopAll: 7 };
   const WORD = { 6: 'PREPARE', 7: 'RECORD', 8: 'EXIT', 9: 'PREPARE', 10: 'OVERDUB', 11: 'EXIT' };   // the words of the MPC
   const TELL = ['no slot', 'empty', 'stopped', 'prepared to play', 'playing', 'prepared to stop', 'prepared to record', 'recording', 'exiting recording', 'prepared to overdub', 'overdubbing', 'exiting recording'];
   const cols = new Map();                                     // track id -> { el, head, no, name, cells }
-  let M = null, clip = null, strips = null, playing = false, rows = 0, lines = [], copied = null, copiedRow = null, picked = '', pickedAt = 0;
+  let chosen = null, first = true, M = null, clip = null, strips = null, playing = false, rows = 0, lines = [], copied = null, copiedRow = null, picked = '', pickedAt = 0;
 
   const h = (...a) => M.h(...a);
   const pitch = () => (lines[0] ? lines[0].offsetHeight + 2 : 44);
@@ -29,7 +29,7 @@
   function fill() {                                           // as many cells as there are rows
     lines.slice(rows).forEach((e) => e.remove()); lines.length = Math.min(lines.length, rows);
     while (lines.length < rows) {
-      const r = lines.length, b = h('button', { type: 'button', className: 'cl-row', title: (r ? 'Launch row ' + r : 'Launch the arrangement') + '. Right click or long press: more' }, h('small', {}, r ? String(r) : 'Arrange'), h('i', {}));
+      const r = lines.length, b = h('button', { type: 'button', className: 'cl-row', title: (r ? 'Launch row ' + r : 'Launch the arrangement') + '. Right click or long press: more' }, h('small', {}, r ? String(r) : 'Arrange'), h('i', {}), h('em', { ariaHidden: 'true' }));
       b.dataset.r = r; b.setAttribute('aria-label', r ? 'Launch row ' + r : 'Launch the arrangement'); lines.push(b); $('cl-more').before(b);
     }
     for (const c of cols.values()) {
@@ -40,6 +40,19 @@
         x.el = h('button', { type: 'button', className: 'cl' }, x.icon = h('i', {}), x.text = h('span', {}));
         x.el.dataset.c = c.id; x.el.dataset.r = r; c.cells.push(x); c.el.append(x.el);
       }
+    }
+  }
+  // the launch buttons: colour of the row, a sign for a follow action and for a snapshot
+  function deco(list) {
+    const has = new Map((list || []).map((x) => [x[0], x]));
+    for (let r = 0; r < lines.length; r++) {
+      if (r < clip.y || r >= clip.y + clip.h) continue;
+      const e = lines[r], x = has.get(r), sig = x ? x.slice(1).join() : '';
+      if (sig === (e.dataset.l || '')) continue;
+      e.dataset.l = sig;
+      if (x && x[1] >= 0) e.style.setProperty('--k', '#' + x[1].toString(16).padStart(6, '0')); else e.style.removeProperty('--k');
+      e.children[2].textContent = x ? (x[2] ? '\u21b4' : '') + (x[3] ? '\u25c9' : '') : '';
+      e.setAttribute('aria-label', (r ? 'Launch row ' + r : 'Launch the arrangement') + (x && x[2] ? ', has a follow action' : '') + (x && x[3] ? ', has a snapshot' : ''));
     }
   }
   function draw(c, r, st, info) {
@@ -98,17 +111,22 @@
       }
     }
     for (const c of cols.values()) { const i = c.id - clip.x; run(c, clip.p && i >= 0 && i < clip.w ? parseInt(clip.p.substr(i * 2, 2), 16) : 255); }
+    deco(clip.l);
+    if (clip.sel.join() !== chosen) { if ((chosen !== null || first) && clip.sel[0] >= 0 && clip.sel[1] >= 0) { first = false; Panel.show(clip.sel[0], clip.sel[1]); } chosen = clip.sel.join(); }
+    Panel.take(clip);
     bar();
   }
   function ask() {                                            // "these rows are on the screen"
     const box = $('mx-scroll'), p = pitch(), first = Math.max(0, Math.floor(box.scrollTop / p)), n = Math.ceil(room() / p) + 1;
     Live.mix(OP.window, Math.min(first, 127), Math.max(1, Math.min(48, n)));
+    Panel.look();
   }
   const room = () => $('mx-scroll').clientHeight - (M.view() === 'both' ? $('mx-strips').offsetHeight : 0) - 40;
 
   // ---------------------------------------------------------------- hands: tap = launch, long press or right click = menu
   function tap(el) {
     const r = +el.dataset.r;
+    focus(el);
     if (el.classList.contains('cl-row')) { line('launch', r); return; }
     const id = +el.dataset.c, x = cols.get(id).cells[r], now = performance.now(), key = id + ':' + r;
     if (x.st > 1 || r === 0) { send('launch', id, r); return; }
@@ -147,6 +165,8 @@
     d.replaceChildren(h('p', { id: 'cl-menu-text' }, title), list, h('div', {}, x));
     d.showModal(); x.focus();
   }
+  function paste(id, r) { if (copied) { Live.mix(OP.from, copied[0], copied[1]); send('paste', id, r); } }
+  function remove(d, id, r, name) { ask2(d, `Delete the clip ${name || label(r)}?`, 'It is removed from the project on the MPC.', 'Delete', () => { Live.mix(OP.sum, id, M.sum(name)); send('remove', id, r); }); }
   function rename(d, id, r, name) {
     const box = h('input', { type: 'text', value: name, maxLength: M.NAME_MAX, ariaLabel: 'Name of the clip', autocomplete: 'off', spellcheck: false });
     const no = h('button', { type: 'button' }, 'Cancel'), form = h('form', {}, h('p', { id: 'cl-menu-text' }, `${strips.get(id).title}, ${label(r)}`), box, h('div', {}, no, h('button', { type: 'submit', className: 'go' }, 'Rename')));
@@ -164,8 +184,10 @@
     d.replaceChildren(form); box.focus(); box.select();
     return true;
   }
+  function focus(el) { Panel.show(el.classList.contains('cl-row') ? null : +el.dataset.c, +el.dataset.r); }
   function menu(el) {
     const r = +el.dataset.r;
+    focus(el);
     if (el.classList.contains('cl-row')) {
       const sure = (what, text, more, name) => [name, (d) => { const seen = rows; ask2(d, text, more, name, () => line(what, r, seen)); return true; }, 'danger'];
       const copy = ['Copy', () => { copiedRow = r; }];
@@ -178,9 +200,9 @@
     const id = +el.dataset.c, x = cols.get(id).cells[r], name = x.name, title = `${strips.get(id).title}, ${label(r)}`;
     if (!r) { open(title, [['Launch the arrangement of this track', () => send('launch', id, 0)], ['Stop the clips of this track', () => send('stop', id, 0)]]); return; }
     const from = copied && copied[2];
-    if (x.st < 2) open(title, [['Create clip', () => send('create', id, r)], [from ? `Paste "${from}"` : 'Paste', () => { Live.mix(OP.from, copied[0], copied[1]); send('paste', id, r); }, '', !copied], ['Select', () => send('select', id, r)], ['Stop the clips of this track', () => send('stop', id, r)]]);
+    if (x.st < 2) open(title, [['Create clip', () => send('create', id, r)], [from ? `Paste "${from}"` : 'Paste', () => paste(id, r), '', !copied], ['Select', () => send('select', id, r)], ['Stop the clips of this track', () => send('stop', id, r)]]);
     else open(name ? `${title}: ${name}` : title, [['Select', () => send('select', id, r)], ['Rename...', (d) => rename(d, id, r, name)], ['Clip settings on the MPC', () => send('window', id, r)], ['Copy', () => { copied = [id, r, name || label(r)]; }], ['Stop the clips of this track', () => send('stop', id, r)],
-      ['Delete', (d) => { ask2(d, `Delete the clip ${name || label(r)}?`, 'It is removed from the project on the MPC.', 'Delete', () => { Live.mix(OP.sum, id, M.sum(name)); send('remove', id, r); }); return true; }, 'danger']]);
+      ['Delete', (d) => { remove(d, id, r, name); return true; }, 'danger']]);
   }
 
   // ---------------------------------------------------------------- top bar and the settings for launching and recording
@@ -259,7 +281,26 @@
     t.addEventListener('change', () => tempo(parseFloat(t.value.replace(',', '.'))));
     t.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') t.blur(); if (ev.key === 'Escape') { bar(); t.blur(); } if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); tempo((clip ? clip.bpm : 120) + (ev.key === 'ArrowUp' ? 1 : -1)); } });
     hands();
+    Panel.start({ h, slot, reveal, here: mark, moved: () => window.dispatchEvent(new Event('resize')), act: (what, id, r) => {
+      const x = cols.get(id) && cols.get(id).cells[r], d = $('cl-menu');
+      if (!x || d.open) return;
+      if (what === 'create') send('create', id, r); else if (what === 'window') send('window', id, r); else if (what === 'copy') copied = [id, r, x.name || label(r)];
+      else if (what === 'paste') paste(id, r); else if (what === 'rename') { d.replaceChildren(); d.showModal(); rename(d, id, r, x.name); } else if (what === 'remove') { d.showModal(); remove(d, id, r, x.name); }
+    }, sure: (text, more, name, f) => { const d = $('cl-menu'); if (!d.open) { ask2(d, text, more, name, f); d.showModal(); } } });
   }
+  function slot(id, r) {                                      // for the panel
+    const c = cols.get(id), x = c && c.cells[r];
+    return { there: !!x && x.st > 1, name: x ? x.name : '', track: strips && strips.get(id) ? strips.get(id).title : '', rows, copied: !!copied };
+  }
+  let here = null;
+  function mark(id, r) {                                      // the slot the panel shows
+    const e = id === null || (id === 0 && !r) ? lines[r] : cols.get(id) && cols.get(id).cells[r] ? cols.get(id).cells[r].el : null;
+    if (e === here) return;
+    if (here) here.removeAttribute('data-here');
+    if (e) e.setAttribute('data-here', '');
+    here = e;
+  }
+  function reveal(id, r) { const e = id === null ? lines[r] : cols.get(id) && cols.get(id).cells[r] && cols.get(id).cells[r].el, box = $('mx-scroll'); if (!e) return; const y = r * pitch(), high = room() - pitch(); if (y < box.scrollTop) box.scrollTop = y; else if (y > box.scrollTop + high) box.scrollTop = y - high; }
   let org = '';
   function follow(always) {                                   // go where the MPC looks, when it moves
     if (!clip) return;
@@ -269,7 +310,7 @@
     const c = cols.get(clip.org[0]);
     $('mx-scroll').scrollTo({ left: c ? c.el.offsetLeft : 0, top: clip.org[1] * pitch() });
   }
-  function reset() { clip = null; }                           // the page was closed or changed: no old picture
+  function reset() { clip = null; chosen = null; }                           // the page was closed or changed: no old picture
   function stop() { for (const id of ['cl-menu', 'cl-set']) $(id).close(); reset(); }
 
   window.Clips = { start, stop, take, ask, follow, reset, list: () => [...cols.values()].map((c) => c.el), there: () => !!clip };
