@@ -30,7 +30,7 @@ ADDIN_WEB_PORT=8616
 ADDIN_WEB_PATH=/<id>/
 ```
 
-> **Do not install it next to mpc-oxi-e16 v1.9.3 or older.** Those bring a web server of their own on the same port. The next version of mpc-oxi-e16 works with this one.
+> **Do not install it next to mpc-oxi-e16 v1.9.3 or older.** Those bring a web server of their own on the same port. Update to [v2.0.0](https://github.com/JoeKays/mpc-oxi-e16/releases/latest) with its `OXIE16Setup` first, that one works with it.
 
 ## Who uses it
 
