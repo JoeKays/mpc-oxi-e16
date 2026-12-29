@@ -30,6 +30,8 @@ ADDIN_WEB_PORT=8616
 ADDIN_WEB_PATH=/<id>/
 ```
 
+> **Do not install it next to mpc-oxi-e16 v1.9.3 or older.** Those bring a web server of their own on the same port. The next version of mpc-oxi-e16 works with this one.
+
 ## Who uses it
 
 - **Live Web Mixer**: the mixer and the clip matrix of the MPC in the browser
