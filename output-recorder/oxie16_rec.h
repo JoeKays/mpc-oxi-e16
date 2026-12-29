@@ -50,6 +50,7 @@
 
 #define REC_MAXFILES (MAXCH / 2)
 #define REC_SIGNAL   8                /* of 2^23, -120 dBFS: below it a pair counts as silent */
+#define REC_USB      24               /* channels of the USB outputs, after those of the jacks */
 #define REC_CHUNK    FLAC_BS          /* frames per writer/encoder iteration */
 
 enum { REC_IDLE = 0, REC_RUN = 1, REC_FIN = 2 };   /* FIN = stop requested, draining */
@@ -409,12 +410,16 @@ static int rec_begin(int64_t p0, int64_t p1)
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
              tm.tm_hour, tm.tm_min, tm.tm_sec);
 
+    /* The last 24 channels are USB, which the MPC counts from 1 again. Live III: 30 channels, Out 1-6 and USB 1-24. */
+    const unsigned jacks = s->channels > REC_USB ? (s->channels - REC_USB) / 2 : nf;
     r->slot = s; r->nfiles = nf;
     for (unsigned f = 0; f < nf; f++) {
         r->pair[f] = pair[f];
         r->fd[f] = -1; r->fbytes[f] = 0;
-        snprintf(r->path[f], sizeof r->path[f], "%s/%s_%s%sout%u-%u.flac", dir, stamp,
-                 r->project, r->project[0] ? "_" : "", 2 * pair[f] + 1, 2 * pair[f] + 2);
+        const int usb = pair[f] >= jacks;
+        const unsigned no = 2 * (usb ? pair[f] - jacks : pair[f]) + 1;
+        snprintf(r->path[f], sizeof r->path[f], "%s/%s_%s%s%s%u-%u.flac", dir, stamp,
+                 r->project, r->project[0] ? "_" : "", usb ? "usb" : "out", no, no + 1);
     }
     r->rate = s->rate; r->srcch = s->channels; r->fmt = (unsigned)s->fmt;
     r->physbytes = s->physbytes; r->cap = cap;

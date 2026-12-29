@@ -89,7 +89,7 @@ int main(void)
     for (int i = 0; i < 500 && call(v, 0); i++) usleep(10000);
     CHECK(v[0] == 0 && v[3] == 0 && v[4] == 0 && v[1] == TOTAL / 44100, "it stops, nothing dropped, %d s", (int)v[1]);
 
-    static const struct { int pair; const char *name; } want[] = { {0, "out1-2"}, {1, "out3-4"}, {4, "out9-10"}, {14, "out29-30"} };
+    static const struct { int pair; const char *name; } want[] = { {0, "out1-2"}, {1, "out3-4"}, {4, "usb3-4"}, {14, "usb23-24"} };
     int files = 0, found = 0;
     static flac_work w;
     static uint8_t got[1 << 22], ref[1 << 22];

@@ -4,7 +4,8 @@ Records the outputs of the MPC, one FLAC file (24 bit) per stereo pair, after th
 `MPC Documents/Recordings`. Up to v1.9.3 it was called OXIE16 Meter.
 
 Out 1/2 always gets a file. Every other output gets one as soon as something plays on it, with silence in front, so all files start
-together and have the same length. An output that stays silent gets none.
+together and have the same length. An output that stays silent gets none. The files are named like the outputs on the
+MPC: `out1-2`, `out3-4` and so on for the jacks, `usb1-2` to `usb23-24` for the USB outputs. Single outputs like `Out 3` are one side of their pair.
 
 **Hold Shift and press Rec to Arrange** to start, the same again to stop. It needs nothing else, no page and no controller. It records live, whether the MPC plays or is stopped.
 While it records the light of the button blinks, bright while Rec to Arrange is on and dimmed while it is off; if it cannot start, the light flickers for a second. Without

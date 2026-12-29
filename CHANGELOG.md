@@ -7,7 +7,7 @@
   ([More](https://github.com/JoeKays/mpc-oxi-e16/blob/main/output-recorder/README.md))
 - **`Record Tracks` in the insert works without a script,** so the Live Track Recorder needs neither the Live Mixer nor an E16.
 - **The Live Output Recorder records all outputs,** not only 1/2 to 7/8. Out 1/2 always gets a file, every other pair as soon as something plays on it,
-  and all files have the same length. The names are `out1-2`, `out3-4` and so on (before: `out12`).
+  and all files have the same length. The names are `out1-2` and so on for the jacks (before: `out12`) and `usb1-2` and so on for the USB outputs.
 - The insert shows how many tracks are ready before you start, for example `5/6 tracks armed`.
 
 ### Changed
