@@ -1,8 +1,8 @@
-// test_qlinks.js -- the Q-Link layouts in the editor (web/qlinks.js), and that the MPC (qmatch.lua) sees them the same way.
+// test_qlinks.js -- the Q-Link layouts in the editor (editor/web/qlinks.js), and that the MPC (qmatch.lua) sees them the same way.
 // From the repo root: node tests/test_qlinks.js [--lua path/to/lua5.4]
 'use strict';
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
-const Q = require('../web/qlinks.js');
+const Q = require('../editor/web/qlinks.js');
 let n = 0;
 const test = (name, f) => { try { f(); n++; } catch (e) { console.log('FAIL ' + name + '\n     ' + e.message); process.exitCode = 1; } };
 const names = (...a) => Array.from({ length: 16 }, (_, i) => a[i] || '');

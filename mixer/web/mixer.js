@@ -610,8 +610,8 @@
   // ---------------------------------------------------------------- the address says which view: #mixer, #clips, #both
   const wanted = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'mixer');
   window.addEventListener('hashchange', () => setView(wanted()));
-  $('mx-exit').addEventListener('click', () => { location.href = '../oxie16/'; });
-  Live.there('oxie16').then((yes) => { $('mx-exit').hidden = !yes; });
+  $('mx-exit').addEventListener('click', () => { location.href = '../e16layout/'; });
+  Live.there('e16layout').then((yes) => { $('mx-exit').hidden = !yes; });
   Live.listen(update);
   start(wanted());
   Live.connect();

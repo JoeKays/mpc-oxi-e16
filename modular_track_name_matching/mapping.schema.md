@@ -4,7 +4,7 @@ Eine JSON-Datei beschreibt das komplette Layout. Der Web-Editor schreibt sie, `O
 Ohne Datei verhält sich der Mixer exakt wie heute. Templates sind nur Startpunkte im Editor, keine
 Sonderfälle zur Laufzeit. Eine E16-Seite, die nicht in der Datei steht, behält ihre heutige Funktion.
 
-Umsetzung: `web/core.js` (Regeln, Simulation), `web/` (Editor), `src/mapping.lua` (Geräteseite, per
+Umsetzung: `editor/web/core.js` (Regeln, Simulation), `editor/web/` (Editor), `src/mapping.lua` (Geräteseite, per
 `tools/embed-libs.py` in `OXIE16.lua` eingebettet). Tests: `tests/test_web_core.js`, `tests/test_mapping.lua`,
 `tests/test_mapped.lua` (MPC- und E16-Skript zusammen).
 

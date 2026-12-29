@@ -25,7 +25,7 @@ setup() {   # name
     printf '[Service]\nExecStart=/bin/true\n' > "$D/usr/lib/systemd/system/acvs.service"
     tr -d '\r' < scripts/launcher/launch.sh > "$L/launch.sh"
     echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"; echo mix > "$L/pkg/WebMixer.lua"; echo checksum=2 > "$L/pkg/WebMixer.ini"
-    mkdir "$L/pkg/webmixer"; echo page > "$L/pkg/webmixer/web.conf"
+    mkdir "$L/pkg/webmixer" "$L/pkg/e16layout"; echo page > "$L/pkg/webmixer/web.conf"; echo editor > "$L/pkg/e16layout/web.conf"
     fake_so "$L/pkg/meter-insert/JoeKays - VST - OXIE16 Meter/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
@@ -59,7 +59,7 @@ check "fresh: the web server is installed and may run" test -x "$A/oxie16/mpcweb
 check "fresh: the library is installed" cmp -s "$L/pkg/oxie16/mpclib.so" "$A/oxie16/mpclib.so"
 check "fresh: the script of mixer and clips" grep -qx mix "$D/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
 check "fresh: and its page" grep -qx page "$A/webmixer/web.conf"
-check "fresh: with its page" test -f "$A/oxie16/web.conf"
+check "fresh: the layout editor" grep -qx editor "$A/e16layout/web.conf"
 check "fresh: the add-in has its uninstaller" test -f "$A/oxie16/uninstall.sh"
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/x.so"
 check "fresh: exactly one MPC restart" restarted_once
@@ -98,13 +98,14 @@ echo "-- mixer and clips were a part of OXIE16"
 setup moved; V="$D/nvme/MPC Documents/Devices"; mkdir -p "$V/OXIE16" "$V/OXIE16Web" "$V/WebMixer" "$A/webmixer"
 echo old > "$V/OXIE16/track-template.xtd"; echo old > "$V/OXIE16/track-template.xtp"; echo mine > "$V/WebMixer/track-template.xtp"
 S="track-template_[TrackData]"; mkdir -p "$V/OXIE16/$S/more" "$V/WebMixer/$S"; echo old > "$V/OXIE16/$S/Kick 1.wav"; echo old > "$V/OXIE16/$S/more/b.wav"; echo old > "$V/OXIE16/$S/c.wav"; echo mine > "$V/WebMixer/$S/c.wav"
-echo x > "$V/OXIE16Web/OXIE16Web.lua"; echo x > "$V/OXIE16Web/OXIE16Web.ini"; echo x > "$A/webmixer/gone.js"; run
+echo x > "$V/OXIE16Web/OXIE16Web.lua"; echo x > "$V/OXIE16Web/OXIE16Web.ini"; echo x > "$A/webmixer/gone.js"; mkdir "$A/oxie16"; echo x > "$A/oxie16/app.js"; run
 check "moved: install ok" status_ok
 check "moved: the templates come along" grep -qx old "$V/WebMixer/track-template.xtd"
 check "moved: over no newer one" grep -qx mine "$V/WebMixer/track-template.xtp"
 check "moved: with their samples" test "$(cat "$V/WebMixer/$S/Kick 1.wav" "$V/WebMixer/$S/more/b.wav" "$V/WebMixer/$S/c.wav" | tr "\n" " ")" = "old old mine "
 check "moved: and stay where they were" test -f "$V/OXIE16/track-template.xtd"
 check "moved: the script it replaces is gone" test ! -e "$V/OXIE16Web"
+check "moved: nor in the folder where the editor was" test ! -e "$A/oxie16/app.js" -a -f "$A/oxie16/web.conf"
 check "moved: no old files in the page" test ! -e "$A/webmixer/gone.js" -a ! -e "$A/webmixer.new"
 
 echo "-- update (our trimmed copy, libraries in use)"

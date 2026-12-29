@@ -41,6 +41,7 @@ dir presets = /nvme/MPC Documents/Devices/MyApp | preset-
 | `dir <name> = <folder> \| <begin>` | the page may see the names of the files that begin like this, 4 folders |
 | `log` | your script writes `[MYAPP] ...` to the journal; `api/log` shows these lines |
 | `hide` | lines `api/log` leaves out (`grep -E`) |
+| `moved` | the id of another app. This one is only an old address: every link leads to the same place there, and it is in no list |
 | `plugin` | the folder of a VST2 plugin that belongs to it, `api/log` warns about a second copy on a drive |
 
 A new app and a changed `web.conf` count at once, no restart.
@@ -94,11 +95,11 @@ Pages from elsewhere cannot use the API, except through MPC Gateway from its own
 
 ## Install, build and test
 
-The server is `/data/mpc-addins/oxie16/mpcweb` for now, the OXIE16 installer puts it there. A package of its own will use
+The server is `/data/mpc-addins/oxie16/mpcweb` for now, together with the library. The installer of OXIE16 puts it there. A package of its own will use
 `/data/mpc-addins/mpcweb/`; `start` looks there first. It runs as root, like everything the MPC starts.
 
 ```
 sh tools/mpcweb/build.sh          # build/web/mpcweb for this computer, with "arm64" for the MPC (docker)
-bash tests/test_web_server.sh     # with a real Lua and the page of OXIE16
+bash tests/test_web_server.sh     # with a real Lua and the layout editor
 build/web/mpcweb -f -a <folder with app folders> -d /tmp/mpcweb        # try a page on a Linux computer
 ```

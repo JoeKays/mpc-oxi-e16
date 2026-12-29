@@ -8,7 +8,8 @@
 #   pkg/WebMixer.lua + .ini, webmixer/     mixer and clips: signed script and page
 #   pkg/sidekick/                         Sidekick panel add-in
 #   pkg/metering/                         OXIE16 Meter ALSA add-in
-#   pkg/oxie16/                           library, web server and page (scripts/pack-addin.sh)
+#   pkg/oxie16/                           library and web server (scripts/pack-addin.sh)
+#   pkg/e16layout/                        layout editor (scripts/pack-editor.sh)
 #   pkg/meter-insert/                     OXIE16 Meter VST2 insert plugin
 #   pkg/addin-restore-patch.sh            reboot persistence patch
 #
@@ -90,8 +91,9 @@ cp tools/metering/build-aarch64/meter.so \
    tools/metering/addin-lib.sh \
    "$PKG/metering/"
 
-# 4. library, web server and page
+# 4. library and web server, layout editor
 bash scripts/pack-addin.sh "$PKG/oxie16"
+bash scripts/pack-editor.sh "$PKG"
 
 # 5. VST2 meter insert plugin
 mkdir -p "$PKG/meter-insert"

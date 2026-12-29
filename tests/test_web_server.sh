@@ -3,7 +3,7 @@
 #   bash tests/test_web_server.sh      (needs gcc, g++, lua5.4, curl)
 set -u
 cd "$(dirname "$0")/.."
-T=$(mktemp -d); pass=0; bad=0; P=8616; H=http://127.0.0.1:$P; U=$H/oxie16
+T=$(mktemp -d); pass=0; bad=0; P=8616; H=http://127.0.0.1:$P; U=$H/e16layout
 if curl -s -o /dev/null --max-time 1 $H/; then echo "port $P is in use here, cannot test"; exit 1; fi
 finish() { pkill -f "$T/mpcweb" 2>/dev/null; rm -rf "$T"; }
 trap finish EXIT
@@ -43,14 +43,14 @@ Client 130 : "Boutons Pistes" [User Legacy]
   Port   0 : "Boutons Pistes" (RWe-) [In/Out]
 EOF
 sh tools/mpcweb/build.sh && cp build/web/mpcweb "$T/" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/mpclib/exports.map tools/mpclib/src/mpclib.cpp -o "$T/mpclib.so" -ldl -lpthread || exit 1
-M="$T/MPC Documents"; A="$T/addins"; mkdir -p "$M" "$A/oxie16" "$A/sidekick"
-cp web/* tools/mpcweb/page/* "$A/oxie16/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" web/web.conf > "$A/oxie16/web.conf"
+M="$T/MPC Documents"; A="$T/addins"; mkdir -p "$M" "$A/e16layout" "$A/sidekick"
+cp editor/web/* tools/mpcweb/page/* "$A/e16layout/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" editor/web/web.conf > "$A/e16layout/web.conf"
 # the server with the folders of this test, as the script starts it
 printf '#!/bin/sh\nexec "%s/mpcweb" -d "%s/d" -a "%s"\n' "$T" "$T" "$A" > "$T/start"; chmod +x "$T/start"
 cat > "$T/b.lua" <<'EOF'
 local T = arg[1]
 local lib = dofile("tools/mpclib/mpclib.lua"); lib.PATHS = { T .. "/mpclib.so" }; assert(lib.open())
-local web = dofile("tools/mpcweb/mpcweb.lua")(lib, "oxie16"); web.PROGRAMS, web.DIR = { T .. "/none", T .. "/" .. (arg[3] or "start") }, T .. "/d/oxie16"
+local web = dofile("tools/mpcweb/mpcweb.lua")(lib, "e16layout"); web.PROGRAMS, web.DIR = { T .. "/none", T .. "/" .. (arg[3] or "start") }, T .. "/d/e16layout"
 if arg[2] == "start" then
   local keep = io.open(T .. "/mpclib.so")                 -- an open file the server must not inherit
   io.write(select(2, web.start()))
@@ -76,20 +76,20 @@ check "exactly one runs" is "$(pgrep -fc "^$T/mpcweb")" 1
 PID=$(pgrep -f "^$T/mpcweb")
 check "it holds no foreign files" is "$(ls -l /proc/$PID/fd | grep -c mpclib.so)" 0
 check "the editor" is "$(code $U/)" 200
-for f in web/*.html web/*.js web/*.css tools/mpcweb/page/*; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
+for f in editor/web/*.html editor/web/*.js editor/web/*.css tools/mpcweb/page/*; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
 loc() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$1"; }
 check "the only app opens by itself" is "$(loc $H/)" "302 $U/"
 check "also without the last slash" is "$(loc $U)" "302 $U/"
 check "its settings are not for the browser" is "$(code $U/web.conf)" 404
 check "nor other files of the folder" is "$(code $U/LICENSE-e16-launcher)" 404
 check "a folder without web.conf is no app" is "$(code $H/sidekick/)" 404
-check "no other files" is "$(code --path-as-is $U/../../etc/passwd)$(code --path-as-is $U/../sidekick/x.js)$(code --path-as-is $H/../oxie16/app.js)" 404404404
+check "no other files" is "$(code --path-as-is $U/../../etc/passwd)$(code --path-as-is $U/../sidekick/x.js)$(code --path-as-is $H/../e16layout/app.js)" 404404404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
-check "info" is "$(curl -s $U/api/info)$(curl -s $H/api/info)" '{"app":"oxie16","api":1}{"app":"mpcweb","api":1,"apps":[{"id":"oxie16","name":"OXIE16"}]}'
-printf 'v9, built today\n%s %s\n%s %s\n%s %s\n' "$(sha256sum "$T/mpclib.so" | cut -d' ' -f1)" "$T/mpclib.so" 0000 "$T/b.lua" 0000 "$T/not there" > "$A/oxie16/build.txt"
+check "info" is "$(curl -s $U/api/info)$(curl -s $H/api/info)" '{"app":"e16layout","api":1}{"app":"mpcweb","api":1,"apps":[{"id":"e16layout","name":"E16 Layout Editor"}]}'
+printf 'v9, built today\n%s %s\n%s %s\n%s %s\n' "$(sha256sum "$T/mpclib.so" | cut -d' ' -f1)" "$T/mpclib.so" 0000 "$T/b.lua" 0000 "$T/not there" > "$A/e16layout/build.txt"
 L=$(curl -s --max-time 20 $U/api/log)
-check "the log: the version" is "$(head -n 1 <<< "$L")" "OXIE16 v9, built today"
+check "the log: the version" is "$(head -n 1 <<< "$L")" "E16 Layout Editor v9, built today"
 check "a file of this package" grep -q "^ok        $T/mpclib.so" <<< "$L"
 check "one from elsewhere" grep -q "^DIFFERENT $T/b.lua" <<< "$L"
 check "one that is not there" grep -q "^MISSING   $T/not there" <<< "$L"
@@ -108,8 +108,12 @@ touch "$M/track-template.xtp" "$M/track-template.xtd" "$M/other.xtd"
 PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/webmixer/api/dir/templates); kill $SP; wait $SP 2>/dev/null
 check "the track templates" is "$TPLS" '["track-template.xtd","track-template.xtp"]'; rm "$M"/*
 for f in mixer/web/*.html mixer/web/*.js mixer/web/*.css; do check "same $f" cmp -s "$f" <(curl -s "$H/webmixer/$(basename "$f")"); done
-check "two apps: the first page lists them" is "$(curl -s -L $H/ | grep -o "href='/[a-z0-9]*/'" | sort | tr '\n' ' ')" "href='/oxie16/' href='/webmixer/' "
-rm -r "$A/webmixer"
+check "two apps: the first page lists them" is "$(curl -s -L $H/ | grep -o "href='/[a-z0-9]*/'" | sort | tr '\n' ' ')" "href='/e16layout/' href='/webmixer/' "
+mkdir "$A/old"; echo "moved = e16layout" > "$A/old/web.conf"
+check "an app that moved: old links lead there" is "$(loc $H/old/) $(loc $H/old) $(loc $H/old/log.html)" "302 $U/ 302 $U/ 302 $U/log.html"
+check "nothing else" is "$(code -X POST --data-binary '+t1 1' $H/old/api/do)" 404
+check "and it is in no list" is "$(curl -s $H/ | grep -c /old/)$(curl -s $H/api/info | grep -c '"old"')" 00
+rm -r "$A/webmixer" "$A/old"
 w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "${3:-$1}"; }
 D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"; U1="USB MIDI Port 1"; U2="USB MIDI Port 2"; J="JUCE Virtual MIDI"
 check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input "MPC 1"),$(w "$U1" Input),$(w "$U2" Input),$(w "$E1" Input),$(w Keys Input),$(w "$J Input 2" Input Remote),$(w "$B1" Input)},\"out\":{$(w "$D1" Output "MPC A"),$(w "$U1" Output),$(w "$U2" Output),$(w "$E1" Output),$(w "$J Output 2" Output Remote),$(w "$B1" Output)}}"
@@ -137,7 +141,7 @@ check "and rubbish" is "$(code $U/)" 200
 check "still the same process" is "$(pgrep -f "^$T/mpcweb")" "$PID"
 
 echo "-- mapping.json"
-P2=8618; W=http://127.0.0.1:$P2/oxie16/api; V=$W/file/mapping
+P2=8618; W=http://127.0.0.1:$P2/e16layout/api; V=$W/file/mapping
 "$T/mpcweb" -f -p $P2 -d "$T/d2" -a "$A" 2>/dev/null & sleep 0.4
 one='{"format":"oxie16-mapping","n":1}'; two='{"format":"oxie16-mapping","n":2}'
 tag() { curl -s -D - -o /dev/null $V | tr -d '\r' | sed -n 's/^ETag: //p'; }
@@ -167,7 +171,7 @@ check "the server's own page too" is "$(put "$two" -H "Origin: http://127.0.0.1:
 check "a foreign page may not" is "$(put "$one" -H 'Origin: https://example.com')" 403
 check "nor one without a name" is "$(put "$one" -H 'Origin: null')" 403
 check "nothing changed" is "$(cat "$M/mapping.json")" "$two"
-printf 'PUT /oxie16/api/file/mapping HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"format":"oxie16-mapping"' | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P2; cat >&3"
+printf 'PUT /e16layout/api/file/mapping HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"format":"oxie16-mapping"' | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P2; cat >&3"
 check "half a one changes nothing" is "$(cat "$M/mapping.json")" "$two"
 check "no leftovers" is "$(ls "$M" | tr '\n' ' ')" "mapping.json mapping.json.bak "
 chmod 555 "$M"; [ "$(id -u)" = 0 ] || check "a full or locked drive is reported" is "$(put "$one")" 507; chmod 755 "$M"
@@ -189,7 +193,7 @@ check "a foreign page behind it may not" is "$(gw "${G[@]:0:6}" -H 'Origin: http
 check "nor with a name that is not at home" is "$(gw -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: example.com' -H 'Origin: https://example.com')" 403
 check "nor without the gateway" is "$(gw -H 'Origin: https://mpc-live-iii.local')" 403
 IP=$(hostname -I | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')
-if [ -n "$IP" ]; then check "nobody in the network can say to be the gateway" is "$(code -X POST --data-binary '+t1 1' "${G[@]}" http://$IP:$P2/oxie16/api/do)" 403; fi
+if [ -n "$IP" ]; then check "nobody in the network can say to be the gateway" is "$(code -X POST --data-binary '+t1 1' "${G[@]}" http://$IP:$P2/e16layout/api/do)" 403; fi
 check "the ports below the app too" is "$(code $W/ports)" 200
 echo "-- bind"
 mkdir "$T/bind"; cp "$T/mpcweb" "$T/bind/"
@@ -224,8 +228,8 @@ check "what nobody took in time is not done later" is "$(t)" none
 echo "-- more than one app"
 mkdir "$A/meter"; printf '# mine\nname = Meters <&> "more"\nfile x = relative | y\n' > "$A/meter/web.conf"; echo hello > "$A/meter/index.html"
 check "a new one is there at once" is "$(curl -s $H/meter/)" hello
-check "the list, for the page" is "$(curl -s $H/ | grep -o '<a .*</a>')" "<a href='/meter/'>Meters &#60;&#38;&#62; &#34;more&#34;</a><a href='/oxie16/'>OXIE16</a>"
-check "and for programs" is "$(curl -s $H/api/info | python3 -c 'import json,sys; print([a["name"] for a in json.load(sys.stdin)["apps"]])')" "['Meters <&> \"more\"', 'OXIE16']"
+check "the list, for the page" is "$(curl -s $H/ | grep -o '<a .*</a>')" "<a href='/e16layout/'>E16 Layout Editor</a><a href='/meter/'>Meters &#60;&#38;&#62; &#34;more&#34;</a>"
+check "and for programs" is "$(curl -s $H/api/info | python3 -c 'import json,sys; print([a["name"] for a in json.load(sys.stdin)["apps"]])')" "['E16 Layout Editor', 'Meters <&> \"more\"']"
 check "a file it does not name" is "$(code $H/meter/api/file/x)$(code $H/meter/api/file/mapping)$(code $H/meter/api/dir/templates)" 404404404
 code -X POST --data-binary '+a 1' $H/meter/api/do >/dev/null
 check "its hands are its own" is "$(t)$(cat "$T/d/meter/do")" "none+a 1"

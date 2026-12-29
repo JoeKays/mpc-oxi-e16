@@ -1,0 +1,4 @@
+ADDIN_ID=e16layout
+ADDIN_NAME="E16 Layout Editor"
+ADDIN_WEB_PORT=8616
+ADDIN_WEB_PATH=/e16layout/

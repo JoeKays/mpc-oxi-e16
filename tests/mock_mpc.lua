@@ -474,9 +474,9 @@ end
 -- The web page: pic(text) gets every picture, want() -> the lines of what somebody did, or nil; watched = false: nobody looks
 function M.page(pic, want, o)
   o = o or {}
-  o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("mpcweb$") ~= nil end
-  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/" .. (o.app or "oxie16") .. "/live.json" and #text <= 32000); pic(text) return true end
-  o.read = function(path) if path == "/dev/shm/mpcweb/" .. (o.app or "oxie16") .. "/do" then return want and want() end return not o.none and path:find("track-template", 1, true) and "x" or nil end
+  o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("mpcweb$") ~= nil or path:find("e16layout/web.conf", 1, true) ~= nil and not o.noeditor end
+  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/" .. (o.app or "e16layout") .. "/live.json" and #text <= 32000); pic(text) return true end
+  o.read = function(path) if path == "/dev/shm/mpcweb/" .. (o.app or "e16layout") .. "/do" then return want and want() end return not o.none and path:find("track-template", 1, true) and "x" or nil end
   return M.lib(o)
 end
 

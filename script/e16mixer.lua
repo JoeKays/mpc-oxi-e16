@@ -338,7 +338,7 @@ local function paintRing(i)                        -- per-LED RGB, the MPC's own
   ring.show()
 end
 
--- A mapped cell's ring, the same picture as ledRing() in web/core.js (tests/test_web_core.js compares them):
+-- A mapped cell's ring, the same picture as ledRing() in editor/web/core.js (tests/test_web_core.js compares them):
 -- meter AND white LED = the VOL look (seam LEDs in colour, bar, white fader LED), else the arc is the value
 -- and the white LED its tip; a meter without the LED replaces the arc while it moves.
 local function ringMapped(i)

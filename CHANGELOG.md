@@ -4,8 +4,9 @@
 
 ### Changed
 - **The web server is a program of its own now** ([tools/mpcweb](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpcweb/README.md)) that other
-  scripts and add-ins can use for their pages too. The page of OXIE16 moved to `http://<address of the MPC>:8616/oxie16/`. The old address
-  shows a list of all pages. The E16 works without the server.
+  scripts and add-ins can use for their pages too. `http://<address of the MPC>:8616` shows a list of all pages.
+- **The layout editor is a page of its own:** `http://<address of the MPC>:8616/e16layout/`. Your mapping and Q-Link layouts stay where they are.
+  The E16 needs neither the editor nor the server.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
 - **Mixer and clips are a script and a page of their own** and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings

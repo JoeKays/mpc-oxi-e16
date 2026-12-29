@@ -2,7 +2,7 @@
 // OXIE16.lua makes it, docs/PROTOCOL.md "Live view" describes it). Knows nothing about the page.
 (function () {
   'use strict';
-  const C = window.Core, KEY = 'oxie16-mpc', PORT = 8616, APP = '/oxie16', SILENT = 4000;
+  const C = window.Core, KEY = 'oxie16-mpc', PORT = 8616, APP = '/e16layout', SILENT = 4000;
   const NAMES = ['SEND B1', 'SEND B2', 'SEND B3', 'SEND B4', 'SEND 1', 'SEND 2', 'SEND 3', 'SEND 4', 'PAN', 'PAN B', 'PROJECT 1', 'PROJECT 2', 'VOLUME', 'VOLUME B', 'TRACK', 'Q-LINK'];
   const SCALES = ['pct', 'db', 'pan', 'none'], ALIGN = ['left', 'center', 'right'], MODES = { 4: 'Project 1', 5: 'Track', 12: 'Project 2', 15: 'Screen' };
   const DARK = Array(16).fill([0, 0, 0]);
@@ -102,5 +102,5 @@
       return r.headers.get('ETag');
     },
     there: (app) => (L.onMpc ? fetch('../' + app + '/api/info').then((r) => r.json()).then((i) => i.app === app).catch(() => false) : Promise.resolve(false)),   // another page on the same MPC
-    detect: () => (/^http/.test(location.protocol) ? fetch('api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'oxie16'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
+    detect: () => (/^http/.test(location.protocol) ? fetch('api/info').then((r) => r.json()).then((i) => { L.onMpc = i.app === 'e16layout'; return L.onMpc; }).catch(() => false) : Promise.resolve(false)) });
 })();

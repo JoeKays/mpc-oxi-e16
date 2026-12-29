@@ -277,6 +277,17 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   w.page(16); run(80); H.eq(w.m.boundat(3), 3, "a built-in Q page is not rearranged"); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("without the layout editor the script starts no web server", function()
+  local started, page = 0, nil
+  local function lib(_, sym)
+    page = page or MM.page(function() end, nil, { noeditor = true, watched = function() return false end, start = function() started = started + 1 return 0 end })
+    return page(_, sym)
+  end
+  local w = pair({ ntracks = 12, lib = lib })
+  w.load(map()); w.ticks(300)
+  H.eq(started, 0); H.eq(w.errors(), nil, "no errors"); H.ne((w.cell(0) or ""):gsub("%s", ""), "", "the E16 has its labels")
+end)
+
 H.test("the live view for the editor shows what the E16 shows", function()
   local ql, watched, pic, n, started, page = {}, false, nil, 0, 0, nil
   for i = 0, 15 do ql[i] = MM.qlink({ name = i < 12 and "Param \"" .. string.char(65 + i) .. "\\" or "", text = i .. " %", pos = i * 8, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end

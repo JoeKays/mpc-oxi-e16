@@ -3811,9 +3811,10 @@ do
   local W = { at = {}, qn = {}, qt = {}, ql = {}, qx = {}, mx = {}, k = 0 }           -- at[ch] = tick of the last turn
   S.web = W
   for k = 0, 15 do W.qn[k], W.mx[k] = "", 1 end
-  local host = S.host(S.lib, "oxie16")
+  local host = S.host(S.lib, "e16layout")
   function W.start()
     local ok, why = S.lib.open()
+    if ok and not S.lib.exists("/data/mpc-addins/e16layout/web.conf") then ok, why = false, "no layout editor installed, everything else works without it" end
     if ok then why = select(2, host.start()) end
     log("web: " .. why)
   end
@@ -3963,7 +3964,7 @@ do
     local x = math.tointeger(tonumber(s))
     return x and x >= a and x <= b and x or nil
   end
-  -- What the page sends (web/live.js): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
+  -- What the page sends (editor/web/live.js): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
   -- "!g <page>"
   function W.hand()
     if S.learn.k then tw = {} return end                   -- a touch from here would confuse LEARN

@@ -12,7 +12,9 @@ mode menu (page after the last mode page).
 | 1 | Signed controller pair `OXIE16.lua` + `OXIE16.ini` | `/nvme/MPC Documents/Devices/OXIE16/` |
 | 2 | Sidekick panel add-in (mode sync foundation); **skipped if Sidekick is already installed**, its files and settings stay untouched | `/data/mpc-addins/sidekick/` (LD_PRELOAD drop-in) |
 | 3 | OXIE16 Meter add-in (VU rings, dBFS, clip flash) | `/data/mpc-addins/oxie16-meter/` (LD_PRELOAD drop-in) |
-| 4 | The library `mpclib.so`, the web server `mpcweb` and its page | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
+| 1 | Mixer and clips: `WebMixer.lua` + `WebMixer.ini` | `/nvme/MPC Documents/Devices/WebMixer/` |
+| 4 | The library `mpclib.so` and the web server `mpcweb` | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
+| 4 | The pages of the layout editor and of mixer and clips | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
 | 5 | OXIE16 Meter VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/` |
 | 6 | Addin Restore patch (reboot persistence) | `/nvme/MPC Documents/Devices/Addin Restore/` |
 | 7 | `systemctl restart acvs` (once, at the end) | -- |
@@ -22,10 +24,10 @@ the E16 -- copy it by Disk Mode to `/scripts` and reload the launcher firmware
 (see `docs/DEPLOY_TOOLCHAIN.md`). After an E16 reboot or USB-mode visit, restart
 the MPC service (or press this tile again).
 
-## The mapping editor
+## The web pages
 
-After the install the MPC serves it at `http://<address of the MPC>:8616`, for
-browsers in the same network. There is no password. See `docs/EDITOR.md` in the
+After the install the MPC serves layout editor, mixer and clips at `http://<address of the MPC>:8616`, for
+browsers in the same network. There is no password. See `docs/EDITOR.md` and `docs/MIXER.md` in the
 release zip.
 
 ## After a reboot

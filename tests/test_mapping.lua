@@ -1,4 +1,4 @@
--- test_mapping.lua -- src/mapping.lua against the vectors web/core.js produced.
+-- test_mapping.lua -- src/mapping.lua against the vectors editor/web/core.js produced.
 -- Run from the repo root: lua5.4 tests/test_mapping.lua   (new vectors: node tests/test_web_core.js --write)
 local function slurp(p) local f = assert(io.open(p, "rb")); local s = f:read("a"); f:close(); return s end
 local J = dofile("modular_track_name_matching/qjson.lua")

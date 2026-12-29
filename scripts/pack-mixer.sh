@@ -9,5 +9,5 @@ tr -d '\r' < mixer/WebMixer.ini.in > "$D/WebMixer.ini"
 python3 tools/sign_script.py "${MPC_BIN:?set MPC_BIN to your own MPC binary}" "$D/WebMixer.lua" "$D/WebMixer.ini" > /dev/null
 bash tools/check-ini.sh "$D/WebMixer.ini" noport
 rm -rf "$D/webmixer"; mkdir -p "$D/webmixer"
-cp mixer/web/* tools/mpcweb/page/* "$D/webmixer/"
+cp mixer/addin.manifest mixer/web/* tools/mpcweb/page/* "$D/webmixer/"
 sed -i 's/\r$//' "$D"/webmixer/*

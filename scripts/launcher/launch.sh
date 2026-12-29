@@ -7,9 +7,9 @@
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
 #   3. the OXIE16 Meter add-in            -> /data/mpc-addins/oxie16-meter/
-#   4. the library mpclib.so, the web server and its page
+#   4. the library mpclib.so and the web server
 #                                          -> /data/mpc-addins/oxie16/
-#      and the page of mixer and clips     -> /data/mpc-addins/webmixer/
+#      and the pages of mixer and editor   -> /data/mpc-addins/webmixer/, e16layout/
 #   5. the OXIE16 Meter VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
 #   7. one `systemctl restart acvs` at the very end
@@ -95,6 +95,17 @@ addin() {   # package-folder add-in-id what
     fi
 }
 
+# A page is files only, no library: a new folder beside the old one, then the swap
+page() {   # id what
+    NEW="$ADDINS/$1.new"
+    rm -rf "$NEW"
+    if [ -f "$PKG/$1/web.conf" ] && cp -r "$PKG/$1" "$NEW" && rm -rf "${ADDINS:?}/$1" && mv "$NEW" "$ADDINS/$1"; then
+        ok "page of $2 copied to $ADDINS/$1"
+    else
+        fail "could not copy the page of $2 to $ADDINS/$1"
+    fi
+}
+
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "2/$STEPS Sidekick panel add-in -> $ADDINS/sidekick/"
     SK="$ADDINS/sidekick"
@@ -119,7 +130,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "4/$STEPS OXIE16 web page and library -> $ADDINS/oxie16/"
+    step "4/$STEPS library, web server and pages -> $ADDINS/oxie16/"
     OLD="$ADDINS/oxie16"
     if [ -f "$OLD/oxie16bridge.so" ]; then          # up to v1.9.3: takes its library out of LD_PRELOAD and its files away
         if (cd "$OLD" && sh uninstall.sh -y -n -t "$OLD" >> "$LOG" 2>&1) && [ ! -f "$OLD/oxie16bridge.so" ]; then
@@ -128,15 +139,12 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
             log "WARN: the bridge of an older version could not be removed, it does no harm"
         fi
     fi
-    addin oxie16 oxie16 "OXIE16 web page and library"
-    # The page of mixer and clips is files only, no library: a new folder beside it, then the swap
-    NEW="$ADDINS/webmixer.new"
-    rm -rf "$NEW"
-    if [ -f "$PKG/webmixer/web.conf" ] && cp -r "$PKG/webmixer" "$NEW" && rm -rf "$ADDINS/webmixer" && mv "$NEW" "$ADDINS/webmixer"; then
-        ok "page of mixer and clips copied to $ADDINS/webmixer"
-    else
-        fail "could not copy the page of mixer and clips to $ADDINS/webmixer"
+    addin oxie16 oxie16 "library and web server"
+    if [ "$FAILED" = 0 ]; then                                # the editor was in there up to v1.9.3
+        for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt; do rm -f "$OLD/$f"; done
     fi
+    page webmixer "mixer and clips"
+    page e16layout "the layout editor"
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

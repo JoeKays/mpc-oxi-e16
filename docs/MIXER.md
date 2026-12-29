@@ -63,8 +63,8 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 
 | What | Where on the MPC | Without it |
 | --- | --- | --- |
-| `WebMixer.lua`, `WebMixer.ini` | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
-| the page, `webmixer/` | `/data/mpc-addins/webmixer/` | the address does not open |
+| `WebMixer.lua`, `WebMixer.ini`, in `mixer/` in the zip | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
+| the page, `web/webmixer/` in the zip | `/data/mpc-addins/webmixer/` | the address does not open |
 | [library](../tools/mpclib/README.md) and [web server](../tools/mpcweb/README.md) | `/data/mpc-addins/oxie16/` | the address does not open |
 | OXIE16 Meter add-in | `/data/mpc-addins/oxie16-meter/` | no `Master` button, no meters of the outputs |
 | OXIE16 Meter insert | `/nvme/VST2 Plugins/` | no `Stems` button |

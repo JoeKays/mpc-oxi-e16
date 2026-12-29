@@ -171,7 +171,8 @@ quickstart for both paths. In short:
    and restarts MPC (save your project first).
 2. Copy the folder `mode-sync/oxie16/` of the release zip to a temporary
    folder on the MPC too and run `sh install.sh -y` there. It has the
-   library `mpclib.so`, the web server and its page.
+   library `mpclib.so` and the web server. For the layout editor and the mixer
+   copy the folders in `web/` of the zip to `/data/mpc-addins/`.
 3. Deploy the current MPC script pair (build_sign flow, restart the
    script service); the banner tracks the internal scene/script
    version, not the release number.

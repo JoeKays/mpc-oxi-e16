@@ -17,7 +17,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ## Highlights
 
 - **Mapping editor** - since v1.7.0 the MPC serves an editor for the browser at
-  `http://<address of the MPC>:8616/oxie16/`: any channel, parameter or Q-Link on any
+  `http://<address of the MPC>:8616/e16layout/`: any channel, parameter or Q-Link on any
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
   mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
 - **Mixer in the browser** - since v1.8.0 at
@@ -113,7 +113,7 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
 ### Your own mapping (optional)
 
-Open `http://<address of the MPC>:8616/oxie16/` in a browser in the same network, change
+Open `http://<address of the MPC>:8616/e16layout/` in a browser in the same network, change
 what you like and press `Save to MPC`. [`docs/EDITOR.md`](docs/EDITOR.md) explains
 it step by step. There is no password: everybody in the same network can open the
 editor and save, so use it only in a network you trust, or
@@ -253,6 +253,7 @@ oxie16/
 ├── CHANGELOG.md                  ← one entry per release tag (vX.Y.Z)
 ├── CONTRIBUTING.md               ← build, sign, verify, test workflow
 ├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
+├── editor/                        the layout editor, a page for the web server
 ├── mixer/                         mixer and clips: WebMixer.lua and its page
 ├── shared/                        closures both MPC scripts use (tools/embed-libs.py)
 ├── src/

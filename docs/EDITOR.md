@@ -1,10 +1,10 @@
-# The mapping editor
+# The layout editor
 
 Looking for the faders on a tablet? See [MIXER.md](MIXER.md).
 
 The editor decides what every encoder of the E16 does: which channel, which parameter, what a press and a hold do,
 the label and the color. It runs in the browser, on a computer or a tablet. You do not need it to use the mixer: without
-a mapping the 16 default pages are in use.
+a mapping the 16 default pages are in use. The E16 needs neither the editor nor the web server, both can be left out.
 
 ![The editor](https://raw.githubusercontent.com/JoeKays/mpc-oxi-e16/main/docs/images/editor.png)
 
@@ -12,10 +12,14 @@ a mapping the 16 default pages are in use.
 
 **From the MPC (recommended).** Install this version with `OXIE16Setup`, connect the MPC to your network and open
 
-    http://<address of the MPC>:8616/oxie16/
+    http://<address of the MPC>:8616/e16layout/
 
 in a browser in the same network. Without the last part you get a list of all pages on the MPC. The address is in the network settings of the MPC and looks like `192.168.1.20`.
 The editor loads the mapping that is on the MPC, if there is one.
+
+By hand: copy `web/e16layout/` of the zip to `/data/mpc-addins/`. It also needs the [library](../tools/mpclib/README.md) and the
+[web server](../tools/mpcweb/README.md), and a script that starts the server: `OXIE16.lua` does while an E16 is connected, the
+[mixer](MIXER.md) always.
 
 **Without the MPC.** Unpack the release zip and open `editor/index.html`. `Save for MPC` gives you a `mapping.json`. Copy
 it to `MPC Documents/Devices/OXIE16/` on the MPC. This editor cannot connect to the MPC.
@@ -32,7 +36,7 @@ This is about the whole web page: editor, mixer, clips and log. The E16 itself w
 | --- | --- | --- |
 | Open, as installed | `http://<address of the MPC>:8616` | no |
 | Closed | not from the network | - |
-| Through MPC Gateway | `https://<address of the MPC>/oxie16/`, `.../webmixer/` | yes, and encrypted |
+| Through MPC Gateway | `https://<address of the MPC>/e16layout/`, `.../webmixer/` | yes, and encrypted |
 
 **Close it,** for example for a gig. You need a root shell on the MPC:
 
@@ -47,7 +51,7 @@ the pages of all add-ins. It is optional and not part of our package.
 1. Install it as its page describes. It restarts the MPC.
 2. The login is `mpc` with the password `mpc`. Change the password first, then open the gateway to your network: `bind=0.0.0.0` in the settings of the
    gateway, not in ours.
-3. Open `https://<address of the MPC>/oxie16/`. The browser warns about the certificate the first time, because the MPC made it itself. The gateway
+3. Open `https://<address of the MPC>/e16layout/`. The browser warns about the certificate the first time, because the MPC made it itself. The gateway
    explains how to install it on your devices.
 4. Works? Then close our own address as above, with `bind=127.0.0.1` in `mpcweb.conf`. **Without this step the page stays open without the password
    too.**

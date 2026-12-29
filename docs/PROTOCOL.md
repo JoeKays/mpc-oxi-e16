@@ -102,9 +102,9 @@ change the Q-Links stay hidden until their names have changed, or for 0.8 s at m
 ## Live view
 
 `S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
-web server is [mpcweb](../tools/mpcweb/README.md), a process of its own that the script starts 3 s after itself. It knows nothing about
-the E16: `web/web.conf` names the files, everything else goes through `/oxie16/api/events` and `/oxie16/api/do`. Without the server the
-script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
+web server is [mpcweb](../tools/mpcweb/README.md), a process of its own that the script starts 3 s after itself, if the layout
+editor (`editor/web/`, on the MPC `/data/mpc-addins/e16layout/`) is installed. The server knows nothing about the E16: `web.conf` of the editor names the
+files, everything else goes through `/e16layout/api/events` and `/e16layout/api/do`. Without editor or server the script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
 
 **Without an E16** there is no such picture: the MPC loads a controller script when the port in its `.ini` appears, at the start or later.
 The page and its files work anyway, because `WebMixer.lua` starts the server too (next chapter).

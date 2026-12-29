@@ -68,7 +68,7 @@
 struct entry { char name[32], path[256], more[64]; };       // a file (more = text that has to be in it) or a list (more = how the names begin)
 struct line { char kind, key[24], text[64]; long n; };
 struct app {
-	char id[40], name[64], log[32], hide[200], plugin[100];
+	char id[40], name[64], log[32], hide[200], plugin[100], moved[40];
 	struct entry files[8], dirs[4];
 	int nfiles, ndirs;
 	struct stat conf;
@@ -236,7 +236,7 @@ static struct app *getapp(const char *id) {
 	a->conf = s;
 	a->nfiles = a->ndirs = 0;
 	snprintf(a->name, sizeof a->name, "%s", id);
-	a->log[0] = a->hide[0] = a->plugin[0] = 0;
+	a->log[0] = a->hide[0] = a->plugin[0] = a->moved[0] = 0;
 	while (fgets(l, sizeof l, f)) {
 		char *v = strchr(l, '='), *k = trim(l);
 		if (*k == '#' || !v) continue;
@@ -245,6 +245,7 @@ static struct app *getapp(const char *id) {
 		v = trim(v);
 		if (!strcmp(k, "name")) snprintf(a->name, sizeof a->name, "%.63s", v);
 		else if (!strcmp(k, "log") && plain(v, sizeof a->log)) strcpy(a->log, v);
+		else if (!strcmp(k, "moved") && plain(v, sizeof a->moved) && strcmp(v, id)) strcpy(a->moved, v);
 		else if (!strcmp(k, "hide")) snprintf(a->hide, sizeof a->hide, "%.199s", v);
 		else if (!strcmp(k, "plugin")) snprintf(a->plugin, sizeof a->plugin, "%.99s", v);
 		else if (!strncmp(k, "file ", 5)) entry(a->files, &a->nfiles, 8, trim(k + 5), v);
@@ -264,12 +265,12 @@ static int names(const char *folder, const char *begin, char **out, int max) {
 	qsort(out, (size_t)n, sizeof *out, byname);
 	return n;
 }
-static int apps(struct app **out) {      // all that are installed now
+static int apps(struct app **out) {      // all that are installed now, without those that moved
 	char *n[200];
 	int k = 0, all = names(addins, "", n, 200);
 	for (int i = 0; i < all; i++) {
 		struct app *a = k < MAXAPPS ? getapp(n[i]) : NULL;
-		if (a) out[k++] = a;
+		if (a && !a->moved[0]) out[k++] = a;
 		free(n[i]);
 	}
 	return k;
@@ -351,7 +352,7 @@ static void file(struct client *c, const char *name, int headonly) {
 	free(b);
 }
 static void moved(struct client *c, const char *to) {     // the browser keeps the #part of the address
-	char head[300];
+	char head[600];
 	int n = snprintf(head, sizeof head, "HTTP/1.1 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", to);
 	c->closing = 1;
 	put(c, head, (size_t)n, NULL, 0);
@@ -678,6 +679,12 @@ static void request(struct client *c) {
 	char *in = strchr(path + 1, '/');                         // /<id>/<in>
 	if (in) *in++ = 0;
 	c->app = getapp(path + 1);
+	if (c->app && c->app->moved[0]) {                         // old links and bookmarks
+		char to[320];
+		snprintf(to, sizeof to, "/%s/%s", c->app->moved, in ? in : "");
+		if (head || !strcmp(method, "GET")) moved(c, to); else fail(c, "404 Not Found");
+		return;
+	}
 	int api = in && !strncmp(in, "api/", 4);
 	const struct entry *stored = c->app && api && !strncmp(in, "api/file/", 9) ? find(c->app->files, c->app->nfiles, in + 9) : NULL;
 	int hands = c->app && api && !strcmp(method, "POST") && !strcmp(in, "api/do");
