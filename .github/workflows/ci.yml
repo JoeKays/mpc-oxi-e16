@@ -19,7 +19,7 @@ jobs:
       - name: Offline test suite (mocked MPC and E16 APIs)
         run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua && lua5.4 tests/test_mixer.lua
       - name: Web server with the page, started through the library
-        run: bash tests/test_web_server.sh && bash tools/live-web-server/test_starter.sh
+        run: bash tests/test_web_server.sh && bash tools/live-web-server/test_starter.sh && bash mixer/test_starter.sh
       - name: The library for the MPC, against stand-ins
         run: sh tools/live-library/test.sh
       - name: Launcher installer (scratch root, existing Sidekick stays untouched)

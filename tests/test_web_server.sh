@@ -42,7 +42,7 @@ Client 129 : "JUCE" [User Legacy]
 Client 130 : "Boutons Pistes" [User Legacy]
   Port   0 : "Boutons Pistes" (RWe-) [In/Out]
 EOF
-sh tools/live-web-server/build.sh && cp tools/live-web-server/build/live-web-server "$T/" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/live-library/exports.map tools/live-library/src/live-library.cpp -o "$T/live-library.so" -ldl -lpthread || exit 1
+sh tools/live-web-server/build.sh && cp tools/live-web-server/build/live-web-server "$T/" && echo bind=0.0.0.0 > "$T/live-web-server.conf" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/live-library/exports.map tools/live-library/src/live-library.cpp -o "$T/live-library.so" -ldl -lpthread || exit 1
 M="$T/MPC Documents"; A="$T/addins"; mkdir -p "$M" "$A/e16layout" "$A/sidekick"
 cp editor/web/* tools/live-web-server/page/* "$A/e16layout/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" editor/web/web.conf > "$A/e16layout/web.conf"
 # the server with the folders of this test, as the script starts it
@@ -199,6 +199,8 @@ echo "-- bind"
 mkdir "$T/bind"; cp "$T/live-web-server" "$T/bind/"
 try() { printf '# x\n bind = %s \n' "$1" > "$T/bind/live-web-server.conf"; "$T/bind/live-web-server" -f -p 8629 -d "$T/d3" -a "$A" 2> "$T/bind/log" & BP=$!; sleep 0.4
   R="$(code http://127.0.0.1:8629/api/info) $(code --max-time 1 http://${IP:-127.0.0.2}:8629/api/info)"; kill $BP; wait $BP 2>/dev/null; echo "$R"; }
+"$T/bind/live-web-server" -f -p 8629 -d "$T/d3" -a "$A" 2> /dev/null & BP=$!; sleep 0.4
+check "without settings only the MPC itself" is "$(code http://127.0.0.1:8629/api/info) $(code --max-time 1 http://${IP:-127.0.0.2}:8629/api/info)" "200 000"; kill $BP; wait $BP 2>/dev/null
 check "open for the network" is "$(try 0.0.0.0)" "200 200"
 check "only the MPC itself" is "$(try 127.0.0.1)" "200 000"
 check "a typing mistake does not open it" is "$(try 127.0.0.l)" "200 000"

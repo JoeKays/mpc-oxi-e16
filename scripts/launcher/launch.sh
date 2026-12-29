@@ -86,8 +86,18 @@ fi
 # Add-ins are installed straight from pkg/: install.sh stages every file and
 # renames it into place. Never cp into the add-in folder first:
 # that rewrites a .so the running MPC has mapped.
+newer() {   # version version: is the first one newer? Nothing is older than everything
+    [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
+}
+version() { sed -n 's/^ADDIN_VERSION="*\([0-9.]*\).*/\1/p' "$1/addin.manifest" 2>/dev/null | head -n 1; }
 addin() {   # package-folder add-in-id what
     if [ ! -f "$PKG/$1/install.sh" ]; then fail "pkg/$1/install.sh missing"; return; fi
+    HAVE=$(version "$ADDINS/$2")
+    if newer "$HAVE" "$(version "$PKG/$1")"; then            # from the catalog: stays, its own installer only registers it again
+        if (cd "$ADDINS/$2" && sh install.sh -y -n -t "$ADDINS/$2" >> "$LOG" 2>&1); then ok "$3: the installed version $HAVE is newer and stays"
+        else fail "$3 $HAVE: its install.sh failed -- see the log above"; fi
+        return
+    fi
     if (cd "$PKG/$1" && sh install.sh -y -n -t "$ADDINS/$2" >> "$LOG" 2>&1); then
         ok "$3 installed (restart deferred to the end)"
     else
@@ -149,12 +159,13 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     addin live-library live-library "Live Library"
     CONF="$ADDINS/live-web-server/live-web-server.conf"; HAD=0; [ ! -f "$CONF" ] || HAD=1
     addin live-web-server live-web-server "Live Web Server"
-    [ "$FAILED" = 1 ] || [ "$HAD" = 1 ] || [ -z "$BIND" ] || sed -i "s/^bind=.*/bind=$BIND/" "$CONF"
+    [ "$FAILED" = 1 ] || [ "$HAD" = 1 ] || sed -i "s/^bind=.*/bind=${BIND:-0.0.0.0}/" "$CONF"       # new installs of the add-in are closed, this setup always had open pages
     if [ "$FAILED" = 0 ]; then                                # the editor was in there up to v1.9.3
         for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt mpcweb mpcweb.conf oxie16web; do rm -f "$OLD/$f"; done
     fi
     page oxie16 "the old address of the editor"
-    page webmixer "the Live Web Mixer"
+    [ -f "$ADDINS/webmixer/live-web-mixer.so" ] || rm -rf "${ADDINS:?}/webmixer"        # it was only a page in older versions
+    addin webmixer webmixer "Live Web Mixer"
     page e16layout "the layout editor"
 fi
 
@@ -162,7 +173,11 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "5/$STEPS Live Track Recorder VST2 insert -> /nvme/VST2 Plugins/"
     VSTPKG="$PKG/track-recorder/JoeKays - VST - Track Rec"
     VSTDST="$ROOT/nvme/VST2 Plugins"
-    if [ -d "$VSTPKG" ]; then
+    pver() { sed -n 's/.*"version"[ ]*:[ ]*"\([0-9.]*\)".*/\1/p' "$1/plugin.json" 2>/dev/null | head -n 1; }
+    HAVE=$(pver "$VSTDST/JoeKays - VST - Track Rec")
+    if newer "$HAVE" "$(pver "$VSTPKG")"; then
+        ok "the installed version $HAVE is newer and stays"
+    elif [ -d "$VSTPKG" ]; then
         rm -rf "$VSTDST/JoeKays - VST - Track Rec"
         if mkdir -p "$VSTDST" && cp -r "$VSTPKG" "$VSTDST/"; then
             ok "Live Track Recorder copied to $VSTDST/"

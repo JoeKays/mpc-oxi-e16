@@ -16,6 +16,8 @@
 - **The layout editor is a page of its own:** `http://<address of the MPC>:8616/e16layout/`. Your mapping and Q-Link layouts stay where they are.
   The E16 needs neither the editor nor the server.
 - **Library and web server are two add-ins with their own names now,** Live Library and Live Web Server. The server starts with the MPC and needs no script.
+- **The Live Web Mixer is an add-in too.** It brings its script along.
+- The installer leaves newer versions alone that came from the Open MPC catalog.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
 - **Mixer and clips are now the Live Web Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings

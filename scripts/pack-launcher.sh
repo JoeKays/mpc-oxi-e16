@@ -45,6 +45,7 @@ fi
 need build/trackmap/WebMixer.lua          # MPC_BIN=... bash scripts/pack-mixer.sh build/trackmap
 need build/trackmap/WebMixer.ini
 need build/trackmap/webmixer/web.conf
+need mixer/build/arm64/live-web-mixer.so      # sh mixer/build.sh arm64, before pack-mixer.sh
 
 # --- sidekick panel add-in
 need tools/sidekick-addin/panel.so

@@ -8,10 +8,21 @@ http://<address of the MPC>:8616/            the page of the only app, or a list
 http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the name of its add-in folder
 ```
 
-> There is no password. Everybody in the same network can open the pages and use them.
+> After the installation only the MPC itself can open the pages, until you [open them for your network](#who-can-open-the-pages). There is no
+> password: everybody in the network can use them then.
 
-`live-web-server.conf` next to the program has one setting, read when the MPC starts: `bind=0.0.0.0` for everybody in the network, `bind=127.0.0.1`
-for the MPC only. With [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) in front the pages get a password and HTTPS; put these into your
+## Who can open the pages
+
+`/data/mpc-addins/live-web-server/live-web-server.conf` has one setting, read when the MPC starts, and an update keeps it:
+
+- `bind=127.0.0.1`: only the MPC itself, the state after the installation. From a computer: `ssh -N -L 8616:127.0.0.1:8616 root@<address of the MPC>`, then `http://localhost:8616/`.
+- `bind=0.0.0.0`: everybody in the network, for tablets and phones. `install.sh` asks about it the first time (not with `-y`). Later, over SSH:
+
+```
+sed -i 's/^bind=.*/bind=0.0.0.0/' /data/mpc-addins/live-web-server/live-web-server.conf && systemctl restart acvs     # restarts MPC, save first
+```
+
+With [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) in front the pages get a password and HTTPS; put these into your
 `addin.manifest`, so it finds yours:
 
 ```

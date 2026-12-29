@@ -48,6 +48,29 @@ put("tools/re/mpcre.py", LIBRARY / "tools/re/mpcre.py", ('"tools", "live-library
 put("docs/HOST_INTERNALS.md", LIBRARY / "docs/HOST_INTERNALS.md", ("[`tools/live-library`](../tools/live-library/README.md)", "[this repository](../README.md)"))
 for f in ("live-web-server.c", "starter.c", "live-web-server.lua", "live-web-server.conf", "addin.manifest", "build.sh", "test_starter.sh", "page/log.html", "README.md"):
     put(W + f, SERVER / f, *([("../live-library/README.md", HUB + "mpc-live-library")] if f == "README.md" else []))
-for d in (TRACK, OUTPUT, LIBRARY, SERVER):
+MIXER = HERE.parent / "mpc-live-web-mixer"
+shutil.rmtree(MIXER / "web", ignore_errors=True)
+for f in sorted((HERE / "mixer/web").iterdir()):
+    put(f.relative_to(HERE), MIXER / "web" / f.name, ("tools/live-web-server", "mpc-live-web-server"), ("mixer/WebMixer.lua", "WebMixer.lua"),
+        ("docs/PROTOCOL.md", "docs/PROTOCOL.md in mpc-oxi-e16"), loose=True)
+put("tools/live-web-server/page/log.html", MIXER / "web/log.html")
+for f in ("starter.c", "remove.sh", "build.sh", "test_starter.sh", "addin.manifest"):
+    put("mixer/" + f, MIXER / f)
+put("mixer/WebMixer.ini.in", MIXER / "WebMixer.ini", ("checksum=PLACEHOLDER\n", ""))
+put("mixer/WebMixer.lua", MIXER / "WebMixer.lua", ("-- mixer/web, the", "-- web/, the"), ("(tools/live-web-server)", "(mpc-live-web-server)"), ("(tools/live-library)", "(mpc-live-library)"),
+    ("(tools/embed-libs.py)", "(tools/embed-libs.py in mpc-oxi-e16)"))
+for f in ("harness.lua", "mock_mpc.lua"):
+    put("tests/" + f, MIXER / "tests" / f)
+put("modular_track_name_matching/qjson.lua", MIXER / "tests/qjson.lua")
+put("tests/test_mixer.lua", MIXER / "tests/test_mixer.lua", ("modular_track_name_matching/qjson.lua", "tests/qjson.lua"), ("mixer/WebMixer.lua", "WebMixer.lua"))
+for f in ("MIXER.md", "CLIPS.md"):
+    put("docs/" + f, MIXER / "docs" / f, ("../tools/live-library/README.md", HUB + "mpc-live-library"), ("../tools/live-web-server/README.md", HUB + "mpc-live-web-server"),
+        ("../track-recorder/README.md", HUB + "mpc-live-track-recorder"), ("../output-recorder/README.md", HUB + "mpc-live-output-recorder"),
+        ("(HOST_INTERNALS.md", "(" + HUB + "mpc-live-library/blob/main/docs/HOST_INTERNALS.md"), ("EDITOR.md#who-can-open-the-page", HUB + "mpc-live-web-server#who-can-open-the-pages"),
+        ("which the installer brings along", "see [Install](../README.md#install)"), loose=True)
+t = (MIXER / "docs/MIXER.md").read_text(encoding="utf-8")
+a, b = t.index("## What belongs to it"), t.index("## Good to know")
+(MIXER / "docs/MIXER.md").write_bytes((t[:a] + "## What belongs to it\n\nSee [Install](../README.md#install). The templates of `+ Track` are in `MPC Documents/Devices/WebMixer/`, their samples in the folder\n`track-template_[TrackData]` there.\n\n" + t[b:]).encode("utf-8"))
+for d in (TRACK, OUTPUT, LIBRARY, SERVER, MIXER):
     put("LICENSE", d / "LICENSE")
-print("done:", TRACK.name, OUTPUT.name, LIBRARY.name, SERVER.name)
+print("done:", TRACK.name, OUTPUT.name, LIBRARY.name, SERVER.name, MIXER.name)

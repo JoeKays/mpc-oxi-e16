@@ -64,7 +64,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 | What | Where on the MPC | Without it |
 | --- | --- | --- |
 | `WebMixer.lua`, `WebMixer.ini`, in `mixer/` in the zip | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
-| the page, `web/webmixer/` in the zip | `/data/mpc-addins/webmixer/` | the address does not open |
+| the add-in with the page, `web/webmixer/` in the zip | `/data/mpc-addins/webmixer/` | the address does not open. It also puts the script into its folder at every start |
 | [Live Library](../tools/live-library/README.md) and [Live Web Server](../tools/live-web-server/README.md) | `/data/mpc-addins/live-library/`, `live-web-server/` | the address does not open |
 | Live Output Recorder | `/data/mpc-addins/live-output-recorder/` | no `Outputs` button, no meters of the outputs |
 | Live Track Recorder, the insert `Track Rec` | `/nvme/VST2 Plugins/` | no `Tracks` button |

@@ -765,11 +765,11 @@ static void closefds(void) {    // the MPC app's audio and MIDI devices came alo
 	while (n) close(list[--n]);
 }
 
-// bind= in live-web-server.conf next to the program. Without the file the network may in; with a line nobody understands it stays out.
+// bind= in live-web-server.conf next to the program. Without the file, or with a line nobody understands, only the MPC itself may in.
 static void address(char *out, size_t max) {
 	char name[512], l[200];
 	ssize_t n = readlink("/proc/self/exe", name, sizeof name - 12);
-	snprintf(out, max, "0.0.0.0");
+	snprintf(out, max, "127.0.0.1");
 	if (n <= 0) return;
 	snprintf(name + n, sizeof name - (size_t)n, ".conf");
 	FILE *f = fopen(name, "re");
