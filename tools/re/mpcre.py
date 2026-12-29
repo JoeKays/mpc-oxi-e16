@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Look things up in the MPC program (arm64 ELF, stripped). Used for docs/HOST_INTERNALS.md.
 
-    python3 mpcre.py check                  does the insert plugin fit this firmware?
+    python3 mpcre.py check                  does mpclib fit this firmware?
     python3 mpcre.py strings REGEX          strings and the code that uses them
     python3 mpcre.py class 12AudioProgram   vtables of a class (mangled name) and their functions
     python3 mpcre.py callers 0x2c7a804      calls and jumps to an address
@@ -21,7 +21,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("MPC_BIN") or os.path.join(ROOT, "MPC-from-image")
-HEADER = os.path.join(ROOT, "tools", "meterinsert", "src", "oxie16_trackmap.h")
+HEADERS = [os.path.join(ROOT, "tools", "mpclib", "src", n) for n in ("mpc_memory.h", "mpclib.h")]
 
 
 class Elf:
@@ -127,9 +127,11 @@ def disassemble(e, va, size):
 
 
 def check(e):
-    """the same tests the plugin makes before it calls Program::setParameter, and the classes it looks for"""
-    with open(HEADER, encoding="utf-8") as f:
-        src = f.read()
+    """the same tests mpclib makes before it calls Program::setParameter, and the classes it looks for"""
+    src = ""
+    for path in HEADERS:
+        with open(path, encoding="utf-8") as f:
+            src += f.read()
     table = lambda name: [int(x, 16) for x in re.search(name + r"\[\d+\] = \{(.*?)\}", src, re.S)[1].split(",") if x.strip()]
     want, mask, slot = table("kSetter"), table("kSetterMask"), int(re.search(r"kSetParameterSlot = (\w+)", src)[1], 16)
     good = True
@@ -237,6 +239,21 @@ def check(e):
         hit = [i for i in where if cmd is None or makes(i) & {v for v, top in e.vtables(cmd)}]
         good &= len(hit) == 1
         print("%-26s at %s: %s" % ("set " + name, [hex(e.base + 4 * i) for i in hit], "as expected" if len(hit) == 1 else "NOT FOUND, it is greyed out"))
+    mode, load, group = find("kQMode"), find("kQLoad"), find("kQGroup")
+    same = len(mode) == len(load) == len(group) == 1
+    for word in re.findall(r"kLoad\w+ = (\d+)", src) if same else ():     # the setters of LEARN, all begin the same
+        i = load[0] + int(word)
+        imm = int(c[i]) & 0x3FFFFFF
+        i += imm - (1 << 26 if imm >> 25 else 0)
+        same = same and [int(x) for x in c[i:i + 6]] == [0xd503233f, 0xd10183ff, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4]
+        same = same and [int(c[i + k]) for k in (8, 10)] == [0xa9045bf5, 0xa90563f7] and int(c[i + 12]) in (0x39406e81, 0xb9401e81)
+    main = [v for v, top in e.vtables("30UndoableAssignableControlGroup") if top == 0]
+    for at, words in ((0xe8, {0: 0xd503233f, 1: 0xd100c3ff, 2: 0x91028000}), (0x1b0, {0: 0xd503233f, 1: 0xa9bd7bfd, 8: 0xf941b675})):
+        i = (e.pointer[main[0] + at] - e.base) // 4 if main else 0
+        same = same and bool(main) and all(int(c[i + k]) == w for k, w in words.items())
+    same = same and bool(e.vtables("19QLinkModeController")) and bool(e.vtables("24ProjectControlAssignment"))
+    good &= same
+    print("Q-Link mode and LEARN      at %s: %s" % ([hex(e.base + 4 * i) for i in mode + load + group], "as expected" if same else "DIFFERENT, they need the Sidekick add-in"))
     main = [v for v, top in e.vtables("12MixableMeter") if top == 0]
     fn = e.pointer.get(main[0] + 0x10) if main else None
     i = (fn - e.base) // 4 if fn else 0

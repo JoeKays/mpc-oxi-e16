@@ -78,6 +78,7 @@ if [ -f tools/sidekick-addin/panel.so ] && [ -f tools/oxie16bridge.so ]; then
      tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh \
      tools/sidekick-addin/addin-lib.sh "$rel/mode-sync/sidekick/"
   cp tools/oxie16bridge.so "$rel/mode-sync/"
+  [ ! -f tools/mpclib/build/mpclib.so ] || cp tools/mpclib/build/mpclib.so "$rel/mode-sync/"
   cp tools/sidekick-addin/QUICKSTART.md "$rel/mode-sync/README.md"
 else
   echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2

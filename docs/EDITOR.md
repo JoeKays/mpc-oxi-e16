@@ -73,7 +73,7 @@ This works without the editor, on Q-Link encoders of Project 1, Project 2 and Tr
 2. Move a control on the MPC.
 3. Let go. The Q-Link now moves that control, what was on it before is replaced.
 
-It needs MPC OS 3.11 and the Sidekick add-in.
+It needs the [library](../tools/mpclib/README.md) on the MPC, which the installer puts there.
 
 ## If something does not work
 

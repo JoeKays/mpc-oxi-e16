@@ -207,7 +207,7 @@ with this one, 8 random without it, 9 + n row n.
 | `rows` | rows of the matrix with the arrangement |
 | `x`, `y`, `w`, `h` | the part that follows |
 | `s` | the states, row by row, one hex digit each: 0 no slot, 1 empty, 2 stopped, 3 will play, 4 plays, 5 will stop, 6 will record, 7 records, 8 will stop recording, 9 will overdub, 10 overdubs, 11 will stop overdubbing |
-| `r` | the same for whole rows; all 0 without the plugin |
+| `r` | the same for whole rows; all 0 without the library |
 | `p` | how far the clip of each column is, two hex digits: 0-250 of its length (of the loop, once it is in it), 255 = nothing plays, or the plugin is missing |
 | `i` | the clips in this part: `[column, row, color, name]` |
 | `sel`, `org` | the selected slot; column and row at the top left of the screen of the MPC |
@@ -221,7 +221,7 @@ with this one, 8 random without it, 9 + n row n.
 | `one.row` | `[color or -1, follow action + 1 or 0, its time, tempo or 0, snapshot, name]` |
 | `one.arr` | `[loop, loop start, loop end, punch (-1 = not known), punch in, punch out, beats of a bar, pulses of a beat]` |
 
-The states come from the meter plugin (`oxie16_meter_vst`, commands 19 and 20), all in one go. Without the plugin the script asks
+The states come from the library (`states` in `tools/mpclib/mpclib.lua`), all in one go. Without it the script asks
 `mpc.clipMatrix` slot by slot; that knows playing, recording and stopped only. The clip matrix aperture of the device is not used: the MPC
 shows that window on its screen, and it has 16 x 16 slots at most.
 
@@ -283,8 +283,7 @@ and behave exactly like the Q page — every Q page shows and turns the 16
 Q-Link slots of the mode the MPC is currently in (Screen on 16, Project 1/2
 and Track on the new pages; the Lua API can neither read nor set the mode,
 so up to v1.4.9 E16 page and MPC mode had to be flipped together by hand —
-since v1.5.0 the page switch sends the mode through the Sidekick add-in,
-see the next section). The `dead()` spare-page guard is gone with all
+since v1.5.0 the page switch sends the mode, see the next section). The `dead()` spare-page guard is gone with all
 its call sites. The picker overview prints the `--@scene pages=` short
 names; since v1.4.9 the three former `-` spare entries read `PROJ1`,
 `PROJ2` (cells 11–12) and `TRACK` (cell 15), so every picker cell is
@@ -299,7 +298,13 @@ itself: the launcher always boots on g_page 1, which is a LIVE page now
 
 The Lua API can neither read nor switch the Q-Link mode (verified: the
 API dump has no mode property, and QEMU panel probing found the notes
-below). So the E16 page switch delegates the switch to the Sidekick
+below). `S.link` in `OXIE16.lua` therefore asks the MPC itself through the
+library (`tools/mpclib`, see `HOST_INTERNALS.md`, "Q-Link mode and LEARN").
+Back from the MPC, a new mode sends the E16 to its page with CC 30 on
+channel 0, the same as the action `gotoPage`.
+
+The rest of this section is the way for an MPC OS the plugin does not know.
+There the E16 page switch delegates the switch to the Sidekick
 add-in (github.com/jhirn/mpc-sidekick, MIT): our script appends ONE
 line to the add-in's shared folder and the add-in, running inside the
 MPC app, injects the panel MIDI. On the wire nothing changes — the sync

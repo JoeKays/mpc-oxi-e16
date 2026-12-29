@@ -374,7 +374,7 @@ end)
 H.test("the E16 shows the level of a track without the meter insert", function()
   local asked = 0
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return function(cmd, page, b)
+    if sym == "mpclib_call" then return function(cmd, page, b) if cmd == 0 then return 1, 1, 0, 0, 0 end
       if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
       if cmd == 11 then
         local a, c = 2166136261, 5381
@@ -400,7 +400,7 @@ H.test("the mixer of the web page: all channels, with and without an E16", funct
   local wrote, deaf, sends, back, fxs, asked
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return function(cmd, page, x, h1, h2)
+    if sym == "mpclib_call" then return function(cmd, page, x, h1, h2) if cmd == 0 then return 1, 1, 0, 0, 0 end
       if cmd >= 12 and cmd <= 14 then
         if page < 0 then return 1, 2, 24, 2, 0 end
         wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
@@ -673,7 +673,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   local KEYS = { "fixedLengthRecording", "NewClip.DefaultLengthBars", "clipRecordLaunch", "clipRecordTo", "recArmMode", "ClipMatrix.tapSlotSelects", "ClipMatrix.showArrangementInMatrix", "metronomePlay" }
   local now, disk, saves, plugin, states, quant = {}, {}, 0, true, nil, 5
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return function(cmd, c, r)
+    if sym == "mpclib_call" then return function(cmd, c, r) if cmd == 0 then return 1, 1, 0, 0, 0 end
       if cmd == 19 and states then
         local v = { 0, 0, 0, 0 }
         for i = 0, 3 do for k = 0, 15 do v[i + 1] = v[i + 1] | states.slot(c + k, r + i) << 4 * k end end
@@ -794,6 +794,7 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
   local rows = {}; for r = 1, 9 do rows[r] = { act = 0, pos = 0, bpm = 0, snap = 0, color = nil } end
   local arr = { 0, 15360, 1, { 2, 1, 30 }, { 6, 0, 0 } }
   local function vst(cmd, a, b, c, d)
+    if cmd == 0 then return 1, 1, 0, 0, 0 end
     for _, x in ipairs({ a, b, c, d }) do assert(math.type(x) == "integer", "integers only") end
     if old then return 0, 0, 0, 0, 0 end
     if cmd == 24 then
@@ -813,7 +814,7 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
     return 0, 0, 0, 0, 0
   end
   local function lib(_, sym)
-    if sym == "oxie16_meter_vst" then return vst end
+    if sym == "mpclib_call" then return vst end
     if sym == "oxie16_live" then return function(d, s) assert(#s <= 32000); if s ~= "" then pic = J.decode(s) end return d, s, 1 end end
     if sym == "oxie16_take" then return function(d) local b = todo; todo = nil; if b then return d, 1, table.unpack({ string.unpack("<" .. ("i8"):rep(8), b) }, 1, 8) end return d, 0, 0, 0, 0, 0, 0, 0, 0, 0 end end
   end
@@ -980,8 +981,16 @@ end)
 -- An MPC with the Sidekick add-in: its commands take effect 3 ticks later, panel.json shows the state after that.
 -- order "touch": LEARN waits for a control after the Q-Link was touched; order "control": it takes the control moved
 -- last when a Q-Link is touched. With Add off a touch clears the Q-Link, as on the device.
+-- DIRECT: the meter plugin asks the MPC itself (cmd 30-32), no add-in there. Every test of it runs both ways.
+local DIRECT = false
+local function both(name, fn)
+  for _, direct in ipairs({ false, true }) do
+    H.test(name .. (direct and " (without Sidekick)" or ""), function() DIRECT = direct; fn(); DIRECT = false end)
+  end
+end
 local function learner(o)
   o = o or {}
+  local direct = DIRECT and not o.old and not o.none
   local d = { learn = false, add = false, range = true, beh = "toggle", mode = 0, q = nil, slots = {}, todo = {}, cmds = {} }
   local ql, w = {}, nil
   local EMPTY = { track = "", name = "", id = 2147483647 }
@@ -1035,7 +1044,28 @@ local function learner(o)
       d.mode, tostring(d.learn), tostring(d.add), tostring(d.range), d.beh, o.old and "null" or "true", d.q and '{"q":' .. d.q .. ',"targets":[' .. table.concat(t, ",") .. "]}" or "null", w.t)
   end
   names(); d.assignNames = names
+  local ENUM, MODES = { [15] = 0, [4] = 1, [12] = 2, [5] = 3 }, { [0] = 15, 4, 12, 5 }
+  local BEH = { none = 0, toggle = 1, trigger = 2, [0] = "none", "toggle", "trigger" }
+  local function vst(cmd, a, b, c, e)
+    if cmd == 0 then return 1, 1, 0, 0, 0 end
+    if cmd == 30 then
+      d.asked = (d.asked or 0) + 1
+      if d.asked < 4 then return -2, 0, 0, 0, 0 end
+      local x = (ENUM[d.mode] or 8) | (d.learn and 256 or 0) | (d.add and 512 or 0) | (d.range and 1024 or 0) | BEH[d.beh] << 12
+      return 1, x, a >= 0 and (ENUM[d.mode] or 0) > 0 and #d.slots[a] or -1, 0, 0
+    elseif cmd == 31 then
+      local t = d.slots[a][b + 1]
+      if t then return 1, t.id, 257, #t.track * 4096, 0 end
+      return -3, 0, 0, 0, 0
+    elseif cmd == 32 then
+      if a == 0 then d.cmds[#d.cmds + 1] = "qlink mode " .. MODES[b]; run(d.cmds[#d.cmds])
+      elseif a == 5 then assert(d.slots[b][c + 1].id == e, "another assignment"); run("qlink learn remove " .. b + 1 .. " " .. c + 1)
+      else d.cmds[#d.cmds + 1] = "qlink learn " .. (a == 4 and "behaviour " .. BEH[b] or (({ "", "add ", "range " })[a] .. (b == 1 and "on" or "off"))); run(d.cmds[#d.cmds]) end
+      return 1, 0, 0, 0, 0
+    end
+  end
   local function lib(_, sym)
+    if direct then return sym == "mpclib_call" and vst or nil end
     if sym == "oxie16_cmd" then return function(_, line) d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end end
     if sym == "oxie16_read" then return function(path, off, ...)
       if not path:find("panel.json", 1, true) or o.none then return path, -1, 0, select(2, ...) end
@@ -1056,7 +1086,7 @@ end
 local function label(w, k) return (w.cell(k):gsub("%s", "")) end
 
 for _, order in ipairs({ "touch", "control" }) do
-  H.test("quick learn, " .. order .. " first: hold, move a control, let go", function()
+  both("quick learn, " .. order .. " first: hold, move a control, let go", function()
     local d, w = learner({ order = order })
     w.page(11); d.run(120)
     d.down(2); d.run(60)
@@ -1073,7 +1103,7 @@ for _, order in ipairs({ "touch", "control" }) do
   end)
 end
 
-H.test("quick learn stays out of the way", function()
+both("quick learn stays out of the way", function()
   local d, w = learner()
   local function learned() for _, c in ipairs(d.cmds) do if c == "qlink learn on" then return true end end return false end
   w.page(16); d.run(120); d.down(2); d.run(60); d.up(2); d.run(60); H.eq(learned(), false, "Screen has no LEARN")
@@ -1087,7 +1117,7 @@ H.test("quick learn stays out of the way", function()
   end
 end)
 
-H.test("quick learn always ends: other page, E16 gone, script stopped, lossy wire", function()
+both("quick learn always ends: other page, E16 gone, script stopped, lossy wire", function()
   local d, w = learner()
   w.page(11); d.run(120); d.down(2); d.run(60); d.move("Cutoff", 7); d.run(3); w.page(9); d.run(120); d.clean("page"); d.up(2); d.run(60)
   w.page(11); d.run(120); d.down(3); d.run(60); H.eq(d.learn, true)
@@ -1098,7 +1128,7 @@ H.test("quick learn always ends: other page, E16 gone, script stopped, lossy wir
   w.loss = 0; d.run(60); d.clean("loss")
 end)
 
-H.test("quick learn on mapped pages, in the hybrid filling and with a layout", function()
+both("quick learn on mapped pages, in the hybrid filling and with a layout", function()
   local d, w = learner({ ntracks = 12 })
   w.load({ format = "oxie16-mapping", version = 1, pages = { { id = "a", e16page = 13, title = "MIXED", qlinkMode = "project1", fallback = { type = "qlink", mode = "project1" },
     slots = join(row(0, "track", 1, "volume", { hold = { action = "toggleSolo" } }, 8), { { e16 = 8, source = { type = "qlink", index = 1 } }, { e16 = 9, source = { type = "qlink", index = 2 }, hold = { action = "gotoPage", page = "b" } } }, row(12, "track", 13, "volume", nil, 4)) },
@@ -1113,6 +1143,37 @@ H.test("quick learn on mapped pages, in the hybrid filling and with a layout", f
   d.down(14); d.run(60); d.move("Echo", 9); d.run(10); d.up(14); d.run(200); H.eq(d.is(14), "Echo"); H.eq(label(w, 14), "Echo"); d.clean("VOL A")
   d, w = learner(); w.S.mp.layouts(require_json({ format = "oxie16-qlayout", version = 1, pages = { { id = "p", mode = "project1", slots = { { e16 = 0, from = { index = 5 } }, { e16 = 5, from = { index = 0 } } } } } }))
   w.page(11); d.run(160); H.eq(label(w, 0), "F", "swapped by the layout"); d.down(0); d.run(60); d.move("Wet", 11); d.run(10); d.up(0); d.run(160); H.eq(d.is(5), "Wet", "the Q-Link behind the encoder"); H.eq(d.is(0), "Param A"); H.eq(label(w, 0), "Wet"); d.clean("layout")
+end)
+
+both("another mode chosen on the MPC takes the E16 to the page of that mode", function()
+  local d, w = learner()
+  local function modes() local n = 0; for _, c in ipairs(d.cmds) do if c:match("^qlink mode") then n = n + 1 end end return n end
+  w.page(11); d.run(200)
+  for _, x in ipairs({ { 5, 15, "TRACK" }, { 12, 12, "PROJECT 2" }, { 15, 16, "SCREEN" }, { 4, 11, "PROJECT 1" } }) do
+    d.mode = x[1]; d.run(200); H.eq(w.e.pg, x[2], "page of mode " .. x[1]); H.eq(w.title(), x[3]); H.eq(d.mode, x[1], "and the MPC stays there")
+  end
+  d.down(2); d.run(60); d.move("Drive", 7); d.run(10); d.up(2); d.run(200); H.eq(d.is(2), "Drive", "quick learn works there"); d.clean("learn")
+  d.mode = 1; d.run(200); H.eq(w.e.pg, 11, "a mode without a page: nothing moves")
+  w.page(9); d.run(60); d.mode = 5; d.run(200); H.eq(w.e.pg, 9, "nor on a page without Q-Links"); w.page(12); d.run(200); H.eq(w.e.pg, 12, "a page chosen on the E16 stays"); H.eq(d.mode, 12)
+  w.loss = 0.3; d.mode = 5; d.run(300); w.loss = 0; H.eq(w.e.pg, 15, "lossy wire")
+  local n = modes(); d.run(500); H.eq(modes(), n, "no ping-pong"); H.eq(w.errors(), nil, "no errors")
+  -- the same with pages of a mapping, on other numbers
+  local pages = {}
+  for p, x in pairs({ [3] = "project1", [7] = "project2", [2] = "track", [8] = "screen" }) do
+    local s = {}
+    for i = 0, 15 do s[#s + 1] = { e16 = i, source = { type = "qlink", index = i + 1 } } end
+    pages[#pages + 1] = { id = "q" .. p, e16page = p, title = "MY " .. x:upper(), qlinkMode = x, slots = s }
+  end
+  pages[#pages + 1] = { id = "mix", e16page = 13, title = "MIXED", slots = row(0, "track", 1, "volume", nil, 16), fallback = { type = "qlink", mode = "project2" } }
+  for _, p in ipairs({ 11, 12, 15, 16 }) do pages[#pages + 1] = { id = "x" .. p, e16page = p, title = "X", slots = row(0, "track", 1, "pan", nil, 16) } end
+  d, w = learner({ ntracks = 12 }); w.load({ format = "oxie16-mapping", version = 1, pages = pages }); d.run(300)
+  w.page(3); d.run(200); H.eq(d.mode, 4)
+  for _, x in ipairs({ { 5, 2, "MY TRACK" }, { 12, 7, "MY PROJECT2" }, { 15, 8, "MY SCREEN" }, { 4, 3, "MY PROJECT1" }, { 5, 2, "MY TRACK" } }) do
+    d.mode = x[1]; d.run(200); H.eq(w.e.pg, x[2], "mapped page of mode " .. x[1]); H.eq(w.title(), x[3]); H.eq(d.mode, x[1])
+  end
+  d.down(3); d.run(60); H.eq(w.title(), "LEARN: MOVE A CONTROL"); d.move("Wet", 7); d.run(10); d.up(3); d.run(200); H.eq(d.is(3), "Wet", "quick learn right after"); d.clean("mapped")
+  n = modes(); d.run(500); H.eq(modes(), n, "no ping-pong here either")
+  w.page(13); d.run(200); d.mode = 4; d.run(200); H.eq(w.e.pg, 13, "a mixed page stays"); H.eq(w.errors(), nil, "no errors")
 end)
 
 H.test("a Q-Link's ring looks the same on every page, built-in or mapped, whatever the page number", function()
@@ -1135,7 +1196,7 @@ H.test("a Q-Link's ring looks the same on every page, built-in or mapped, whatev
   end
 end)
 
-H.test("a hybrid page can keep the Q-Links opened last instead of a fixed mode", function()
+both("a hybrid page can keep the Q-Links opened last instead of a fixed mode", function()
   local d, w = learner({ ntracks = 12 })
   local function hybrid(id, p, mode) return { id = id, e16page = p, title = id, fallback = { type = "qlink", mode = mode }, slots = row(0, "track", 1, "volume", nil, 16) } end
   w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last"), hybrid("FIXED", 14, "project2"), { id = "s", e16page = 5, title = "PAN", slots = row(0, "track", 1, "pan", nil, 8) } } })
@@ -1150,7 +1211,10 @@ H.test("a hybrid page can keep the Q-Links opened last instead of a fixed mode",
   d.mode = 4; d.run(160); H.eq(w.S.mp.hybMode(), 4, "changed on the MPC itself: noticed")
   d.down(12); d.run(60); d.move("Drive", 7); d.run(10); d.up(12); d.run(200); H.eq(d.is(12), "Drive", "quick learn works there"); d.clean("last")
   d.mode = 15; d.run(160); d.down(12); d.run(60); H.eq(d.learn, false, "but not in Screen"); d.up(12); d.run(30)
-  w.page(14); d.run(120); H.eq(d.mode, 12, "a fixed page still switches"); w.page(13); w.ticks(5); w.page(11); d.run(5); w.page(13); d.run(160); H.eq(d.mode, 4, "quick page changes"); H.eq(w.S.mp.hybMode(), 4); H.eq(w.errors(), nil, "no errors")
+  w.page(14); d.run(120); H.eq(d.mode, 12, "a fixed page still switches")
+  d.mode = 5; d.run(120); H.eq(w.e.pg, 14, "a mapped page stays when the MPC switches"); d.down(13); d.run(60); d.move("Decay", 9); d.run(10); d.up(13); d.run(200); H.eq(d.is(13), "Decay", "and learns what it shows"); d.clean("switched")
+  w.page(5); d.run(60); w.page(14); d.run(120); H.eq(d.mode, 12)
+  w.page(13); w.ticks(5); w.page(11); d.run(5); w.page(13); d.run(160); H.eq(d.mode, 4, "quick page changes"); H.eq(w.S.mp.hybMode(), 4); H.eq(w.errors(), nil, "no errors")
   d, w = learner({ ntracks = 12, none = true })                                              -- no add-in: the mode is unknown
   w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last") } }); d.run(400); H.eq(label(w, 11), "TR12"); d.slots[12] = { { track = "a", name = "Wobble", id = 5 } }; d.assignNames(); d.run(120); H.eq(label(w, 12), "Wobb", "the Q-Links show anyway"); H.eq(w.errors(), nil, "no errors")
 end)

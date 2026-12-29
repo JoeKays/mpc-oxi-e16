@@ -160,6 +160,210 @@ local dupSig = nil                                   -- the L17 corruption warni
                                                     -- log says "suspected", never "is"
 
 -- the libraries, copied in by tools/embed-libs.py: edit the source files, not this
+-- BEGIN tools/mpclib/mpclib.lua (do not edit here: tools/embed-libs.py)
+S.lib = (function()
+  local M = { INTERFACE = 1, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local fn
+  local function low(v) return v & 0xFFFFFFFF end
+  local function ask(f, cmd, a, b, c, d)
+    local ok, r = pcall(function() return { f(cmd, a or 0, b or 0, c or 0, d or 0) } end)
+    return ok and #r == 5 and math.type(r[1]) == "integer" and r or nil
+  end
+  local function raw(cmd, a, b, c, d) return fn and ask(fn, cmd, a, b, c, d) or { 0, 0, 0, 0, 0 } end
+  local function halves(key)
+    local a, b = tostring(key):match("^(%d+):(%d+)$")
+    return math.tointeger(tonumber(a)) or -1, math.tointeger(tonumber(b)) or -1
+  end
+  local function text(r)                                   -- 32 bytes; never half a UTF-8 character
+    local s = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+    if #s > 31 then s = s:gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+    return s
+  end
+
+  -- Loads the library. -> true, or false and the reason. Asked once, the answer stays.
+  function M.open()
+    if fn or M.why then return fn ~= nil, M.why end
+    for _, path in ipairs(M.PATHS) do
+      local ok, f = pcall(function() return package.loadlib(path, "mpclib_call") end)
+      if ok and type(f) == "function" then
+        local r = ask(f, 0)
+        if r and r[1] == 1 and r[2] == M.INTERFACE then fn, M.path, M.why = f, path, nil return true end
+        M.why = "mpclib.so has another version"
+      end
+    end
+    M.why = M.why or "mpclib.so is not installed"
+    return false, M.why
+  end
+
+  -- ---------- tracks
+  function M.key(name)
+    local a, b = 2166136261, 5381
+    for i = 1, #name do
+      local c = name:byte(i)
+      a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff
+    end
+    return a .. ":" .. b
+  end
+  -- Looks for the tracks in the background. -> nil while it runs (call again), then how many rows there are.
+  function M.scan()
+    local r = raw(11, -1)
+    if r[1] >= 0 then return r[1] end
+  end
+  -- What can be set here -> status, hardware inputs, USB inputs, output pairs (0 = not known)
+  function M.routing() return table.unpack(raw(12, -1), 1, 4) end
+  -- One row -> key, route; nil = the track is gone, scan again. route = output | input + 1 << 16 | monitor + 1 << 24.
+  --   output: 1-8 submix, 9-24 output pair, 101-132 one output, 0 none of these. Input and monitor are 0 except on audio tracks.
+  --   input: first the stereo pairs, then the single channels, hardware before USB. monitor: 0 off, 1 in, 2 auto, 3 merge
+  function M.track(row)
+    local r = raw(11, row)
+    if r[5] == 1 then return r[3] .. ":" .. r[4], r[2] end
+  end
+  -- what = "output", "input" or "monitor" -> status. The MPC does it a moment later, look at the route then.
+  function M.setRoute(what, row, key, value) return raw(what == "output" and 12 or what == "input" and 13 or 14, row, value, halves(key))[1] end
+  -- "Send To" of a MIDI track -> the key of the other track, "" = none, nil = it cannot send, or not known
+  function M.sendTo(row)
+    local r = raw(16, row)
+    if r[2] > 0 then return r[2] == 1 and "" or r[3] .. ":" .. r[4] end
+  end
+  -- target = row and key of the other track, nil = none -> status, -3 = it would send to itself in the end
+  function M.setSendTo(row, key, target, targetKey)
+    return raw(15, row, target and target + 1 | halves(targetKey) << 16 or 0, halves(key))[1]
+  end
+  -- The levels of up to four rows, after the fader, 1.0 = 0 dB -> status, { [i] = { left, right, velocity } } for what is known. Left and
+  -- right are nil without audio, velocity (0-127) without notes. quiet: read only, switch no meter of the MPC on (a window is open).
+  function M.meters(rows, quiet)
+    local p, out = {}, {}
+    for i = 1, 4 do p[i] = (rows[i] or -1) < 0 and -1 or rows[i] | (quiet and 1 << 16 or 0) end
+    local r = raw(29, table.unpack(p))
+    for i = 1, r[1] == 1 and 4 or 0 do
+      local v = r[i + 1]
+      if p[i] >= 0 and v ~= 0 then
+        local audio, notes = v >> 48 & 1 == 1, v >> 49 & 1 == 1
+        out[i] = { audio and (v & 0xFFFFF) / 1e5 or nil, audio and (v >> 20 & 0xFFFFF) / 1e5 or nil, notes and v >> 40 & 0xFF or nil }
+      end
+    end
+    return r[1], out
+  end
+
+  -- ---------- insert effects, slot 0 = the first
+  -- -> how many slots there are (0 = not known, or another track), name ("" = no name known, nil = empty), is it on
+  function M.insert(row, slot, key)
+    local r = raw(22, row, slot, halves(key))
+    if r[1] & 0x200 == 0 then return math.min(r[1] & 0xFF, 8) end
+    return math.min(r[1] & 0xFF, 8), text(r), r[1] & 0x100 ~= 0
+  end
+  -- The MPC opens the window of the effect. -> status, and three numbers that say what was found
+  function M.openInsert(row, slot, key) return table.unpack(raw(23, row, slot, halves(key)), 1, 4) end
+
+  -- ---------- settings
+  -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see mpclib.h; 0 = no library), engines found.
+  --    quantise: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16; 0 or less = not known, and why
+  function M.settings()
+    local r = raw(17)
+    if r[1] ~= 1 then return nil, r[2], r[3] end
+    local v = r[2]
+    return { fixed = v & 15, launch = v >> 4 & 15, to = v >> 8 & 15, arm = v >> 12 & 15, tap = v >> 16 & 15, arrange = v >> 20 & 15,
+      bars = r[3], metronome = r[4], quantise = r[5] > 0 and r[5] - 1 or r[5] }
+  end
+  -- Call this before engine.SetUserSetting: that loads all settings as they were saved last. -> status
+  function M.saveSettings() return raw(18)[1] end
+  function M.setQuantise(x) return raw(21, x)[1] end
+
+  -- ---------- clip matrix: column = track (0 = the first), row 0 = the arrangement
+  -- w columns from x and h rows from y -> clip states [column << 8 | row], row states [row], positions [column] (0-250 of the clip's
+  -- length, 255 = nothing plays); nil = not in this MPC OS. The states are the numbers of the MPC, docs/PROTOCOL.md has the list.
+  function M.states(x, y, w, h)
+    if not fn then return nil end
+    local st, row, pos = {}, {}, {}
+    for r = y, y + h - 1, 4 do
+      for c = x, x + w - 1, 16 do
+        local ok, on, a, b, d, e = pcall(fn, 19, c, r, 0, 0)
+        if not ok or on ~= 1 then return nil end
+        for i, v in ipairs({ a, b, d, e }) do
+          for k = 0, 15 do st[c + k << 8 | r + i - 1] = v >> 4 * k & 15 end
+        end
+      end
+    end
+    for i = 0, math.max((w - 1) // 24, (h - 1) // 16) do
+      local ok, on, v, a, b, d = pcall(fn, 20, x + 24 * i, y + 16 * i, 0, 0)
+      if not ok or on ~= 1 then return nil end
+      for k = 0, 15 do row[y + 16 * i + k] = v >> 4 * k & 15 end
+      for n, p in ipairs({ a, b, d }) do
+        for k = 0, 7 do pos[x + 24 * i + 8 * (n - 1) + k] = p >> 8 * k & 255 end
+      end
+    end
+    return st, row, pos
+  end
+  local function signature(v) if v == 0 then return 4, 960 end return v & 0xFFFF, v >> 16 & 0xFFFF end    -- beats of a bar, pulses of a beat
+  -- One clip, all positions in pulses -> { from, to, ls, le (loop), color, q (launch quantisation), mode, loop, legato, can (what can be
+  -- set, a bit each), n (beats of a bar), p (pulses of a beat) }, or nil, status
+  function M.clip(c, r)
+    local v = raw(24, c, r)
+    if v[1] ~= 1 then return nil, v[1] end
+    local n, p = signature(v[5])
+    return { from = low(v[2]), to = v[2] >> 32, ls = low(v[3]), le = v[3] >> 32, color = low(v[4]), q = v[4] >> 32 & 255, mode = v[4] >> 40 & 15,
+      loop = v[4] >> 44 & 1, legato = v[4] >> 45 & 1, can = v[4] >> 48 & 127, n = n, p = p }
+  end
+  -- One row -> { color (-1 = none), act (follow action + 1, 0 = none), pos (when, pulses), bpm (0 = none), snap (1 = has a snapshot) }, or nil, status
+  function M.row(r)
+    local v = raw(25, r)
+    if v[1] ~= 1 then return nil, v[1] end
+    local bpm = v[4] >> 32 & 1 == 1 and string.unpack("<f", string.pack("<I4", low(v[4]))) or 0
+    if not (bpm >= 20 and bpm <= 1000) then bpm = 0 end
+    return { color = v[2] >> 32 & 1 == 1 and v[2] & 0xFFFFFF or -1, act = v[3] >> 32, pos = low(v[3]), bpm = bpm, snap = v[4] >> 33 & 1 }
+  end
+  function M.rowName(r)                                    -- at most 32 bytes, nil = not known
+    local v = raw(26, r)
+    return v[1] == 1 and text(v) or nil
+  end
+  -- The arrangement -> { ls, le (loop), punch (-1 = not known), pin, out, n, p }, or nil, status
+  function M.arrangement()
+    local v = raw(27)
+    if v[1] ~= 1 then return nil, v[1] end
+    local n, p = signature(v[5])
+    local function at(x) return ((x & 0xFFFFF) * n + (x >> 20 & 0xFFF)) * p + (x >> 32 & 0xFFFF) end
+    local no = v[3] < 0
+    return { ls = low(v[2]), le = v[2] >> 32, punch = no and -1 or v[3] >> 62 & 1, pin = no and 0 or at(v[3]), out = no and 0 or at(v[4]), n = n, p = p }
+  end
+  -- -> status; Undo on the MPC knows it. Clip: "mode", "quantise", "colour" (0xAARRGGBB), "legato", "loop"
+  local CLIP, ROW = { mode = 0, quantise = 1, colour = 2, legato = 3, loop = 4 }, { snapshot = 17, clearSnapshot = 18, clearTempo = 19 }
+  function M.setClip(what, c, r, value) return raw(28, CLIP[what], c | r << 16, value)[1] end
+  function M.setArrangementLoop(startOrEnd, pulses) return raw(28, startOrEnd == "start" and 5 or 6, 0, pulses)[1] end
+  function M.setFollow(r, action, pulses) return raw(28, 16, r << 16, (action or 0) - 1, pulses)[1] end     -- action as in M.row, 0 = none
+  function M.doRow(what, r) return raw(28, ROW[what], r << 16)[1] end                     -- "snapshot", "clearSnapshot", "clearTempo"
+
+  -- ---------- Q-Link mode and LEARN
+  M.MODES = { [0] = "screen", "project1", "project2", "track", "padScene", "padParameter", "trackFx", "midi", "volume", "pan", "send1", "send2",
+    "send3", "send4", "stepSequencer" }
+  M.BEHAVIOUR = { [0] = "none", "toggle", "trigger" }
+  local EMPTY = 2147483647                                 -- the parameter of an empty assignment
+  local MODE, BEH = {}, {}
+  for i, n in pairs(M.MODES) do MODE[n] = i end
+  for i, n in pairs(M.BEHAVIOUR) do BEH[n] = i end
+  -- q = a Q-Link (0-15) or nil -> { mode, learn, add, range, behaviour, targets }, or nil, status, reason. Status -2 = still looking, ask again.
+  --   targets (nil = this mode has none) = { { id, param } or false for an empty one, ... }: id stays the same as long as the project is open
+  function M.qlinks(q)
+    local r = raw(30, q or -1)
+    if r[1] ~= 1 then return nil, r[1], r[2] end
+    local x = r[2]
+    local st = { mode = M.MODES[x & 0xFF], learn = x & 0x100 ~= 0, add = x & 0x200 ~= 0, range = x & 0x400 ~= 0, behaviour = M.BEHAVIOUR[x >> 12 & 3] }
+    if r[3] < 0 then return st end
+    st.targets = {}
+    for n = 1, math.min(r[3], 16) do
+      local t = raw(31, q, n - 1)
+      st.targets[n] = t[1] == 1 and t[2] ~= EMPTY and { id = string.format("%x|%d|%d", t[4], t[2], t[3]), param = t[2] } or false
+    end
+    return st
+  end
+  function M.setMode(name) return MODE[name] and raw(32, 0, MODE[name])[1] or -2 end      -- all of these -> status
+  function M.setLearn(on) return raw(32, 1, on and 1 or 0)[1] end
+  function M.setAdd(on) return raw(32, 2, on and 1 or 0)[1] end
+  function M.setRange(on) return raw(32, 3, on and 1 or 0)[1] end
+  function M.setBehaviour(name) return BEH[name] and raw(32, 4, BEH[name])[1] or -2 end
+  function M.removeTarget(q, n, param) return raw(32, 5, q, n - 1, param or EMPTY)[1] end -- the n-th of M.qlinks, -3 = it is another one now
+  return M
+end)()
+-- END tools/mpclib/mpclib.lua
 -- BEGIN src/mapping.lua (rules shared with the web editor)
 S.map = (function()
   local M = {}
@@ -731,7 +935,9 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 
 -- v1.5.0 MODE SYNC: switching the E16 page also switches the MPC's Q-Link
 -- mode. The Lua API can neither read nor switch the mode (Sidekick's device
--- finding, ours too), so the command travels as one line in the Sidekick
+-- finding, ours too). S.link asks the MPC itself through the library
+-- (tools/mpclib). Only where that does not work (an MPC OS
+-- the plugin does not know) the command travels as one line in the Sidekick
 -- add-in's shared folder: "<seq> qlink mode <n>" appended to
 -- /dev/shm/mpc-sidekick/panel-cmd through oxie16bridge.so (tools/, a fork of
 -- Sidekick's bridge.c, MIT, credited there). The add-in inside the MPC app
@@ -745,7 +951,79 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 local QMODE = { [11] = 4, [12] = 12, [15] = 5, [16] = 15 }
 local SYNC_DIR = "/dev/shm/mpc-sidekick"   -- the add-in's tmpfs folder (installed with Sidekick)
 local syncFn, syncMiss = nil, nil          -- the bridge append fn (loaded lazily), the last failure note
+do
+  local K = { sel = -1, tries = 0, at = 0, ids = {} }      -- K.on = the MPC can be asked directly, K.off = it cannot, neither = not known yet
+  S.link = K
+  -- the names of the library -> the numbers of QMODE and the add-in
+  local MODE = { screen = 15, project1 = 4, project2 = 12, track = 5, padScene = 6, padParameter = 14, trackFx = 13, midi = 7,
+    volume = 1, pan = 9, send1 = 2, send2 = 10, send3 = 3, send4 = 11, stepSequencer = 8 }
+  local NAME, WHAT = {}, { [""] = "setLearn", add = "setAdd", range = "setRange" }
+  for n, m in pairs(MODE) do NAME[m] = n end
+  local todo = {}
+  local function change(c) return S.lib[c[1]](c[2], c[3], c[4]) end
+  function K.mode()                                        -- the Q-Link mode of the MPC (the numbers of QMODE), nil = not known
+    local st = K.on and S.lib.qlinks()
+    return st and MODE[st.mode] or nil
+  end
+  function K.status()                                      -- LEARN and the assignments of the selected Q-Link, nil = not known
+    local l = S.lib.qlinks(K.sel)
+    if not l then return nil end
+    local t = l.targets
+    local st = { mode = MODE[l.mode], learn = l.learn, add = l.add, range = l.range, beh = l.behaviour, clear = t ~= nil, q = t and K.sel or nil, all = {}, n = 0, sig = "" }
+    K.ids = t or {}
+    for n, x in ipairs(t or {}) do
+      st.all[n] = x and x.id
+      if x then st.n = st.n + 1 end
+      st.sig = st.sig .. (x and x.id or "-") .. "\n"
+    end
+    return st
+  end
+  function K.run(line)                                     -- the commands of the add-in; done one a tick, from the timer
+    local m = tonumber(line:match("^qlink mode (%d+)$"))
+    if m then
+      m = NAME[math.tointeger(m)]
+      if m then todo[#todo + 1] = { "setMode", m } end
+      return m ~= nil
+    end
+    local a, b = line:match("^qlink learn (%S+) ?(.*)$")
+    if a == "on" or a == "off" then a, b = "", a end
+    if WHAT[a] then todo[#todo + 1] = { WHAT[a], b == "on" }
+    elseif a == "behaviour" then todo[#todo + 1] = { "setBehaviour", b }
+    elseif a == "select" then K.sel = tonumber(b) - 1
+    elseif a == "remove" then
+      local q, t = b:match("^(%d+) (%d+)$")
+      q, t = math.tointeger(q), math.tointeger(t)
+      if K.ids[t] ~= nil then todo[#todo + 1] = { "removeTarget", q - 1, t, K.ids[t] and K.ids[t].param } end
+    else return false end
+    return true
+  end
+  function K.flush() while todo[1] do change(table.remove(todo, 1)) end end
+  function K.step()
+    if K.off then return end
+    if K.on then
+      local c = table.remove(todo, 1)
+      local r = c and change(c)
+      if c and r ~= 1 then log(string.format("Q-Links: %s %s refused (%s)", c[1], tostring(c[2]), tostring(r))) end
+      return
+    end
+    if tick < K.at or tick % 5 ~= 0 then return end
+    local there, no = S.lib.open()
+    local l, r, why = S.lib.qlinks()
+    if r == -2 then return end                             -- it is still looking for the engine
+    if l then
+      K.on = true
+      log("Q-Links: mode and LEARN work without Sidekick, the MPC is in mode " .. tostring(l.mode))
+      if K.pend then S.sendMode(K.pend) end
+    else
+      K.tries, K.at = K.tries + 1, tick + 500              -- the engine may not be ready yet
+      K.off = not there or r == 0 and why == 2 or K.tries > 5
+      if K.off then log("Q-Links: only with the Sidekick add-in (" .. (no or "reason " .. r .. "/" .. why) .. ")") end
+    end
+    K.pend = nil
+  end
+end
 function S.side(line)                                -- one line for the add-in, true = written
+  if S.link.on then return line ~= nil and S.link.run(line) end
   if not syncFn then
     local ok, fn = pcall(function()
       return package and package.loadlib and package.loadlib("/data/mpc-addins/oxie16/oxie16bridge.so", "oxie16_cmd")
@@ -758,13 +1036,15 @@ function S.side(line)                                -- one line for the add-in,
 end
 local function sendMode(m)
   S.side()
-  if not syncFn then
+  S.link.pend = m                                          -- if it cannot be sent yet
+  if not syncFn and not S.link.on then
     if syncMiss ~= "bridge" then syncMiss = "bridge"; log("mode sync: bridge not found (oxie16bridge.so), the mode stays manual") end
     return
   end
   local ok = S.side("qlink mode " .. m)
+  if ok then S.link.pend = nil end
   S.mp.qmode, S.mp.modeAt = m, tick
-  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, bridge ok=%s)", tostring(m), cur, tick, tostring(ok)))
+  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, %s ok=%s)", tostring(m), cur, tick, S.link.on and "direct" or "bridge", tostring(ok)))
   if ok then
     if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
   elseif syncMiss ~= "cmd" then
@@ -772,6 +1052,7 @@ local function sendMode(m)
     log("mode sync: panel-cmd append failed (Sidekick add-in installed?), the mode stays manual")
   end
 end
+S.sendMode = sendMode
 
 local function callm(t, name, ...)
   if t == nil then return false end
@@ -2574,11 +2855,39 @@ do
     local p = mp.pages[cur]
     return p ~= nil and QNUM[p.qlinkMode or p.fallback and p.fallback.mode] == 0
   end
-  function mp.seeMode()                                    -- the mode may have been changed on the MPC itself: the add-in knows
-    if tick - (mp.modeAt or -1000) < 100 then return end   -- our own command is still on its way
-    local t = mp.read(SYNC_DIR .. "/panel.json")
-    local m = t and tonumber(t:match('"mode":(%d+)'))
+  function mp.seeMode()                                    -- the mode may have been changed on the MPC itself
+    if tick - (mp.modeAt or -1000) < (S.link.on and 10 or 100) then return end   -- our own command is still on its way
+    local t = not S.link.on and mp.read(SYNC_DIR .. "/panel.json")
+    local m = S.link.mode() or t and tonumber(t:match('"mode":(%d+)'))
     if m and m ~= mp.qmode then mp.qmode = m; log("mode sync: the MPC is in qlink mode " .. m) end
+    return m
+  end
+  local function pageMode(n)                               -- the mode of a page that shows nothing but the Q-Links of one mode, else nil
+    local p = mp.pages[n]
+    if not p then return isQ(n) and QMODE[n] or nil end
+    for _, s in ipairs(p.slots) do if s.source.type ~= "qlink" then return nil end end
+    local m = #p.slots > 0 and QNUM[p.qlinkMode or p.fallback and p.fallback.mode]
+    return m and m > 0 and m or nil
+  end
+  -- The way back of the mode sync: another mode chosen on the MPC takes the E16 from a page of Q-Links to the one of that mode,
+  -- built-in or mapped. Only a change counts: a mode the MPC refused must not send the E16 back.
+  function mp.followMode()
+    if tick % (S.link.on and 10 or 25) ~= 0 or S.learn.k then return end
+    local here = pageMode(cur)
+    if not here then mp.saw, mp.go = nil, nil return end
+    local m = mp.seeMode()
+    if not m then return end
+    if mp.go and (mp.go.from ~= cur or mp.go.mode ~= m or mp.go.n > 3) then mp.go = nil end
+    if mp.saw and m ~= mp.saw and m ~= here then
+      hybModeSet = false
+      for p = 16, 1, -1 do if pageMode(p) == m then mp.go = { page = p, from = cur, mode = m, n = 0 } end end
+    end
+    mp.saw = m
+    if mp.go then
+      if mp.go.n == 0 then log("mode sync: the E16 goes to page " .. mp.go.page) end
+      mp.go.n = mp.go.n + 1                                -- again until it is there: a message can get lost
+      cc(0, CCGOTO, mp.go.page - 1)
+    end
   end
   function mp.hybMode()                                    -- the Q-Link mode of the current page's hybrid cells, nil = none
     local p = mp.pages[cur]
@@ -3051,8 +3360,8 @@ end
 
 -- ---------------------------------------------------------------- QUICK LEARN
 -- Hold an encoder that shows a Q-Link of Project 1, Project 2 or Track, move a control on the MPC, let go: the Q-Link
--- now moves that control. The MPC's own LEARN does the work, switched by the Sidekick add-in (the commands in
--- tools/sidekick-addin/panel.c, its state in panel.json; MPC OS versions it does not know = nothing happens).
+-- now moves that control. The MPC's own LEARN does the work, switched by S.link, or by the Sidekick add-in where that does
+-- not work (the commands in tools/sidekick-addin/panel.c, its state in panel.json; an MPC OS neither knows = nothing happens).
 -- With LEARN on and its Add box off, a touch of the Q-Link clears it at once, so a hold by accident would cost the
 -- assignment. So Add is on while learning, and the old assignment goes only after a new one has arrived. LEARN's
 -- boxes are put back afterwards. The E16 repeats CC 95 five times a second while the encoder is down: when it falls
@@ -3062,6 +3371,7 @@ do
   S.learn = L
   local MODES, NONE = { [4] = true, [5] = true, [12] = true }, "2147483647"   -- the parameter id of an empty assignment
   local function status()
+    if S.link.on then return S.link.status() end
     local t = S.mp.read and S.mp.read(SYNC_DIR .. "/panel.json")
     if not t then return nil end
     local function flag(n) local v = t:match('"' .. n .. '":(%a+)'); if v == "true" then return true elseif v == "false" then return false end end
@@ -3079,6 +3389,7 @@ do
   end
   local function target(k)                                 -- -> the MPC Q-Link (0..15) behind encoder k and its mode
     local mode = isQ(cur) and QMODE[cur] or S.mp.hybMode()
+    mode = mode and S.mp.seeMode() or mode                 -- the encoders show what the MPC is in, also when it was switched there
     if not MODES[mode] then return nil end
     if not isQ(cur) then
       if pgd(cur).map then
@@ -3113,7 +3424,10 @@ do
     if L.got then L.due = tick + 5 end
     L.k, L.on, L.told, L.fin, L.got = nil, nil, nil, nil, nil
   end
-  function L.stop() if L.k then close("script stopped") end end
+  function L.stop()
+    if L.k then close("script stopped") end
+    if S.link.on then S.link.flush() end                   -- no timer comes any more
+  end
   function L.hold(v)                                       -- CC 95: 1..16 = this encoder is down, 0 = let go
     if tick - (L.seen or -1000) > 40 then L.no = nil end   -- that hold is over, its 0 got lost
     L.seen = tick
@@ -3175,7 +3489,7 @@ do
         L.on = true
         go("arm")
       elseif age > 60 then
-        close(not st and "Sidekick add-in not running" or string.format("not possible (LEARN %s, mode %s instead of %d, Q-Link %s, %d assignments)",
+        close(not st and "the MPC does not answer, and the Sidekick add-in is not running" or string.format("not possible (LEARN %s, mode %s instead of %d, Q-Link %s, %d assignments)",
           tostring(st.learn), tostring(st.mode), L.mode, tostring(st.q), st.n))
       end
     elseif L.state == "arm" then
@@ -3313,35 +3627,24 @@ do
     end
     if c.midi[1] == "null" then c.midi = nil end           -- a firmware without it
   end
-  -- The audio output of the tracks: no script function knows it, the meter plugin reads it from the memory of the MPC
-  -- (oxie16_trackmap.h, cmd 11). A scan finds the tracks once, after that a few of them are read per tick.
+  -- The audio output of the tracks: no script function knows it, but the library does (tools/mpclib). A scan finds the tracks once, after that a few of them are read per tick.
   X.o = { map = {}, new = {}, page = {}, newPage = {}, dest = {}, newDest = {}, want = {}, set = 0, hw = 0, usb = 0, pairs = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o
     if o.off then return end
-    if not o.fn then
-      local T = S.tmi
-      if not (T and T.loadNameMap) then return end
-      o.fn = T.loadNameMap()
-      if not o.fn then o.off = true return end
-    end
-    local function call(page, cmd)
-      local ok, r = pcall(function() return { o.fn(cmd or 11, page, 0, 0, 0) } end)
-      if ok and #r == 5 then return r end
-      o.off, o.map = true, {}
-      log("mixer: the meter plugin does not know the outputs (older version?)")
+    if not o.on then
+      local ok, why = S.lib.open()
+      o.on, o.off = ok, not ok
+      if not ok then log("mixer: no outputs, inserts, meters and clip settings: " .. why) return end
     end
     if o.scan or o.due and tick >= math.max(o.due, o.last + 250) then
       if o.scan and tick % 5 ~= 0 then return end
       if not o.scan then o.due, o.last = nil, tick end
-      local r = call(-1)
-      if not r then return end
-      o.scan = r[1] < 0
-      if not o.scan then
-        o.n, o.k, o.new, o.page, o.newPage, o.newDest = r[1], 0, {}, {}, {}, {}
-        local s = call(-1, 12)                             -- can this firmware set them too?
-        if not s then return end
-        o.set, o.hw, o.usb, o.pairs = s[1], s[2], s[3], s[4]
+      local n = S.lib.scan()
+      o.scan = n == nil
+      if n then
+        o.n, o.k, o.new, o.page, o.newPage, o.newDest = n, 0, {}, {}, {}, {}
+        o.set, o.hw, o.usb, o.pairs = S.lib.routing()      -- can this firmware set them too?
         if o.n ~= o.said then
           o.said = o.n
           log(string.format("mixer: outputs of %d channels found, setting %s, inputs %d+%d, %d output pairs", o.n, o.set == 1 and "works" or "is off (" .. o.set .. ")", o.hw, o.usb, o.pairs))
@@ -3350,17 +3653,12 @@ do
       return
     end
     for _ = 1, math.min(4, o.n) do
-      local r = call(o.k)
-      if not r then return end
-      if r[5] == 1 then
-        local key = string.format("%d:%d", r[3], r[4])
-        if o.new[key] and o.new[key] ~= r[2] then o.new[key] = -1 else o.new[key] = r[2] end   -- two of one name: say nothing
+      local key, x = S.lib.track(o.k)
+      if key then
+        if o.new[key] and o.new[key] ~= x then o.new[key] = -1 else o.new[key] = x end   -- two of one name: say nothing
         o.newPage[key] = o.newPage[key] and -1 or o.k
-        if r[2] >> 16 & 0xFF == 0 and not o.noSend then    -- Send To: the name of the other track, "" = none, false = not known
-          local ok, d = pcall(function() return { o.fn(16, o.k, 0, 0, 0) } end)
-          if not ok or #d ~= 5 then o.noSend = true
-          elseif d[2] > 0 then o.newDest[key] = o.newDest[key] == nil and (d[2] == 1 and "" or string.format("%d:%d", d[3], d[4])) end
-        end
+        local to = x >> 16 & 0xFF == 0 and S.lib.sendTo(o.k)    -- the key of the other track, "" = none, false = not known
+        if to then o.newDest[key] = o.newDest[key] == nil and to end
       else o.due = o.due or tick + 25 end
       o.k = o.k + 1
       if o.k >= o.n then
@@ -3383,27 +3681,22 @@ do
     end
   end
   -- The insert effects of the channels on the screen, one channel a time: c.ins = per slot 0 empty, else the place of its name in
-  -- X.fx, negative = off. The names come from the meter plugin (oxie16_trackmap.h, cmd 22), no script function has them.
+  -- X.fx, negative = off. The names come from the library, no script function has them.
   X.fx, X.fxAt = {}, {}
   function X.inserts(id)
     local o, c = X.o, X.ch[id]
     local page = c and c.key and o.page[c.key]
-    if o.noIns or o.off or not o.fn or not page or page < 0 then return end
-    local a, b = c.key:match("^(%-?%d+):(%-?%d+)$")
+    if not o.on or not page or page < 0 then return end
     local ins, slot, n = {}, 0, 1
     while slot < n do
-      local ok, r = pcall(function() return { o.fn(22, page, slot, math.tointeger(a), math.tointeger(b)) } end)
-      if not ok or #r ~= 5 then o.noIns = true log("mixer: the meter plugin does not know the inserts (older version?)") return end
-      n = math.min(r[1] & 0xFF, 8)
+      local s, on; local x = 0
+      n, s, on = S.lib.insert(page, slot, c.key)
       if n == 0 then c.ins = nil return end
-      local x = 0
-      if r[1] & 0x200 ~= 0 then
-        local s = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
-        if #s > 31 then s = s:gsub("[\xC0-\xFF][\x80-\xBF]*$", "") end
+      if s then
         s = trim(s)
         x = X.fxAt[s]
         if not x then x = #X.fx + 1; X.fx[x], X.fxAt[s] = str(s), x end
-        if r[1] & 0x100 == 0 then x = -x end
+        if not on then x = -x end
       end
       slot = slot + 1
       ins[slot] = x
@@ -3431,15 +3724,11 @@ do
     log("mixer: Track FX " .. tostring(ok) .. " " .. tostring(why))
     if not ok then X.tell("The MPC did not open the window.") end
   end
-  function X.effect(id, slot)                              -- the window of one effect, with the plugin (cmd 23), else the list
+  function X.effect(id, slot)                              -- the window of one effect, with the library, else the list
     local o, c, r = X.o, X.ch[id], nil
     local page = c and c.key and o.page[c.key]
-    if o.fn and not o.off and page and page >= 0 then
-      local a, b = c.key:match("^(%-?%d+):(%-?%d+)$")
-      local ok, t = pcall(function() return { o.fn(23, page, slot, math.tointeger(a), math.tointeger(b)) } end)
-      r = ok and #t == 5 and t or nil
-    end
-    log("mixer: window of insert " .. (slot + 1) .. ": " .. (r and table.concat(r, " ") or "no answer of the plugin"))
+    if o.on and page and page >= 0 then r = { S.lib.openInsert(page, slot, c.key) } end
+    log("mixer: window of insert " .. (slot + 1) .. ": " .. (r and table.concat(r, " ") or "not known"))
     if r and r[1] == 1 then return end
     if r and r[1] == -2 then X.tell("There is no effect in insert " .. (slot + 1) .. ".") return end
     X.effects()
@@ -3503,7 +3792,7 @@ do
     c.mute = m == true or m == 1
     local f = (c.mute and 1 or 0) + ((s == true or s == 1) and 2 or 0) + ((a == true or a == 1) and 4 or 0)
       + (m ~= nil and 8 or 0) + (s ~= nil and 16 or 0) + (a ~= nil and 32 or 0)
-    if not c.key and S.tmi and S.tmi.nameHash then c.key = string.format("%d:%d", S.tmi.nameHash(raw)) end
+    c.key = c.key or S.lib.key(raw)
     local out = id < 140 and X.o.map[c.key]
     local mon = out and out >> 24 or 0                     -- of an audio track
     c.json = "[" .. c.head .. "," .. table.concat(c.v, ",") .. "," .. f .. "," .. c.auto .. (c.midi and ",[" .. table.concat(c.midi, ",") .. "," .. X.sendId(X.o.dest[c.key]) .. "]"
@@ -3655,11 +3944,9 @@ do
       if code > 100 + 2 * o.pairs or not X.ch[140 + (code - 101) // 2] then return end
     elseif code < (id < 128 and 1 or 9) or code > 24 or not X.ch[code < 9 and 127 + code or 131 + code] then return end
     if not page or page < 0 then tell("The " .. what .. " of " .. c.name .. " cannot be changed: another channel has the same name.") return end
-    local a, b = c.key:match("^(%d+):(%d+)$")
-    a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
-    local ok, r = pcall(function() return { o.fn(cmd, page, code, a, b) } end)
-    log("mixer: " .. what .. " of " .. c.name .. " -> " .. code .. ": " .. tostring(ok and r[1] or r))
-    if ok and r[1] == 1 then
+    local r = S.lib.setRoute(what, page, c.key, code)
+    log("mixer: " .. what .. " of " .. c.name .. " -> " .. code .. ": " .. r)
+    if r == 1 then
       local w = { key = c.key, at = cmd == 12 and 0 or cmd * 8 - 88, mask = cmd == 12 and 0xFFFF or 0xFF, x = cmd == 12 and code or code + 1, due = tick + 75, name = c.name, what = what }
       o.want[what .. c.key] = w; o.put(w); look(id)
     else tell("The MPC did not take the " .. what .. " of " .. c.name .. "."); o.due = o.due or tick + 25 end
@@ -3675,15 +3962,12 @@ do
     if not (c and c.midi and o.dest[c.key]) or popupOpen() or o.scan or x > 128 or x > 0 and not (t and t.midi and t.key) then return end
     local page, to = o.page[c.key] or -1, x > 0 and (o.page[t.key] or -1) or 0
     if page < 0 or to < 0 then tell("Send To cannot be changed: two channels have the same name.") return end
-    local a, b = c.key:match("^(%d+):(%d+)$")
-    a, b = math.tointeger(tonumber(a)), math.tointeger(tonumber(b))
-    local code = x > 0 and to + 1 | math.tointeger(tonumber(t.key:match("^%d+"))) << 16 or 0
-    local ok, r = pcall(function() return { o.fn(15, page, code, a, b) } end)
-    log("mixer: " .. c.name .. " sends to " .. (t and t.name or "none") .. ": " .. tostring(ok and r[1] or r))
-    if ok and r[1] == 1 then
+    local r = S.lib.setSendTo(page, c.key, x > 0 and to or nil, t and t.key)
+    log("mixer: " .. c.name .. " sends to " .. (t and t.name or "none") .. ": " .. r)
+    if r == 1 then
       local w = { key = c.key, to = x > 0 and t.key or "", due = tick + 75, name = c.name, what = "Send To" }
       o.want["send" .. c.key] = w; o.put(w); look(id)
-    elseif ok and r[1] == -3 then tell(c.name .. " cannot send to " .. t.name .. ": it would come back to itself.")
+    elseif r == -3 then tell(c.name .. " cannot send to " .. t.name .. ": it would come back to itself.")
     else tell("The MPC did not take the Send To of " .. c.name .. "."); o.due = o.due or tick + 25 end
   end
   function X.rename(id, was)                               -- the new name came before, one character a time (22), then its length and sum (24)
@@ -3711,7 +3995,7 @@ do
     look(id, true)
   end
   -- CLIP MATRIX of the web page: only while it asks (op 28 with the rows it shows, op 1 has the columns). A column is a
-  -- track (0-127), row 0 the arrangement. The states come from the meter plugin (oxie16_trackmap.h, cmd 19 and 20), all at once.
+  -- track (0-127), row 0 the arrangement. The states come from the library, all at once.
   -- Without it the matrix itself is asked, slot by slot. Not the aperture: the MPC shows that window on its screen.
   local K = { at = -1000, y = 0, h = 8, st = {}, info = {}, row = {}, pos = {}, rows = 0, i = 0, turn = 0, near = 0, sel = { -1, -1 }, org = { 0, 0 }, big = {}, small = {}, lines = {} }
   X.clip = K
@@ -3733,20 +4017,19 @@ do
     end
     return a or 0, a and math.min(48, b - a + 1) or 0
   end
-  function K.settings()                                    -- no script function knows them: from the meter plugin (oxie16_trackmap.h, cmd 17)
-    local ok, r = pcall(function() return { X.o.fn(17, 0, 0, 0, 0) } end)
-    if not ok or #r ~= 5 or r[1] ~= 1 then
-      local why = ok and "reason " .. tostring(r[2]) .. ", engines " .. tostring(r[3]) or "no plugin"
+  function K.settings()                                    -- no script function knows them, the library does
+    local s, r, n = S.lib.settings()
+    if not s then
+      local why = "reason " .. r .. ", engines " .. n
       if why ~= K.why then K.why = why; log("clips: the settings are not known: " .. why) end
-      K.set, K.q, K.no = nil, nil, ok and #r == 5 and r[2] > 0 and (r[3] > 0 and 2 or 3) or 1   -- for the page: 1 no such plugin, 2 it does not know this MPC, 3 still looking
+      K.set, K.q, K.no = nil, nil, r > 0 and (n > 0 and 2 or 3) or 1       -- for the page: 1 no library, 2 it does not know this MPC, 3 still looking
       return
     end
     K.why, K.no = nil, 0
-    local v = r[2]
-    K.set = { [0] = v & 15, r[3], v >> 4 & 15, v >> 8 & 15, v >> 12 & 15, v >> 16 & 15, v >> 20 & 15 }   -- in the order of KEYS
-    if r[5] < 1 and r[5] ~= K.whyQ then log("clips: the launch quantization is not known: reason " .. r[5]) end
-    K.whyQ = r[5]
-    K.q = r[5] > 0 and r[5] - 1 or nil                     -- launch quantization: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16
+    K.set = { [0] = s.fixed, s.bars, s.launch, s.to, s.arm, s.tap, s.arrange }     -- in the order of KEYS
+    local q = s.quantise                                   -- 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16
+    if q < 1 and q ~= K.whyQ then log("clips: the launch quantization is not known: reason " .. q) end
+    K.whyQ, K.q = q, q > 0 and q or nil
   end
   function K.head()
     K.turn = (K.turn + 1) % 5
@@ -3784,26 +4067,8 @@ do
     elseif not K.info[k] and K.new > 0 then K.new = K.new - 1; tag(c, r) end
   end
   function K.all(x, w)                                     -- everything on the page at once
-    local fn = X.o.fn
-    if not fn then return end
-    local st, row, pos = {}, {}, {}
-    for r = K.y, K.y + K.h - 1, 4 do
-      for c = x, x + w - 1, 16 do
-        local ok, on, a, b, d, e = pcall(fn, 19, c, r, 0, 0)
-        if not ok or on ~= 1 then return end
-        for i, v in ipairs({ a, b, d, e }) do
-          for k = 0, 15 do st[c + k << 8 | r + i - 1] = v >> 4 * k & 15 end
-        end
-      end
-    end
-    for i = 0, math.max((w - 1) // 24, (K.h - 1) // 16) do
-      local ok, on, v, a, b, d = pcall(fn, 20, x + 24 * i, K.y + 16 * i, 0, 0)
-      if not ok or on ~= 1 then return end
-      for k = 0, 15 do row[K.y + 16 * i + k] = v >> 4 * k & 15 end
-      for n, p in ipairs({ a, b, d }) do
-        for k = 0, 7 do pos[x + 24 * i + 8 * (n - 1) + k] = p >> 8 * k & 255 end
-      end
-    end
+    local st, row, pos = S.lib.states(x, K.y, w, K.h)
+    if not st then return end
     K.row, K.pos = row, pos
     for r = K.y, K.y + K.h - 1 do
       for c = x, x + w - 1 do put(c, r, st[c << 8 | r]) end
@@ -3821,7 +4086,7 @@ do
     local all = K.all(x, w)
     if all ~= K.had then
       K.had = all
-      log("clips: " .. (all and "all states at once" or "without the plugin, slot by slot") .. ", " .. tostring(cm("GetRows")) .. " rows")
+      log("clips: " .. (all and "all states at once" or "slot by slot") .. ", " .. tostring(cm("GetRows")) .. " rows")
     end
     if not all then
       K.row, K.pos = {}, {}
@@ -3920,42 +4185,18 @@ do
     K.info = {}
   end
   -- THE PANEL beside the matrix: one clip, its row or the arrangement (op 37 says which, every second). All positions are in
-  -- pulses. Reading is up to the plugin (cmd 24-27), setting to a script function if there is one, else to the plugin (cmd 28).
-  local function ask(cmd, a, b, c, d)
-    local fn = X.o.fn
-    local ok, r = pcall(function() return { fn(cmd, a or 0, b or 0, c or 0, d or 0) } end)
-    if not fn or not ok or #r ~= 5 then return { 0, 0, 0, 0, 0 } end
-    return r
-  end
-  local function low(v) return v & 0xFFFFFFFF end
-  local function sign(v) if v == 0 then return 4, 960 end return v & 0xFFFF, v >> 16 & 0xFFFF end      -- beats of a bar, pulses of a beat
-  function K.readClip(c, r)
-    local v = ask(24, c, r)
-    if v[1] ~= 1 then return nil, v[1] end
-    local n, p = sign(v[5])
-    return { from = low(v[2]), to = v[2] >> 32, ls = low(v[3]), le = v[3] >> 32, color = low(v[4]), q = v[4] >> 32 & 255, mode = v[4] >> 40 & 15,
-      loop = v[4] >> 44 & 1, legato = v[4] >> 45 & 1, can = v[4] >> 48 & 127, n = n, p = p }
-  end
-  function K.readRow(r)
-    local v = ask(25, r)
-    if v[1] ~= 1 then return nil, v[1] end
-    local bpm = v[4] >> 32 & 1 == 1 and string.unpack("<f", string.pack("<I4", low(v[4]))) or 0
-    if not (bpm >= 20 and bpm <= 1000) then bpm = 0 end
-    return { color = v[2] >> 32 & 1 == 1 and v[2] & 0xFFFFFF or -1, act = v[3] >> 32, pos = low(v[3]), bpm = bpm, snap = v[4] >> 33 & 1 }
-  end
+  -- pulses. Reading is up to the library, setting to a script function if there is one, else to the library.
   function K.readArr()
-    local v = ask(27)
-    if v[1] ~= 1 then return nil, v[1] end
-    local n, p = sign(v[5])
-    local function at(x) return ((x & 0xFFFFF) * n + (x >> 20 & 0xFFF)) * p + (x >> 32 & 0xFFFF) end
+    local a, why = S.lib.arrangement()
+    if not a then return nil, why end
     local ok, on = callm(mpc.sequencer, "GetLoop")
-    return { loop = ok and (on == true or on == 1) and 1 or 0, ls = low(v[2]), le = v[2] >> 32,
-      punch = v[3] < 0 and -1 or v[3] >> 62 & 1, pin = v[3] < 0 and 0 or at(v[3]), out = v[3] < 0 and 0 or at(v[4]), n = n, p = p }
+    a.loop = ok and (on == true or on == 1) and 1 or 0
+    return a
   end
   function K.deco()                                        -- what the launch buttons of the rows show, one row a time
     K.at2 = ((K.at2 or 0) + 1) % math.max(1, K.h)
     local r = K.y + K.at2
-    local line = X.o.fn and r < K.rows and K.readRow(r)
+    local line = X.o.on and r < K.rows and S.lib.row(r)
     K.lines[r] = line and (line.color >= 0 or line.act > 0 or line.snap > 0) and string.format("[%d,%d,%d,%d]", r, line.color, line.act, line.snap) or nil
   end
   function K.panel()
@@ -3967,8 +4208,8 @@ do
     local a, line, n
     if r == 0 then a, why = K.readArr()
     else
-      if c < 128 and X.ch[c] then clip, why = K.readClip(c, r) end
-      line, n = K.readRow(r)
+      if c < 128 and X.ch[c] then clip, why = S.lib.clip(c, r) end
+      line, n = S.lib.row(r)
       why = n or why
     end
     if (clip or line or a) == nil and why ~= K.whyOne then log("clips: the panel stays empty, reason " .. tostring(why)) end
@@ -3980,10 +4221,7 @@ do
         clip.color == 0 and -1 or clip.color & 0xFFFFFF, clip.can, clip.n, clip.p, ok and audio and 1 or 0)
     end
     if line then
-      local v = ask(26, r)
-      local s = v[1] == 1 and string.pack("<i8i8i8i8", v[2], v[3], v[4], v[5]):gsub("%z.*", ""):gsub("%c", " ") or ""
-      local head, last = s:match("^(.-)([\xC0-\xFF][\x80-\xBF]*)$")
-      if head and #last < (last:byte() < 0xE0 and 2 or last:byte() < 0xF0 and 3 or 4) then s = head end      -- cut in the middle of a character
+      local s = (S.lib.rowName(r) or ""):gsub("%c", " ")
       t[#t + 1] = string.format('"row":[%d,%d,%d,%.2f,%d,%s]', line.color, line.act, line.pos, line.bpm, line.snap, str(s))
     end
     if a then t[#t + 1] = string.format('"arr":[%d,%d,%d,%d,%d,%d,%d,%d]', a.loop, a.ls, a.le, a.punch, a.pin, a.out, a.n, a.p) end
@@ -3994,17 +4232,15 @@ do
   function K.change(f, c, r, x)                            -- docs/PROTOCOL.md, op 40
     if popupOpen() then tell("Close the window on the MPC first.") return end
     local at = r == 0 and " arrangement" or (c < 128 and f < 16 or f > 25) and " track " .. (c + 1) .. " row " .. r or " row " .. r
-    local function plugin(what, n, where, v, more)
-      local got = ask(28, n, where, v, more)[1]
+    local function set(what, v, got)                       -- the library did it, got = its status
       act(what .. at .. " = " .. v, got == 1, got)
-      return got == 1
     end
     local function matrix(name, ...) act(name .. at, callm(mpc.clipMatrix, name, ...)) end
     if K.look then K.look.new = true end
     if f == 5 or f == 6 or f >= 12 and f <= 15 then        -- the arrangement
       local a = K.readArr()
       if r ~= 0 or not a then return end
-      if f == 5 and x < a.le or f == 6 and x > a.ls then plugin(f == 5 and "loop start" or "loop end", f, 0, x, 0)
+      if f == 5 and x < a.le or f == 6 and x > a.ls then set(f == 5 and "loop start" or "loop end", x, S.lib.setArrangementLoop(f == 5 and "start" or "end", x))
       elseif f == 12 then act("SetLoop", callm(mpc.sequencer, "SetLoop", x == 1))
       elseif f > 12 then
         local ok, p = pcall(function() return mpc.sequencer.recorderProperties end)
@@ -4019,10 +4255,13 @@ do
     if r < 1 or r >= (int(cm("GetRows")) or 0) then return end
     if f < 12 or f > 25 then                               -- a clip
       if c > 127 or not X.ch[c] or not cm("HasClip", c, r) then return end
-      if f < 5 then plugin(({ [0] = "launch mode", "quantization", "colour", "legato", "loop" })[f], f, c | r << 16, f == 2 and 0xFF000000 | x or x, 0)
-      elseif f == 11 then plugin("colour as track", 2, c | r << 16, 0, 0)
+      if f < 5 then
+        local what = ({ [0] = "mode", "quantise", "colour", "legato", "loop" })[f]
+        x = f == 2 and 0xFF000000 | x or x
+        set("clip " .. what, x, S.lib.setClip(what, c, r, x))
+      elseif f == 11 then set("colour as track", 0, S.lib.setClip("colour", c, r, 0))
       elseif f < 11 then
-        local v = K.readClip(c, r)
+        local v = S.lib.clip(c, r)
         if not v then return end
         if f == 7 and x >= v.to or f == 8 and x <= v.from or f == 9 and x >= v.le or f == 10 and x <= v.ls then return end
         matrix(MARGIN[f], c, r, x)
@@ -4032,25 +4271,25 @@ do
       if f == 2 or f == 11 then K.info[c << 8 | r] = nil end
       return
     end
-    if f == 21 or f == 22 then plugin(f == 21 and "take snapshot" or "clear snapshot", f - 4, r << 16, 0, 0) return end
+    if f == 21 or f == 22 then set(f == 21 and "take snapshot" or "clear snapshot", 0, S.lib.doRow(f == 21 and "snapshot" or "clearSnapshot", r)) return end
     if f == 23 then
-      if x == 0 then plugin("no tempo", 19, r << 16, 0, 0)
+      if x == 0 then set("no tempo", 0, S.lib.doRow("clearTempo", r))
       elseif x >= 1500 and x <= 15000 then matrix("SetRowTempoTrigger", r, x / 50) end
       return
     end
     if f == 24 then matrix("SetRowColour", r, 0xFF000000 | x) return end
-    local line = K.readRow(r)
+    local line = S.lib.row(r)
     if not line then return end
     if f == 25 then                                        -- the colour of the row for all its clips
       if line.color < 0 then return end
       for i = 0, 127 do
-        if X.ch[i] and cm("HasClip", i, r) and ask(28, 2, i | r << 16, 0xFF000000 | line.color, 0)[1] ~= 1 then tell("The MPC did not do that: colour of the clips") break end
+        if X.ch[i] and cm("HasClip", i, r) and S.lib.setClip("colour", i, r, 0xFF000000 | line.color) ~= 1 then tell("The MPC did not do that: colour of the clips") break end
       end
       log("clips: colour of row " .. r .. " for its clips")
       K.info = {}
       return
     end
-    local function follow(n, v, pos) return ask(28, 16, n << 16, v - 1, pos)[1] end         -- v = 0 none, else the action + 1
+    local follow = S.lib.setFollow
     if f == 16 then
       local got = follow(r, x, line.act > 0 and line.pos or 15360)
       act("follow action" .. at .. " = " .. (x - 1), got == 1, got)
@@ -4073,8 +4312,8 @@ do
       return act("SetCountInEnable", callm(mpc.sequencer, "SetCountInEnable", x ~= 0))
     end
     if k == 9 then
-      local ok, r = pcall(function() return { X.o.fn(21, x, 0, 0, 0) } end)
-      act("launch quantization " .. x, ok and r[1] == 1, r and (ok and r[1] or r))
+      local r = S.lib.setQuantise(x)
+      act("launch quantization " .. x, r == 1, r)
       return K.settings()
     end
     K.settings()
@@ -4083,9 +4322,9 @@ do
     -- SetUserSetting makes the MPC load ALL its settings again, as they were saved last: what was changed since would jump
     -- back (record launch, metronome...). So it has to save them first.
     local _, met = callm(mpc.sequencer, "GetMetronomeEnabled")
-    local ok, r = pcall(function() return { X.o.fn(18, 0, 0, 0, 0) } end)
-    if not ok or r[1] ~= 1 then
-      log("clips: saving the settings: " .. tostring(ok and r[1] or r))
+    local r = S.lib.saveSettings()
+    if r ~= 1 then
+      log("clips: saving the settings: " .. r)
       tell("The MPC could not save its settings first, so nothing was changed.")
       return
     end
@@ -4165,8 +4404,8 @@ do
     X.slow = X.slow % #o + 1
     look(o[X.slow], true)
   end
-  -- The meters of the MPC itself, after the fader, and the velocity of the notes: the meter plugin reads them for any channel (cmd 29 of
-  -- oxie16_trackmap.h), no insert needed. TVU.nat[id] = { left, right, velocity 0-127, tick }. Only what somebody sees is read.
+  -- The meters of the MPC itself, after the fader, and the velocity of the notes: the library reads them for any channel,
+  -- no insert needed. TVU.nat[id] = { left, right, velocity 0-127, tick }. Only what somebody sees is read.
   local M = { key = {}, asked = {}, had = {}, rest = 0 }
   local function onE16()                                   -- the channels whose level the E16 shows
     local t, at = {}, S.mp.pages and S.mp.pages[cur]
@@ -4188,7 +4427,7 @@ do
       if M.key[id] == nil or tick % 25 == id % 25 then
         local o = strip(id)
         local raw = o and get(o, "Name")
-        M.key[id] = type(raw) == "string" and raw ~= "" and S.tmi and S.tmi.nameHash and string.format("%d:%d", S.tmi.nameHash(raw))
+        M.key[id] = type(raw) == "string" and raw ~= "" and S.lib.key(raw)
       end
       key = M.key[id]
     end
@@ -4198,27 +4437,21 @@ do
     return p or -1
   end
   local function readMeters(ids, web)
-    local o, flag = X.o, M.pop and 1 << 16 or 0            -- a window is open: read, but switch nothing on
+    local o = X.o
     for i = 1, #ids, 4 do
       local p, any = {}, false
       for j = 1, 4 do
         local x = ids[i + j - 1] and pageOf(ids[i + j - 1], web) or -1
-        p[j], any = x < 0 and -1 or x | flag, any or x >= 0
+        p[j], any = x, any or x >= 0
       end
-      if any and o.fn then
-        local ok, r = pcall(function() return { o.fn(29, p[1], p[2], p[3], p[4]) } end)
-        if not ok or #r ~= 5 then
-          o.noMeters, TVU.nat = true, {}
-          log("mixer: the meter plugin does not know the meters of the MPC (older version?)")
-          return
-        end
-        for j = 1, r[1] == 1 and 4 or 0 do
-          local id, v = ids[i + j - 1], r[j + 1]
-          if p[j] >= 0 and v ~= 0 then
-            local n, l, s = TVU.nat[id] or {}, (v & 0xFFFFF) / 1e5, (v >> 20 & 0xFFFFF) / 1e5
+      if any and o.on then
+        local r, got = S.lib.meters(p, M.pop)              -- a window is open: read, but switch nothing on
+        for j = 1, r == 1 and 4 or 0 do
+          local id, v = ids[i + j - 1], got[j]
+          if v then
+            local n, l, s = TVU.nat[id] or {}, v[1] or 0, v[2] or 0
             TVU.nat[id], M.had[id] = n, true
-            if v >> 48 & 1 == 1 then n[1], n[2] = l, s else n[1], n[2] = nil, nil end
-            n[3], n[4] = v >> 49 & 1 == 1 and v >> 40 & 0xFF or nil, tick
+            n[1], n[2], n[3], n[4] = v[1], v[2], v[3], tick
             if math.max(l, s) >= CFG.clipAt then TVU.tclip[id] = tick end
             if not TVU.heard and math.max(l, s) > 0.001 then TVU.heard = true log("mixer: the meters of the MPC work, first on channel " .. id) end
             if not M.notes and (n[3] or 0) > 0 then M.notes = true log("mixer: notes are seen, first on channel " .. id .. ", velocity " .. n[3]) end
@@ -4235,7 +4468,7 @@ do
   end
   function X.meters()
     local o, web = X.o, X.on()
-    if o.noMeters or o.off then return end
+    if o.off then return end
     local e, ids = onE16(), {}
     if not web and #e == 0 then return end
     if M.pop == nil or tick % 5 == 0 then M.pop = popupOpen() == true end
@@ -4927,15 +5160,6 @@ function S.HandleTimer()
       T.trkName = function(i)
         return T.objName(TT.normalTracks and TT.normalTracks[i])
       end
-      T.nameHash = function(name)
-        local a, b = 2166136261, 5381
-        for i = 1, #name do
-          local c = string.byte(name, i)
-          a = ((a ~ c) * 16777619) & 0xffffffff
-          b = (b * 33 + c) & 0xffffffff
-        end
-        return a, b
-      end
       -- Lazy cmd-10 name map: load only when an unmapped instance or track-layout change needs it.
       T.paths = {
         "/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST/oxie16-meter-arm64.so",
@@ -5138,8 +5362,7 @@ function S.HandleTimer()
               local byName = {}
               for slot, name in pairs(T.slotNames or {}) do
                 if type(name) == "string" and name ~= "" then
-                  local h1, h2 = T.nameHash(name)
-                  local key = tostring(h1) .. ":" .. tostring(h2)
+                  local key = S.lib.key(name)
                   if byName[key] == nil then byName[key] = slot
                   else byName[key] = false end -- duplicate track names are deliberately not guessed
                 end
@@ -5314,10 +5537,11 @@ function S.HandleTimer()
     -- link. On the Q page the only other idle traffic is the 2.5 s heal sweep
     -- (pollQ), which re-pushes identical slots -- nothing value-driven moves
     if isQ(cur) then
+      S.mp.followMode()
       pollQ()
       return
     end
-    if pgd(cur).map then S.mp.meters(); S.mp.tick() return end
+    if pgd(cur).map then S.mp.followMode(); S.mp.meters(); S.mp.tick() return end
     if S.mp.resend and tick >= S.mp.resend then         -- in two halves: all 16 cells at once are more than the E16's 128 message queue holds
       if S.mp.half then S.mp.resend, S.mp.half = nil, nil; sendState(8, 15)
       else S.mp.resend, S.mp.half = tick + 5, true; sendState(0, 7) end
@@ -5336,6 +5560,8 @@ function S.HandleTimer()
     end
   end)
   if not ok then log("timer error: " .. tostring(err)) end
+  ok, err = pcall(S.link.step)
+  if not ok and err ~= S.link.err then S.link.err = err; log("Q-Links: " .. tostring(err)) end
   ok, err = pcall(S.learn.step)
   if not ok and err ~= S.learn.err then S.learn.err = err; log("learn error: " .. tostring(err)) end
   ok, err = pcall(S.web.tick)
@@ -5384,7 +5610,7 @@ function S.OnLoad(...)
     callAndLog(mpc.sequencer, "GetEndOrLoop")
     callAndLog(mpc.currentSequence, "GetBPM")
   end
-  log("mixer v1.9.2 V162 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
+  log("mixer v1.9.3 V162 (protocol v3, native Q-Link binding, positional colours, hybrid mirror,"
       .. " VOL B VU + track VU via OXIE16 Meter, non-invasive track mapping from host objects)")
 end
 

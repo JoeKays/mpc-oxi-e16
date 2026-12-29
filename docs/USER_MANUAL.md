@@ -66,8 +66,8 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   on it before is replaced. Move several and the last one counts, move none and
   nothing changes. Works on free encoders of a volume page and with Q-Link
   layouts too, but not in Screen mode. A hold action set in the mapping goes
-  first. Needs the Sidekick add-in and an MPC OS version it supports (3.11),
-  else holding does nothing; `journalctl -u acvs | grep "OXIE16.*learn"` tells
+  first. On a page of your mapping it learns in the mode the MPC is in. If
+  holding does nothing, `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
 - **Your own pages** - the editor at `http://<address of the MPC>:8616` changes what
   every encoder does, see [`EDITOR.md`](EDITOR.md).
@@ -137,12 +137,24 @@ PROJECT 1 sets the mode Project 1, PROJECT 2 sets Project 2, TRACK sets
 Track and QLNK sets Screen. You no longer hold the Q-Link button and tap
 the mode tile by hand — the page you open IS the mode you get.
 
-The script cannot reach the mode through the Lua API, so it rides on the
-Sidekick add-in (github.com/jhirn/mpc-sidekick, MIT): each page change
-appends one command line to the add-in's shared folder and the add-in,
-running inside the MPC app, presses the panel for you.
+**The other way round too:** choose one of these four modes on the MPC while
+the E16 shows a page of Q-Links, and the E16 goes to the page of that mode.
+This also works with pages of your own mapping, if they show nothing but
+Q-Links and have a fixed mode; of several, the lowest page number counts. Pages
+with channels on them stay where they are.
 
-One-time setup on the device (needs Developer Mode, Preferences >
+The script cannot reach the mode through the Lua API. It asks the MPC through
+the library `mpclib.so`, which the installer puts next to the web server. The
+log says `Q-Links: mode and LEARN work without Sidekick`. There is nothing to
+set up.
+
+### On an MPC OS the library does not know
+
+Then the log says `Q-Links: only with the Sidekick add-in`, and the mode sync
+rides on that add-in (github.com/jhirn/mpc-sidekick, MIT): each page change
+appends one command line to the add-in's shared folder and the add-in,
+running inside the MPC app, presses the panel for you. The installer brings it
+along. By hand, once (needs Developer Mode, Preferences >
 Enhancements, which opens both doors: root SSH from a computer, and the
 developer panel's own on-screen terminal, hold SHIFT + MENU). Every
 piece ships prebuilt in the release zip's `mode-sync/` folder — nothing
@@ -160,7 +172,8 @@ quickstart for both paths. In short:
 2. Copy the prebuilt `oxie16bridge.so` from the release zip's
    `mode-sync/` folder (or build it from `tools/oxie16bridge.c`; the
    docker arm64 command is in the file header) to
-   `/data/mpc-addins/oxie16/oxie16bridge.so`.
+   `/data/mpc-addins/oxie16/oxie16bridge.so`, and `mpclib.so` from the same
+   folder next to it.
 3. Deploy the current MPC script pair (build_sign flow, restart the
    script service); the banner tracks the internal scene/script
    version, not the release number.
@@ -263,8 +276,8 @@ What each cell group meters:
 
 - **VOL A (the tracks) and the first 12 VOL B cells (submixes and
   returns):** the meters of the MPC itself, after the fader. They need
-  the OXIE16 Meter plugin on the drive, but no insert on the track.
-  Without the plugin the cells keep their value arcs.
+  the library (`mpclib.so`, the installer brings it), but no insert on
+  the track. Without it the cells keep their value arcs.
 - **The last four VOL B cells (output pairs):** Out 1/2 (the main
   path), 3/4, 5/6 and 7/8, metered after the output-strip mutes by
   the metering add-in (`meter.so`, an LD_PRELOAD tap on the MPC's
@@ -339,7 +352,7 @@ journal logs one `track meter: registry unavailable` hint.
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
 | The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `metering/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
-| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The OXIE16 Meter plugin is not installed (journal: `track meter: registry unavailable`) | Optional: install the zip's `meter-insert/` folder, no insert on the tracks is needed; verify with `journalctl -u acvs \| grep "track meter"` → `registry loaded` |
+| VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `mixer: no outputs, inserts, meters and clip settings`) | Run OXI E16 Setup again, or copy `mpclib.so` from the zip's `mode-sync/` folder to `/data/mpc-addins/oxie16/` and restart the MPC |
 | One track's VOL A cell never meters, others do | Another channel has the same name | Rename one of them |
 | VOL B meters frozen while music plays | E16 not on VOL B, or the meter add-in died | Meters only render on VOL B; check the journal line above |
 

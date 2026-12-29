@@ -57,9 +57,9 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   (`Spl Dec 100`), rate-limited 12-char full-name/full-value transport.
 - **Q-Link mode sync** — since v1.5.0 switching the E16's PROJECT/TRACK/QLNK
   pages switches the MPC's Q-Link mode too (Project 1/2, Track, Screen), so
-  the MPC's own Q-Links always control what the E16 page shows. Uses the
-  vendored Sidekick panel add-in on the device; optional, and the mixer
-  degrades to a manual mode without it.
+  the MPC's own Q-Links always control what the E16 page shows. It works both
+  ways: choose a mode on the MPC and the E16 goes to its page. Needs the
+  library `mpclib.so` on the MPC (the installer puts it there).
 - **VU metering** — since v1.4.0 the four VOL B output cells (Out 1/2…7/8)
   double as peak meters: per-cell dBFS ring segments in the familiar
   green/yellow/red bands, a solid red clip flash at 0 dBFS, and instant
@@ -179,14 +179,14 @@ over SSH. The full deploy reference, including the signing scheme, lives in
 
 Switching the E16's PROJECT/TRACK/QLNK pages can also switch the MPC's
 Q-Link mode, so the MPC's own Q-Links always match what the E16 page
-controls. The MPC's Lua API cannot do this alone: it needs the vendored
-Sidekick panel add-in and our `oxie16bridge.so` on the device, installed
-once over SSH (MPC Developer Mode), plus the community `addin-restore`
-patch so it survives power cycles without any ritual. Everything ships
-prebuilt in the release zip's `mode-sync/` folder, no building needed;
-the walkthrough is in
+controls, and the other way round. The MPC's Lua API cannot do this alone:
+the script asks the MPC through our library
+[`mpclib`](tools/mpclib/README.md) (the installer puts it there). On an MPC OS
+it does not know, the vendored Sidekick panel add-in and our
+`oxie16bridge.so` do it instead; both ship prebuilt in the release zip's
+`mode-sync/` folder. More in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
-it the mixer works exactly as before; only the mode stays manual.
+either the mixer works exactly as before; only the mode stays manual.
 
 ### Step 5 — optional: VU metering (v1.4.0)
 
@@ -296,6 +296,9 @@ oxie16/
 - [`docs/TESTS.md`](docs/TESTS.md) — the offline test suite: block balance,
   static contract checks (the bare-`q` crash class), and behaviour tests
   against mocked MPC and e16-launcher APIs; CI runs all of it on every push.
+
+- [`tools/mpclib/README.md`](tools/mpclib/README.md) - the library that asks the MPC
+  what its script API does not offer, for scripts of your own too.
 
 ## References & credits
 

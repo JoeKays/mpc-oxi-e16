@@ -11,5 +11,6 @@ sum() { printf '%s %s\n' "$(sha256sum "$1" | cut -d' ' -f1)" "$2"; }
     sum "$P/meter-insert/$V" "/nvme/VST2 Plugins/$V"
     sum "$P/oxie16/oxie16web" "/data/mpc-addins/oxie16/oxie16web"
     sum "$P/oxie16/oxie16bridge.so" "/data/mpc-addins/oxie16/oxie16bridge.so"
+    sum "$P/oxie16/mpclib.so" "/data/mpc-addins/oxie16/mpclib.so"
     sum "$P/metering/meter.so" "/data/mpc-addins/oxie16-meter/meter.so"
 } > "$P/oxie16/build.txt"

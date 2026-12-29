@@ -25,15 +25,15 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Output:** the list under the fader shows where the audio goes and changes it: `Sub 1`, `Out 1/2` and
   so on, after the pairs the single outputs like `Out 1`. `<none>` are those your MPC does not have.
   Right after a start it can take some seconds until the outputs are in the list.
-  `-` and `+` step through it. It needs the OXIE16 Meter plugin on the drive, but not on the track. MPC scripts have no
-  function for this, so the plugin uses the one behind the screen of the MPC. If a firmware is different, the line only
+  `-` and `+` step through it. It needs the [library](../tools/mpclib/README.md), which the installer brings along. MPC scripts have no
+  function for this, so the library uses the one behind the screen of the MPC. If a firmware is different, the line only
   shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
 - **Insert effects** are next to the meter, slot 1 on top. As on the MPC, a tap selects the track and opens that
   effect on the MPC, a long press or right click switches it on or off. Blue is on, dashed and struck through is off, dark is empty.
   `FX` below them (or a tap on an empty slot) opens the list of all inserts of the track. On submixes and returns only the long press
-  works. The names need the OXIE16 Meter plugin on the drive, but not on the track.
+  works. The names need the library.
 - **Meters and notes:** the bars are the meters of the MPC itself, left and right, after the fader. The dashed line beside them goes up with every note
-  the track plays or gets, as high as its velocity. Both need the OXIE16 Meter plugin on the drive, but not on the track.
+  the track plays or gets, as high as its velocity. Both need the library, but no insert on the track.
 - **Rename or delete a track, or open its settings on the MPC:** right click on its head, on a tablet press it longer. You are
   asked again before it is deleted. `Track settings` and `Insert effects` select the track and open that window on the MPC. With the
   clips on the page the same is in the tab `Track` of [the clip panel](CLIPS.md#the-clip-panel).
@@ -53,7 +53,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **MIDI input:** the line below is `MIDI All` as long as nothing is set, else it shows the port, the channel and where the track
   sends to. Tap it to change them, from everything that is connected. MIDI tracks also have their output, next to the sends.
 - **Send To** (in the same window, not on audio tracks): the track that also gets the MIDI of this one. Tracks that would send back to it are not
-  in the list. It needs the OXIE16 Meter plugin on the drive, like the audio output.
+  in the list. It needs the library, like the audio output.
 
 ## Good to know
 

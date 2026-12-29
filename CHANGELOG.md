@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.9.3
+
+*(Released 29.12.2026)*
+
+**Q-Link mode sync in both directions and quick learn, both without Sidekick.** Guide:
+[docs/USER_MANUAL.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/USER_MANUAL.md)
+
+> **Updating from v1.8.0 or later:** only the MPC side changed, the E16 keeps its scene.
+>
+> 1. Copy the `OXIE16Setup` folder from the zip to `Launchers/OXIE16Setup/` on a USB drive or the internal drive, save
+>    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
+> 2. If you use the web page, reload it once.
+>
+> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too. Installing by hand: `mpclib.so` from `mode-sync/` is new
+> and has to go to `/data/mpc-addins/oxie16/`.
+
+### Changed
+- **Mode sync and quick learn without Sidekick:** the script asks the MPC itself for the Q-Link mode and LEARN. The Sidekick add-in is only used
+  on an MPC OS where that does not work. Quick learn no longer needs MPC 3.11.
+- **Mode sync works both ways:** choose Project 1, Project 2, Track or Screen on the MPC while the E16 shows a page of Q-Links, and the E16 goes to
+  the page of that mode, built-in or mapped. Pages with channels stay where they are.
+- **The access to the MPC is a library of its own now** ([tools/mpclib](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpclib/README.md)): outputs, inserts, meters, clips, settings, Q-Link
+  mode and LEARN no longer need the OXIE16 Meter plugin on the drive. The plugin is only for the stem recorder and its own meter. The installer
+  brings both. Other scripts can use the library too.
+
+### Fixed
+- The title kept the old mode, and quick learn did nothing, after the Q-Link mode was changed on the MPC.
+
 ## v1.9.2
 
 *(Released 29.12.2026)*

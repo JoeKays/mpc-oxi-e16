@@ -20,6 +20,8 @@ jobs:
         run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua
       - name: Web server of the editor, started through the bridge
         run: bash tests/test_web_server.sh
+      - name: The library for the MPC, against stand-ins
+        run: sh tools/mpclib/test.sh
       - name: Launcher installer (scratch root, existing Sidekick stays untouched)
         run: bash tests/test_launcher.sh
       - name: Mapping editor core, its Lua twin and the real scene

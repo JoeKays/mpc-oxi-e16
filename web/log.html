@@ -19,7 +19,7 @@ button,label{min-height:36px;padding:0 12px;border:1px solid #33383d;border-radi
 <div id="versions"></div><div id="log"></div>
 <script>
 'use strict';
-const $ = (id) => document.getElementById(id), BAD = /DIFFERENT|MISSING|STILL LOADED|SECOND COPY|by hand|\berror|fail|could not|cannot|not known|not found|without the plugin|does not|nothing was|older version|\bfalse\b|attempt to/i;
+const $ = (id) => document.getElementById(id), BAD = /DIFFERENT|MISSING|STILL LOADED|SECOND COPY|by hand|\berror|fail|could not|cannot|not known|not found|without the plugin|does not|nothing was|older version|another version|not installed|\bfalse\b|attempt to/i;
 let text = '';
 const row = (t) => { const e = document.createElement('div'); e.textContent = t; e.className = BAD.test(t) ? 'bad' : /^ok /.test(t) ? 'good' : ''; return e; };
 async function get() {

@@ -4,11 +4,12 @@ How the mixer reads and sets the audio output of every channel, the audio input 
 Lua API of the MPC has no function for any of them. This page has the results, the way there with its wrong turns, and what to do after a
 firmware update.
 
-- Code: [`tools/meterinsert/src/oxie16_trackmap.h`](../tools/meterinsert/src/oxie16_trackmap.h) (in the OXIE16 Meter plugin),
+- Code: [`tools/mpclib`](../tools/mpclib/README.md), the library for scripts. "The library" below is `src/mpclib.h` in there, a cmd is
+  one of its commands. The OXIE16 Meter plugin has only the search for its own track left (`tools/meterinsert/src/oxie16_trackmap.h`),
   `X.outs` and `X.output` in `src/OXIE16.lua`, `output` and `input` in `web/mixer.js`
 - Tool: [`tools/re/mpcre.py`](../tools/re/mpcre.py), looks things up in the MPC program
 - Addresses are those of the program of MPC 3.10.0.49 (arm64, stripped, position independent). They only help to find the
-  place again: the plugin uses no fixed address.
+  place again: the library uses no fixed address.
 - **[device]** = confirmed on an MPC Live III, **[code]** = read from the disassembly only, **[guess]** = not checked
 
 ## In short
@@ -42,7 +43,7 @@ AudioProgram : Program      +0x3dc8 int monitor
                             +0x3f0c uint32 input
 ```
 
-**[device]** The plugin has no pointer to start from. It searches the heap once for the vtable pointers of `5Track`, in a
+**[device]** The library has no pointer to start from. It searches the heap once for the vtable pointers of `5Track`, in a
 thread of its own with low priority, because that takes far too long for the script thread. The vtables come from the RTTI:
 class name <- typeinfo + 8, typeinfo <- vtable - 8. After that every read is a few `process_vm_readv` calls, which fail
 instead of crashing on a bad pointer. Before a use the vtable pointer and the hash of the name are compared again, so a
@@ -78,9 +79,9 @@ The value is the index in the list of the MPC (`0x2a7d8c0` index to route, `0x2a
 | 9 ... | output pairs, 9 = Out 1/2 |
 | 9 + number of pairs ... | one output, left and right in turn **[device]** |
 
-The commands of the plugin have codes of their own for one output, 101-132, because the index depends on the number of pairs.
+The commands of the library have codes of their own for one output, 101-132, because the index depends on the number of pairs.
 The MPC takes that number from an object of the program when it turns a route into its index (`0x2b73030`): pointer at
-`Program + 0x770`, int at `+0x1c`. The plugin reads the same place. If it makes no sense there, single outputs are not offered.
+`Program + 0x770`, int at `+0x1c`. The library reads the same place. If it makes no sense there, single outputs are not offered.
 The Live III has 16 pairs, so its single outputs start at 25. The last pair is `Out 31,32 <none>`: like the inputs, the MPC lists
 outputs the device does not have, and so does the mixer. Submixes and returns start at 9: `0x2da1608` returns 9 for program types 7 to 11, else 1.
 
@@ -109,10 +110,10 @@ last ones, so the mixer lists them too.
   `0x2706a50` for the model. The model comes from `/sys/firmware/devicetree/base/inmusic,product-code` and a table at
   `0x7a14760` (112 bytes for each model; its position is the model id).
 - **USB channels**: the object `MpcAudioIOChannelTypes` has them at `+0x50` (24 when it is made, the setting
-  `USBAudioIOConfiguration` can make it 8), at `+0x60` a bool: the inputs are those of the MPC itself. The plugin finds the object in
+  `USBAudioIOConfiguration` can make it 8), at `+0x60` a bool: the inputs are those of the MPC itself. The library finds the object in
   the same scan as the tracks.
 
-| Product code | Model id | Device | Hardware in | Hardware out | In the plugin |
+| Product code | Model id | Device | Hardware in | Hardware out | In the library |
 |---|---|---|---|---|---|
 | ACVG | 16 | MPC Live III | 2 | 6 | yes **[device]** |
 | ACVC | 14 | MPC XL | 4 | 8 | yes **[code]** |
@@ -135,7 +136,7 @@ It is no mixer parameter. The screen sets it directly on the main thread, with `
 listeners. This looks like the first, wrong try with the output (see below), but here the screen itself does it (`0x25ec18c`), and so
 do the loading of a project (`0x2025ca4`) and a template (`0x2be9510`).
 
-`Property::set` is not virtual, and at least 20 functions in the program have the same code. So the plugin looks for the place where the
+`Property::set` is not virtual, and at least 20 functions in the program have the same code. So the library looks for the place where the
 screen calls it: `mov x2, #0x3d78; add x0, x0, x2; b set`. It has to be there exactly once, and the function has to look as expected.
 Otherwise the monitor of audio tracks is hidden.
 
@@ -147,12 +148,12 @@ finds a track by (name at `+0x58`). So the pointers can be compared with the tra
 property is at `-0x38`, the value at `-0x18`.
 
 - **Setting:** `SetTrackMidiSendCommand` (the undo command of the MPC) looks up both tracks by name and calls
-  `Property::set(this, pointer)` (`0x2028460`). The plugin finds the vtable of the command by its name, takes the address from the
+  `Property::set(this, pointer)` (`0x2028460`). The library finds the vtable of the command by its name, takes the address from the
   call in entry `+0x40` and checks the code of both. The offsets `0x7e0` and `0x818` are in that code, so they are checked, too.
   It calls the function directly, so the change is not in the undo list.
 - **Who:** the settings of a track show Send To for types 0-5 (`0x358bf74`).
 - **No circles:** the list of the MPC leaves out tracks that would send back to this one (`0x2da8f68` with `0x2ae11e4`). The function
-  that sets it does not check that. The plugin follows the chain itself and refuses (status -3).
+  that sets it does not check that. The library follows the chain itself and refuses (status -3).
 
 ## The function
 
@@ -167,7 +168,7 @@ property is at `-0x38`, the value at `-0x18`.
   parameters (0x145 at `0x25ef744`, 0x48a at `0x25ea680`) through `0x1fbee4c`, which is about undo **[guess]**. So a change from
   the mixer is probably not in the undo list.
 
-### What the plugin checks before it calls
+### What the library checks before it calls
 
 1. It runs on the main thread. The scripts of the MPC do.
 2. The name hash of the track is the one the script meant, and the track object is still the same one.
@@ -178,12 +179,13 @@ property is at `-0x38`, the value at `-0x18`.
 If anything does not fit nothing is called. The mixer then only shows the values. `X.outs` compares what was set with
 what is read for about 1.5 seconds and reports a value the MPC did not take.
 
-## Commands of the plugin
+## Commands of the library
 
-`oxie16_meter_vst(cmd, page, a, hash1, hash2)` returns five integers. The hashes are FNV-1a and DJB2 of the track name.
+`mpclib_call(cmd, page, a, hash1, hash2)` returns five integers. `mpclib.lua` has a function for each of them, use those. The hashes are FNV-1a and DJB2 of the track name.
 
 | Cmd | Page | Returns |
 |---|---|---|
+| 0 | 0 | 1, version of the interface |
 | 11 | -1 | scan: rows, or -1 while it runs |
 | 11 | row | rows, output code + (input + 1) << 16 + (monitor + 1) << 24, hash1, hash2, valid |
 | 12 | -1 | status, hardware inputs, USB inputs, output pairs |
@@ -192,7 +194,10 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 | 14 | row | sets the monitor of an audio track to `a`: status |
 | 15 | row | Send To: `a` = 0 none, or the row of the target + 1, with its hash1 from bit 16 up: status |
 | 16 | row | rows, 0 unknown / 1 none / 2 a track, its hash1, its hash2, valid |
-| 29 | row | the meters of up to four rows, all five values are described in `oxie16_trackmap.h` |
+| 29 | row | the meters of up to four rows, all five values are described in `mpclib.h` |
+| 30 | Q-Link or -1 | the Q-Link mode, LEARN with its boxes, how many assignments the Q-Link has |
+| 31 | Q-Link, n | one assignment: parameter, type, track |
+| 32 | what, value, n, parameter | set the Q-Link mode, LEARN or one of its boxes, remove an assignment |
 
 Status: 1 sent, 0 the function looks different in this firmware, -1 not the main thread, -2 another track or no such value, -3 Send To
 would come back to the same track.
@@ -240,7 +245,7 @@ which loads all settings from that store (`0x16256c0`). The store has what the M
 the screen since then jumps back: record launch, clip record to, record arm, the metronome.
 
 The entry next to it, `+0x40` (`0x1625b2c`), is the way back: it writes all current settings into the store. Both take only
-`this`. Called right before `SetUserSetting`, there is nothing old left in the store (cmd 18 of the plugin, checked by its code
+`this`. Called right before `SetUserSetting`, there is nothing old left in the store (cmd 18 of the library, checked by its code
 like the other functions).
 
 The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top 0) in the same scan as the tracks. From there
@@ -259,7 +264,7 @@ The engine is found by its RTTI name `9MpcEngine` (the vtable with offset to top
 | a tap selects | `[engine + matrix]` + 168, byte | `ClipMatrix.tapSlotSelects` |
 | arrangement in the matrix | `[engine + matrix]` + 344, byte | `ClipMatrix.showArrangementInMatrix` |
 
-The engine is where a firmware moves things. The plugin knows these layouts (`kLayouts`) and takes the one that fits:
+The engine is where a firmware moves things. The library knows these layouts (`kLayouts`) and takes the one that fits:
 
 | MPC | sequencer | recorder | metronome | new clip | matrix | project | lanes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -270,7 +275,7 @@ The engine is where a firmware moves things. The plugin knows these layouts (`kL
 `mpcre.py check` says whether the layout of a program is known. **Check the program from the device too, not only the one from the
 image** (`MPC_BIN=... python3 tools/re/mpcre.py check`): the image may be older than what runs. The log page (`/log.html`) shows the version of the MPC.
 
-All eight values have to be in their range, else the plugin says nothing, the page greys them out and the log has the reason
+All eight values have to be in their range, else the library says nothing, the page greys them out and the log has the reason
 (`clips: the settings are not known: reason 2, engines 1`; 1 no engine, 2 a value out of range, 3 the function that saves differs). The names of record launch
 are in a table at `0x7e15900`, in the order of the numbers.
 
@@ -278,7 +283,7 @@ are in a table at `0x7e15900`, in the order of the numbers.
 (class `7Project`) in all three versions (value at `+0x50`): 1 off, 2 to 5 are 8, 4, 2, 1 bars, 7 to 9 are 1/4, 1/8, 1/16; 6 is not in the list of the MPC. Found
 through `22LaunchSettingsDialogue`, whose constructor gets the property as its fifth argument (the object that builds the dialogue has the Project at `+0x610`, where the
 engine has something else: check whose `this` it is), and calls `Property::set(this, value)`
-(`0x174e380` in 3.11.0.12). `28SetClipLaunchQuantiseCommand` calls the same function at word 35 of its `+0x40`; cmd 21 of the plugin takes
+(`0x174e380` in 3.11.0.12). `28SetClipLaunchQuantiseCommand` calls the same function at word 35 of its `+0x40`; cmd 21 of the library takes
 it from there, compares its code (the same as for the monitor of audio tracks) and runs it on the main thread.
 
 ## Clip matrix
@@ -322,7 +327,7 @@ hands out the clip. Its values are properties:
 
 The arrangement is a sequence: loop start and end at `+0x258` and `+0x2d0`, time signature at `+0xe0`; punch belongs to the recorder.
 
-Start, end and loop of a clip, color and tempo of a row, punch and the loop switch have script functions, so the script sets them. For the rest the plugin calls
+Start, end and loop of a clip, color and tempo of a row, punch and the loop switch have script functions, so the script sets them. For the rest the library calls
 the setters the screen of the MPC uses, so Undo knows the change. They are not virtual: they are searched by their code, and those that look the
 same are told apart by the command they make. If one is not found, only that value cannot be set. `tools/re/mpcre.py check` tests all of
 this for a firmware.
@@ -340,7 +345,7 @@ class, taken from the code of each `getName()` (place +0x10 of the vtable):
 | `XpandInsertFX` | String at `+0x1c0` |
 | `DrumClipperInsertEffect`, `TouchStripInsertEffect` | always "Drum Clipper", "TouchFX" |
 
-The places are the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12. The plugin only reads (cmd 22); switching is `SetInsertEnabled` of the
+The places are the same in 3.10.0.49, 3.10.1.12 and 3.11.0.12. The library only reads (cmd 22); switching is `SetInsertEnabled` of the
 scripts, its slot counts from 0.
 
 **Windows of the MPC.** `engineMode.RequestModeChange(name)` takes the names of windows as well as those of modes: the function
@@ -350,13 +355,13 @@ used. The windows of the insert effects are not opened this way, they would show
 - **The list** (`Insert Effects List`): `mpc.controlSurface.trackFx`, the button Track FX. Its handler (0x16f8890 in 3.11.0.12) puts the
   selected track into the window first. It closes the list if it is open.
 - **One effect** (`Insert Effect Parameter Edit`): `Effects::open(Mixable&, slot, EngineMode&)`, what a tap on an insert in the mixer of the
-  MPC calls. 0x2e5b54c in 3.11.0.12, 0x2dc8e8c in 3.10.1.12, 0x2d80fec in 3.10.0.49. The plugin (cmd 23) searches it by its code, calls it
+  MPC calls. 0x2e5b54c in 3.11.0.12, 0x2dc8e8c in 3.10.1.12, 0x2d80fec in 3.10.0.49. The library (cmd 23) searches it by its code, calls it
   only on the main thread and only for a slot with an effect in it. `Mixable` is `Program+0x78`; `Effects` and `EngineMode` are the
   objects of these classes the engine points to (`+0xaf0` and `+0x210` in 3.11.0.12), found by class. Without all three: the list.
 
 ## Meters and notes
 
-The MPC has meters of its own for every channel, of the class `MixableMeter`. A script cannot see them, the plugin reads them (cmd 29). The places
+The MPC has meters of its own for every channel, of the class `MixableMeter`. A script cannot see them, the library reads them (cmd 29). The places
 are the same in 3.11.0.12, 3.10.1.12 and 3.10.0.49.
 
 | Meter | Where | What |
@@ -366,17 +371,44 @@ are the same in 3.11.0.12, 3.10.1.12 and 3.10.0.49.
 
 - In a meter: left and right at `+0x34` and `+0x38` (float, 1.0 = 0 dBFS or velocity 127, they fall by themselves), on or off at `+0x4c`.
 - **A meter only measures while something shows it.** Otherwise it stands still at 0.00001. `MixableMeter::enable(bool)`, `+0x10` in the vtable,
-  sets that one atomic byte. The plugin calls it for the channels it reads, on the main thread, after a look at the class and the first five
+  sets that one atomic byte. The library calls it for the channels it reads, on the main thread, after a look at the class and the first five
   instructions, and never switches off: the MPC does that itself when it leaves its mixer, and the next read switches on again. While
-  a window is open on the MPC the plugin only reads.
+  a window is open on the MPC the library only reads.
 - `Program` meters are fed by `0x2c3af08(Mixable, buffer, samples, number)`, the ones of a track by `0x2c399ec(MidiMixable, number, velocity)`,
   which the players of the notes call. `TrackVuMeters` lets the ones of the tracks fall every 50 ms.
+
+## Q-Link mode and LEARN
+
+A script can neither read nor set the Q-Link mode, and knows nothing of LEARN. The library does both on the main thread (cmd 30-32), without
+hooks and without the panel. What the settings of LEARN mean and how an assignment is laid out was found by the authors of
+[MPC Sidekick](https://github.com/jhirn/mpc-sidekick) (MIT); the way there from the engine and the check of three MPC versions are ours.
+
+The engine holds an object with the `QLinkModeController` at `+0x158` and the `ControlAssignmentProperties` at `+0x08`. Only the place of that object
+in the engine differs: `+0xdf8` in 3.11.0.12, `+0xde0` in 3.10.1.12, `+0xdc0` in 3.10.0.49. The library looks it up by the class of the controller.
+
+| Where | What |
+|---|---|
+| controller `+0xb8` | the mode, 0-14: Screen, Project 1, Project 2, Track, Pad Scene, Pad Parameter, Track FX, MIDI, Volume, Pan, Send 1-4, Step Sequencer |
+| LEARN `+0x38` | the LEARN button, a bool property: value at `+0x1b` |
+| LEARN `+0x58` | the Add box, an int property: value at `+0x1c`, 0 = checked |
+| LEARN `+0x78` | the Range box, bool |
+| LEARN `+0x98` | Toggle and Trigger, int: 0 none, 1 Toggle, 2 Trigger |
+
+The functions are found by their code, each is there exactly once: `setMode(const int*)`, the one that gives the group of a mode, and the one that
+loads the settings of LEARN, which calls the three setters. Modes 1-6 have a group of assignments; at `+0x138` it has the interface
+`UndoableAssignableControlGroup`: `+0xe8` returns the control of a Q-Link, `+0x1b0` removes one of its assignments. A control has them at `+0x3b8`,
+each a `ProjectControlAssignment`: its data (pointer at `+0x10`) has the parameter at `+0x08`, the track at `+0x10` and the type at `+0x18`.
+
+An installed Sidekick puts a jump over the first four words of the Add setter when the MPC starts. Calling it is fine, so the library takes that
+jump for the known beginning and checks the words behind it.
+
+`OXIE16.lua` uses this in `S.link` for the mode sync and quick learn. Where the functions are not found it takes the Sidekick add-in as before.
 
 ## Do it again
 
 ```sh
 export MPC_BIN=/path/to/MPC                 # the program from a firmware image or from the device
-python3 tools/re/mpcre.py check             # does the plugin fit this firmware?
+python3 tools/re/mpcre.py check             # does the library fit this firmware?
 
 python3 tools/re/mpcre.py strings 'AudioOutputRoute|AudioInputRoute'
 python3 tools/re/mpcre.py class 12AudioProgram          # +0x50 is setParameter
@@ -410,7 +442,7 @@ The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
 8. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
    a Send To with the screen of the MPC, then set each of them and listen.
 
-The tests use stand-ins with the same class names and offsets: `tools/meterinsert/tests/test_trackmap.cpp`.
+The tests use stand-ins with the same class names and offsets: `tools/mpclib/tests/test_mpclib.cpp`.
 
 ## Not done
 
