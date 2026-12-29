@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# tests/test_web_server.sh -- mpcweb with the page of OXIE16, started by a real Lua through mpclib, as on the MPC.
+# tests/test_web_server.sh -- live-web-server with the page of OXIE16, started by a real Lua through the library, as on the MPC.
 #   bash tests/test_web_server.sh      (needs gcc, g++, lua5.4, curl)
 set -u
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); pass=0; bad=0; P=8616; H=http://127.0.0.1:$P; U=$H/e16layout
 if curl -s -o /dev/null --max-time 1 $H/; then echo "port $P is in use here, cannot test"; exit 1; fi
-finish() { pkill -f "$T/mpcweb" 2>/dev/null; rm -rf "$T"; }
+finish() { pkill -f "$T/live-web-server" 2>/dev/null; rm -rf "$T"; }
 trap finish EXIT
 check() { local what="$1"; shift; if "$@"; then pass=$((pass+1)); echo "PASS  $what"; else bad=$((bad+1)); echo "FAIL  $what"; fi; }
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$@"; }
@@ -42,17 +42,17 @@ Client 129 : "JUCE" [User Legacy]
 Client 130 : "Boutons Pistes" [User Legacy]
   Port   0 : "Boutons Pistes" (RWe-) [In/Out]
 EOF
-sh tools/mpcweb/build.sh && cp build/web/mpcweb "$T/" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/mpclib/exports.map tools/mpclib/src/mpclib.cpp -o "$T/mpclib.so" -ldl -lpthread || exit 1
+sh tools/live-web-server/build.sh && cp tools/live-web-server/build/live-web-server "$T/" && g++ -std=c++17 -O1 -fPIC -shared -fvisibility=hidden -w -Wl,--version-script=tools/live-library/exports.map tools/live-library/src/live-library.cpp -o "$T/live-library.so" -ldl -lpthread || exit 1
 M="$T/MPC Documents"; A="$T/addins"; mkdir -p "$M" "$A/e16layout" "$A/sidekick"
-cp editor/web/* tools/mpcweb/page/* "$A/e16layout/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" editor/web/web.conf > "$A/e16layout/web.conf"
+cp editor/web/* tools/live-web-server/page/* "$A/e16layout/"; sed "s#/nvme/MPC Documents/Devices/OXIE16#$M#" editor/web/web.conf > "$A/e16layout/web.conf"
 # the server with the folders of this test, as the script starts it
-printf '#!/bin/sh\nexec "%s/mpcweb" -d "%s/d" -a "%s"\n' "$T" "$T" "$A" > "$T/start"; chmod +x "$T/start"
+printf '#!/bin/sh\nexec "%s/live-web-server" -d "%s/d" -a "%s"\n' "$T" "$T" "$A" > "$T/start"; chmod +x "$T/start"
 cat > "$T/b.lua" <<'EOF'
 local T = arg[1]
-local lib = dofile("tools/mpclib/mpclib.lua"); lib.PATHS = { T .. "/mpclib.so" }; assert(lib.open())
-local web = dofile("tools/mpcweb/mpcweb.lua")(lib, "e16layout"); web.PROGRAMS, web.DIR = { T .. "/none", T .. "/" .. (arg[3] or "start") }, T .. "/d/e16layout"
+local lib = dofile("tools/live-library/live-library.lua"); lib.PATHS = { T .. "/live-library.so" }; assert(lib.open())
+local web = dofile("tools/live-web-server/live-web-server.lua")(lib, "e16layout"); web.PROGRAMS, web.DIR = { T .. "/none", T .. "/" .. (arg[3] or "start") }, T .. "/d/e16layout"
 if arg[2] == "start" then
-  local keep = io.open(T .. "/mpclib.so")                 -- an open file the server must not inherit
+  local keep = io.open(T .. "/live-library.so")                 -- an open file the server must not inherit
   io.write(select(2, web.start()))
 elseif arg[2] == "take" then
   local o = {}
@@ -72,11 +72,11 @@ check "the picture is written without a server too" is "$(b '{"n":0}')" 0
 check "started" is "$(LD_PRELOAD= b start 2>/dev/null)" "server started, port 8616"
 sleep 0.3
 check "a second one notices the first" is "$(b start 2>/dev/null)" "server is running already, port 8616"
-check "exactly one runs" is "$(pgrep -fc "^$T/mpcweb")" 1
-PID=$(pgrep -f "^$T/mpcweb")
-check "it holds no foreign files" is "$(ls -l /proc/$PID/fd | grep -c mpclib.so)" 0
+check "exactly one runs" is "$(pgrep -fc "^$T/live-web-server")" 1
+PID=$(pgrep -f "^$T/live-web-server")
+check "it holds no foreign files" is "$(ls -l /proc/$PID/fd | grep -c live-library.so)" 0
 check "the editor" is "$(code $U/)" 200
-for f in editor/web/*.html editor/web/*.js editor/web/*.css tools/mpcweb/page/*; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
+for f in editor/web/*.html editor/web/*.js editor/web/*.css tools/live-web-server/page/*; do check "same $f" cmp -s "$f" <(curl -s "$U/$(basename "$f")"); done
 loc() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$1"; }
 check "the only app opens by itself" is "$(loc $H/)" "302 $U/"
 check "also without the last slash" is "$(loc $U)" "302 $U/"
@@ -86,11 +86,11 @@ check "a folder without web.conf is no app" is "$(code $H/sidekick/)" 404
 check "no other files" is "$(code --path-as-is $U/../../etc/passwd)$(code --path-as-is $U/../sidekick/x.js)$(code --path-as-is $H/../e16layout/app.js)" 404404404
 check "nor encoded ones" is "$(code $U/..%2f..%2fetc%2fpasswd)" 404
 check "nothing can be written" is "$(code -X POST -d x $U/api/live)" 405
-check "info" is "$(curl -s $U/api/info)$(curl -s $H/api/info)" '{"app":"e16layout","api":1}{"app":"mpcweb","api":1,"apps":[{"id":"e16layout","name":"E16 Layout Editor"}]}'
-printf 'v9, built today\n%s %s\n%s %s\n%s %s\n' "$(sha256sum "$T/mpclib.so" | cut -d' ' -f1)" "$T/mpclib.so" 0000 "$T/b.lua" 0000 "$T/not there" > "$A/e16layout/build.txt"
+check "info" is "$(curl -s $U/api/info)$(curl -s $H/api/info)" '{"app":"e16layout","api":1}{"app":"live-web-server","api":1,"apps":[{"id":"e16layout","name":"Live Web E16"}]}'
+printf 'v9, built today\n%s %s\n%s %s\n%s %s\n' "$(sha256sum "$T/live-library.so" | cut -d' ' -f1)" "$T/live-library.so" 0000 "$T/b.lua" 0000 "$T/not there" > "$A/e16layout/build.txt"
 L=$(curl -s --max-time 20 $U/api/log)
-check "the log: the version" is "$(head -n 1 <<< "$L")" "E16 Layout Editor v9, built today"
-check "a file of this package" grep -q "^ok        $T/mpclib.so" <<< "$L"
+check "the log: the version" is "$(head -n 1 <<< "$L")" "Live Web E16 v9, built today"
+check "a file of this package" grep -q "^ok        $T/live-library.so" <<< "$L"
 check "one from elsewhere" grep -q "^DIFFERENT $T/b.lua" <<< "$L"
 check "one that is not there" grep -q "^MISSING   $T/not there" <<< "$L"
 check "and the messages" grep -q '^--- log' <<< "$L"
@@ -102,9 +102,9 @@ cat > "$T/h.cpp" <<'EOF'
 int main(int, char **a) { printf("%d", (int)std::hash<std::string>()(a[1])); }
 EOF
 g++ -o "$T/h" "$T/h.cpp"
-mkdir "$A/webmixer"; cp mixer/web/* tools/mpcweb/page/* "$A/webmixer/"; sed "s#/nvme/MPC Documents/Devices/WebMixer#$M#" mixer/web/web.conf > "$A/webmixer/web.conf"
+mkdir "$A/webmixer"; cp mixer/web/* tools/live-web-server/page/* "$A/webmixer/"; sed "s#/nvme/MPC Documents/Devices/WebMixer#$M#" mixer/web/web.conf > "$A/webmixer/web.conf"
 touch "$M/track-template.xtp" "$M/track-template.xtd" "$M/other.xtd"
-"$T/mpcweb" -f -p 8627 -d "$T/s" -a "$A" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
+"$T/live-web-server" -f -p 8627 -d "$T/s" -a "$A" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
 PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/webmixer/api/dir/templates); kill $SP; wait $SP 2>/dev/null
 check "the track templates" is "$TPLS" '["track-template.xtd","track-template.xtp"]'; rm "$M"/*
 for f in mixer/web/*.html mixer/web/*.js mixer/web/*.css; do check "same $f" cmp -s "$f" <(curl -s "$H/webmixer/$(basename "$f")"); done
@@ -138,11 +138,11 @@ for i in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/$P; sleep 0.5) 2>/dev/null & 
 check "survives a crowd of silent visitors" is "$(code $U/)" 200
 printf 'GARBAGE\r\n\r\n' | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P; cat >&3" ; head -c 9000 /dev/zero | tr '\0' a | timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$P; cat >&3" 2>/dev/null
 check "and rubbish" is "$(code $U/)" 200
-check "still the same process" is "$(pgrep -f "^$T/mpcweb")" "$PID"
+check "still the same process" is "$(pgrep -f "^$T/live-web-server")" "$PID"
 
 echo "-- mapping.json"
 P2=8618; W=http://127.0.0.1:$P2/e16layout/api; V=$W/file/mapping
-"$T/mpcweb" -f -p $P2 -d "$T/d2" -a "$A" 2>/dev/null & sleep 0.4
+"$T/live-web-server" -f -p $P2 -d "$T/d2" -a "$A" 2>/dev/null & sleep 0.4
 one='{"format":"oxie16-mapping","n":1}'; two='{"format":"oxie16-mapping","n":2}'
 tag() { curl -s -D - -o /dev/null $V | tr -d '\r' | sed -n 's/^ETag: //p'; }
 put() { code -X PUT --data-binary "$1" -H 'Content-Type: application/json' "${@:2}" $V; }
@@ -196,8 +196,8 @@ IP=$(hostname -I | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')
 if [ -n "$IP" ]; then check "nobody in the network can say to be the gateway" is "$(code -X POST --data-binary '+t1 1' "${G[@]}" http://$IP:$P2/e16layout/api/do)" 403; fi
 check "the ports below the app too" is "$(code $W/ports)" 200
 echo "-- bind"
-mkdir "$T/bind"; cp "$T/mpcweb" "$T/bind/"
-try() { printf '# x\n bind = %s \n' "$1" > "$T/bind/mpcweb.conf"; "$T/bind/mpcweb" -f -p 8629 -d "$T/d3" -a "$A" 2> "$T/bind/log" & BP=$!; sleep 0.4
+mkdir "$T/bind"; cp "$T/live-web-server" "$T/bind/"
+try() { printf '# x\n bind = %s \n' "$1" > "$T/bind/live-web-server.conf"; "$T/bind/live-web-server" -f -p 8629 -d "$T/d3" -a "$A" 2> "$T/bind/log" & BP=$!; sleep 0.4
   R="$(code http://127.0.0.1:8629/api/info) $(code --max-time 1 http://${IP:-127.0.0.2}:8629/api/info)"; kill $BP; wait $BP 2>/dev/null; echo "$R"; }
 check "open for the network" is "$(try 0.0.0.0)" "200 200"
 check "only the MPC itself" is "$(try 127.0.0.1)" "200 000"
@@ -228,14 +228,14 @@ check "what nobody took in time is not done later" is "$(t)" none
 echo "-- more than one app"
 mkdir "$A/meter"; printf '# mine\nname = Meters <&> "more"\nfile x = relative | y\n' > "$A/meter/web.conf"; echo hello > "$A/meter/index.html"
 check "a new one is there at once" is "$(curl -s $H/meter/)" hello
-check "the list, for the page" is "$(curl -s $H/ | grep -o '<a .*</a>')" "<a href='/e16layout/'>E16 Layout Editor</a><a href='/meter/'>Meters &#60;&#38;&#62; &#34;more&#34;</a>"
-check "and for programs" is "$(curl -s $H/api/info | python3 -c 'import json,sys; print([a["name"] for a in json.load(sys.stdin)["apps"]])')" "['E16 Layout Editor', 'Meters <&> \"more\"']"
+check "the list, for the page" is "$(curl -s $H/ | grep -o '<a .*</a>')" "<a href='/e16layout/'>Live Web E16</a><a href='/meter/'>Meters &#60;&#38;&#62; &#34;more&#34;</a>"
+check "and for programs" is "$(curl -s $H/api/info | python3 -c 'import json,sys; print([a["name"] for a in json.load(sys.stdin)["apps"]])')" "['Live Web E16', 'Meters <&> \"more\"']"
 check "a file it does not name" is "$(code $H/meter/api/file/x)$(code $H/meter/api/file/mapping)$(code $H/meter/api/dir/templates)" 404404404
 code -X POST --data-binary '+a 1' $H/meter/api/do >/dev/null
 check "its hands are its own" is "$(t)$(cat "$T/d/meter/do")" "none+a 1"
 printf 'file note = %s/note.json | {\n' "$M" >> "$A/meter/web.conf"
 check "changed settings count at once" is "$(code -X PUT --data-binary '{"a":1}' $H/meter/api/file/note)$(cat "$M/note.json")" '200{"a":1}'
 rm -r "$A/meter"; check "one that is removed is gone" is "$(code $H/meter/) $(loc $H/)" "404 302 $U/"
-check "still the same process" is "$(pgrep -f "^$T/mpcweb -d")" "$PID"
+check "still the same process" is "$(pgrep -f "^$T/live-web-server -d")" "$PID"
 echo "$pass passed, $bad failed"
 [ $bad = 0 ]

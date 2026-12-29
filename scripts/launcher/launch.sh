@@ -3,12 +3,12 @@
 # Started from the mode menu; MPC runs it with /bin/sh (BusyBox ash), cwd and
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
-#      and the one of the Live Mixer      -> /nvme/MPC Documents/Devices/WebMixer/
+#      and the one of the Live Web Mixer      -> /nvme/MPC Documents/Devices/WebMixer/
 #   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
 #      (only if no Sidekick is installed: an existing one is never overwritten)
 #   3. the Live Output Recorder            -> /data/mpc-addins/live-output-recorder/
-#   4. the library mpclib.so and the web server
-#                                          -> /data/mpc-addins/oxie16/
+#   4. the Live Library and the Live Web Server
+#                                          -> /data/mpc-addins/live-library/, live-web-server/
 #      and the pages of mixer and editor   -> /data/mpc-addins/webmixer/, e16layout/
 #   5. the Live Track Recorder VST2 insert       -> /nvme/VST2 Plugins/
 #   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
@@ -64,7 +64,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     fi
     MIXDIR="$ROOT/nvme/MPC Documents/Devices/WebMixer"        # it names no port, so the MPC loads it without an E16 too
     if mkdir -p "$MIXDIR" && cp "$PKG/WebMixer.lua" "$PKG/WebMixer.ini" "$MIXDIR/"; then
-        ok "script of the Live Mixer copied to $MIXDIR"
+        ok "script of the Live Web Mixer copied to $MIXDIR"
         for f in "$DEVDIR"/track-template.*; do               # up to v1.9.3 they were there; the old ones stay
             [ ! -f "$f" ] || [ -f "$MIXDIR/${f##*/}" ] || cp "$f" "$MIXDIR/" || log "WARN: could not copy $f"
         done
@@ -79,7 +79,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
         rm -f "$OLDWEB/OXIE16Web.lua" "$OLDWEB/OXIE16Web.ini"
         [ ! -d "$OLDWEB" ] || rmdir "$OLDWEB" 2>/dev/null || log "WARN: $OLDWEB is not empty, left there"
     else
-        fail "could not copy the script of the Live Mixer to $MIXDIR"
+        fail "could not copy the script of the Live Web Mixer to $MIXDIR"
     fi
 fi
 
@@ -141,14 +141,20 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "4/$STEPS library, web server and pages -> $ADDINS/oxie16/"
+    step "4/$STEPS library, web server and pages -> $ADDINS/"
     OLD="$ADDINS/oxie16"
+    BIND=$(sed -n 's/^[ ]*bind[ ]*=[ ]*\([0-9.]*\).*/\1/p' "$OLD/mpcweb.conf" 2>/dev/null | head -n 1)       # who may open the pages: a choice of the user
     retire oxie16 oxie16bridge.so "the bridge"            # up to v1.9.3
-    addin oxie16 oxie16 "library and web server"
+    retire oxie16 mpclib.so "the library"                 # test versions after it: library and server in one add-in
+    addin live-library live-library "Live Library"
+    CONF="$ADDINS/live-web-server/live-web-server.conf"; HAD=0; [ ! -f "$CONF" ] || HAD=1
+    addin live-web-server live-web-server "Live Web Server"
+    [ "$FAILED" = 1 ] || [ "$HAD" = 1 ] || [ -z "$BIND" ] || sed -i "s/^bind=.*/bind=$BIND/" "$CONF"
     if [ "$FAILED" = 0 ]; then                                # the editor was in there up to v1.9.3
-        for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt; do rm -f "$OLD/$f"; done
+        for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt mpcweb mpcweb.conf oxie16web; do rm -f "$OLD/$f"; done
     fi
-    page webmixer "the Live Mixer"
+    page oxie16 "the old address of the editor"
+    page webmixer "the Live Web Mixer"
     page e16layout "the layout editor"
 fi
 

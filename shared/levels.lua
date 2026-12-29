@@ -1,6 +1,6 @@
 -- shared/levels.lua -- the meters of the MPC itself, after the fader, and the velocity of the notes, for every script that wants them
 -- (tools/embed-libs.py copies the closure). The library reads them for any channel, no insert needed.
---   local L = levels{ lib = mpclib, log = f(text), strip = f(id) -> the object of a channel, clip = f(id) }
+--   local L = levels{ lib = livelib, log = f(text), strip = f(id) -> the object of a channel, clip = f(id) }
 --   L.read(tick, ids, quiet)   ids: tracks 0-127, submixes 128-135, returns 136-139; quiet = a window is open, switch nothing on
 --   L.nat[id] = { left, right, velocity 0-127, tick }
 -- The library knows channels by a page number: L.page[key of the name]. L.walk(tick) finds them, or a script that walks anyway

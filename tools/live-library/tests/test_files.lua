@@ -1,6 +1,6 @@
--- test_files.lua -- the files of mpclib.lua against a real Lua 5.4. Run by tools/mpclib/test.sh: lua5.4 test_files.lua <mpclib.so> <folder>
+-- test_files.lua -- the files of live-library.lua against a real Lua 5.4. Run by tools/live-library/test.sh: lua5.4 test_files.lua <live-library.so> <folder>
 local so, dir = arg[1], arg[2]
-local M = dofile((arg[0]:gsub("tests/test_files.lua$", "mpclib.lua")))
+local M = dofile((arg[0]:gsub("tests/test_files.lua$", "live-library.lua")))
 M.PATHS = { so }
 assert(M.read(dir .. "/a") == nil and select("#", M.read(dir .. "/a")) == 1, "nothing before open")
 assert(M.open())
@@ -26,7 +26,7 @@ same(M.write(dir .. "/x/y/b", "b"), false, "no folder"); same(M.write(dir .. "/x
 same(M.exists(dir .. "/x/y/b"), true); same(M.remove(dir .. "/x/y/b"), true); same(M.exists(dir .. "/x/y/b"), false); same(M.remove(dir .. "/x/y/b"), false)
 same(M.start("/bin/sh", "-c", 'echo "$1$LD_PRELOAD" > ' .. dir .. "/c; exit 3", "sh", "two words"), 3); same(M.read(dir .. "/c"), "two words\n")
 same(M.start(dir .. "/nothing"), 1002); same(M.start("/bin/sh", "-c", "kill -9 $$"), 2009)
-local g = package.loadlib(so, "mpclib_file")
+local g = package.loadlib(so, "live_library_file")
 same(select("#", g(1, dir .. "/a", "", 0)), 0, "too few"); same(select("#", g(1, 5, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), 0, "no path")
 same(select("#", g(9, dir, "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), 0, "no such op"); same(M.exists(dir .. "/c\0d"), false, "a zero in the name")
-print("mpclib files: ok")
+print("livelib files: ok")

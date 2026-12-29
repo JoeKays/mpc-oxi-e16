@@ -59,7 +59,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
   pages switches the MPC's Q-Link mode too (Project 1/2, Track, Screen), so
   the MPC's own Q-Links always control what the E16 page shows. It works both
   ways: choose a mode on the MPC and the E16 goes to its page. Needs the
-  library `mpclib.so` on the MPC (the installer puts it there).
+  library `live-library.so` on the MPC (the installer puts it there).
 - **VU metering** — since v1.4.0 the four VOL B output cells (Out 1/2…7/8)
   double as peak meters: per-cell dBFS ring segments in the familiar
   green/yellow/red bands, a solid red clip flash at 0 dBFS, and instant
@@ -97,7 +97,7 @@ everything from the MPC touchscreen — no SSH, no terminal:
 5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
    within ~320 ms.
 
-The launcher installs the controller script, the script and page of the Live Mixer, all three LD_PRELOAD add-ins
+The launcher installs the controller script, the script and page of the Live Web Mixer, all three LD_PRELOAD add-ins
 (Sidekick, Live Output Recorder, library with web server), the Live Track Recorder VST2 insert plugin, and
 the addin-restore patch. If you already use
 [MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
@@ -182,7 +182,7 @@ Switching the E16's PROJECT/TRACK/QLNK pages can also switch the MPC's
 Q-Link mode, so the MPC's own Q-Links always match what the E16 page
 controls, and the other way round. The MPC's Lua API cannot do this alone:
 the script asks the MPC through our library
-[`mpclib`](tools/mpclib/README.md) (the installer puts it there). On an MPC OS
+[Live Library](tools/live-library/README.md) (the installer puts it there). On an MPC OS
 it does not know, the vendored Sidekick panel add-in does it instead. Both ship prebuilt in the release zip's
 `mode-sync/` folder. More in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
@@ -254,7 +254,7 @@ oxie16/
 ├── CONTRIBUTING.md               ← build, sign, verify, test workflow
 ├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
 ├── editor/                        the layout editor, a page for the web server
-├── mixer/                         Live Mixer with clips: WebMixer.lua and its page
+├── mixer/                         Live Web Mixer with clips: WebMixer.lua and its page
 ├── track-recorder/                Live Track Recorder, a VST2 insert
 ├── output-recorder/               Live Output Recorder, an add-in
 ├── shared/                        closures both MPC scripts use (tools/embed-libs.py)
@@ -302,9 +302,9 @@ oxie16/
   static contract checks (the bare-`q` crash class), and behaviour tests
   against mocked MPC and e16-launcher APIs; CI runs all of it on every push.
 
-- [`tools/mpclib/README.md`](tools/mpclib/README.md) - the library that asks the MPC
+- [`tools/live-library/README.md`](tools/live-library/README.md) - the library that asks the MPC
   what its script API does not offer, for scripts of your own too.
-- [`tools/mpcweb/README.md`](tools/mpcweb/README.md) - the web server: a page for your
+- [`tools/live-web-server/README.md`](tools/live-web-server/README.md) - the web server: a page for your
   own script or add-in.
 
 ## References & credits

@@ -13,7 +13,7 @@
  *     ioctl on /dev/snd/pcmC<card>D<device>p.
  *
  *  2) Lua bridge for package.loadlib: the MPC binary does not export the
- *     Lua C API (proven in this repo: tools/mpclib and the sidekick
+ *     Lua C API (proven in this repo: tools/live-library and the sidekick
  *     bridge.c), so this follows that proven pattern. Empirically proven on
  *     the device (12.12.2026): the interpreter reads a C function's results
  *     from the ORIGINAL top, i.e. the argument slots; an L->top bump is NOT
@@ -30,7 +30,7 @@
  *     slot must hold a number) via the production-proven readv peeks, then
  *     the writes themselves are plain in-process stores: process_vm_writev
  *     pokes proved unusable in the MPC process (they never landed), while
- *     process_vm_readv reads are proven daily by tools/mpclib.
+ *     process_vm_readv reads are proven daily by tools/live-library.
  *
  *        local getLevels = package.loadlib(so, "oxie16_getLevels")
  *        local pl, pr, rl, rr, blocks = getLevels(0, 0, 0, 0, 0)  -- 5 int slots
@@ -233,7 +233,7 @@ static void on_writei(Slot *s, void *arg, int fd)
     }
 }
 
-/* ---- Lua bridge (tools/mpclib pattern) -------------------- */
+/* ---- Lua bridge (tools/live-library pattern) -------------------- */
 /* Safe reads via process_vm_readv, like the proven bridge: a bad pointer
  * fails the syscall instead of crashing. Writes happen only into this
  * call's own, already-validated argument slots. */
@@ -256,7 +256,7 @@ static int peek(void *dst, const void *src, unsigned long n)
 #endif
 
 /* Lua 5.4 layout (lstate.h, lobject.h), only the leading fields; the same
- * mirror tools/mpclib asserts and the device verified. */
+ * mirror tools/live-library asserts and the device verified. */
 struct lx_state {
     void *next;
     unsigned char tt, marked, status, allowhook;
@@ -297,7 +297,7 @@ _Static_assert(__builtin_offsetof(struct lx_state, ci) == 32, "lua_State.ci");
  *    tag byte and replace only the value union with lua_Integer bits
  *    (float quantities are scaled 1e6 by the callers).
  * Validation stays the production-proven readv chain from
- * tools/mpclib arg(); every bail-out logs its stage (marker-gated),
+ * tools/live-library arg(); every bail-out logs its stage (marker-gated),
  * and the first successful call logs the real argument tags for the docs. */
 static int out_nums(const void *L, int nargs, const int64_t *vals)
 {

@@ -5,5 +5,5 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 D=${1:?usage: pack-editor.sh <folder>}
 rm -rf "$D/e16layout"; mkdir -p "$D/e16layout"
-cp editor/addin.manifest editor/web/* tools/mpcweb/page/* "$D/e16layout/"
+cp editor/addin.manifest editor/web/* tools/live-web-server/page/* "$D/e16layout/"
 sed -i 's/\r$//' "$D"/e16layout/*

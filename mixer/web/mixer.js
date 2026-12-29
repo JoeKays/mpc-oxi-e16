@@ -554,7 +554,7 @@
     view = v; since = performance.now(); selected = null; Clips.reset();
     for (const x of Object.keys(VIEWS)) $('mixer').classList.toggle('v-' + x, x === v);
     for (const b of $('mx-view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', String(b.dataset.view === v)); }
-    document.title = 'Live Mixer' + (v === 'mixer' ? '' : ': ' + VIEWS[v]);
+    document.title = 'Live Web Mixer' + (v === 'mixer' ? '' : ': ' + VIEWS[v]);
     split(high);
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
     if (open) ask();

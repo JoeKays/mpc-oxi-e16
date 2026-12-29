@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Look things up in the MPC program (arm64 ELF, stripped). Used for docs/HOST_INTERNALS.md.
 
-    python3 mpcre.py check                  does mpclib fit this firmware?
+    python3 mpcre.py check                  does the Live Library fit this firmware?
     python3 mpcre.py strings REGEX          strings and the code that uses them
     python3 mpcre.py class 12AudioProgram   vtables of a class (mangled name) and their functions
     python3 mpcre.py callers 0x2c7a804      calls and jumps to an address
@@ -21,7 +21,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("MPC_BIN") or os.path.join(ROOT, "MPC-from-image")
-HEADERS = [os.path.join(ROOT, "tools", "mpclib", "src", n) for n in ("mpc_memory.h", "mpclib.h")]
+HEADERS = [os.path.join(ROOT, "tools", "live-library", "src", n) for n in ("mpc_memory.h", "live-library.h")]
 
 
 class Elf:
@@ -127,7 +127,7 @@ def disassemble(e, va, size):
 
 
 def check(e):
-    """the same tests mpclib makes before it calls Program::setParameter, and the classes it looks for"""
+    """the same tests the Live Library makes before it calls Program::setParameter, and the classes it looks for"""
     src = ""
     for path in HEADERS:
         with open(path, encoding="utf-8") as f:

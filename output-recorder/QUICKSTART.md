@@ -1,7 +1,7 @@
 # Live Output Recorder
 
 Records the outputs of the MPC, one FLAC file for every stereo pair that plays, into `MPC Documents/Recordings`. Start and stop it with
-**Shift + Rec to Arrange**, or with `Outputs` in the Live Mixer or on an OXI E16. It also delivers the levels of the outputs to both. Everything ships prebuilt.
+**Shift + Rec to Arrange**, or with `Outputs` in the Live Web Mixer or on an OXI E16. It also delivers the levels of the outputs to both. Everything ships prebuilt.
 Up to v1.9.3 it was called OXIE16 Meter: run `sh /data/mpc-addins/oxie16-meter/uninstall.sh` first if you install by hand.
 
 You need: an MPC Live III (MPC OS 3.10.x) with Developer Mode enabled

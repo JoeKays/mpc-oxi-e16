@@ -1,9 +1,9 @@
--- mpcweb.lua: a web page for a controller script. Copy the closure into yours, as with mpclib.lua, which it needs.
--- The server (mpcweb.c) is a program of its own, installed once for all scripts. README.md has the whole way.
---   local web = mpcweb(mpclib, "myapp")     -- myapp = the add-in folder with web.conf and the page
+-- live-web-server.lua: a web page for a controller script. Copy the closure into yours, as with live-library.lua, which it needs.
+-- The server (live-web-server.c) is a program of its own, installed once for all scripts. README.md has the whole way.
+--   local web = webserver(livelib, "myapp")     -- myapp = the add-in folder with web.conf and the page
 return (function()
   return function(lib, id)
-    local W = { PROGRAMS = { "/data/mpc-addins/mpcweb/mpcweb", "/data/mpc-addins/oxie16/mpcweb" }, DIR = "/dev/shm/mpcweb/" .. id }
+    local W = { PROGRAMS = { "/data/mpc-addins/live-web-server/live-web-server" }, DIR = "/dev/shm/live-web-server/" .. id }
     -- Starts the server, or finds it running. -> true or false, a text for the log. Not in OnLoad: the MPC waits a moment for it.
     function W.start()
       for _, p in ipairs(W.PROGRAMS) do

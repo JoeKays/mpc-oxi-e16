@@ -1,4 +1,4 @@
-// link.js -- the connection to the MPC: tools/mpcweb sends the picture that mixer/WebMixer.lua makes, docs/PROTOCOL.md "Mixer" describes it.
+// link.js -- the connection to the MPC: tools/live-web-server sends the picture that mixer/WebMixer.lua makes, docs/PROTOCOL.md "Mixer" describes it.
 (function () {
   'use strict';
   const SILENT = 4000, KINDS = { xtd: 'Drum', xty: 'Keygroup', xtp: 'Plugin', xtm: 'MIDI', xtc: 'CV', xta: 'Audio' };   // KINDS in shared/newtrack.lua

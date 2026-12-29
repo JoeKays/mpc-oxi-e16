@@ -8,7 +8,8 @@
 #   pkg/WebMixer.lua + .ini, webmixer/     mixer and clips: signed script and page
 #   pkg/sidekick/                         Sidekick panel add-in
 #   pkg/output-recorder/                         Live Output Recorder
-#   pkg/oxie16/                           library and web server (scripts/pack-addin.sh)
+#   pkg/live-library/, live-web-server/   library and web server (scripts/pack-addin.sh)
+#   pkg/oxie16/                           the old address of the editor
 #   pkg/e16layout/                        layout editor (scripts/pack-editor.sh)
 #   pkg/track-recorder/                     Live Track Recorder VST2 insert plugin
 #   pkg/addin-restore-patch.sh            reboot persistence patch
@@ -54,8 +55,8 @@ need output-recorder/build-aarch64/live-output-recorder.so
 need output-recorder/install.sh
 
 # --- library and web server
-need build/web/mpcweb.arm64              # sh tools/mpcweb/build.sh arm64
-need tools/mpclib/build/mpclib.so        # python tools/mpclib/build.py
+need tools/live-web-server/build/arm64/live-web-server      # sh tools/live-web-server/build.sh arm64
+need tools/live-library/build/live-library.so             # python tools/live-library/build.py
 
 # --- VST2 meter insert
 VSTDIR="track-recorder/build/JoeKays - VST - Track Rec"
@@ -92,7 +93,7 @@ cp output-recorder/build-aarch64/live-output-recorder.so \
    "$PKG/output-recorder/"
 
 # 4. library and web server, layout editor
-bash scripts/pack-addin.sh "$PKG/oxie16"
+bash scripts/pack-addin.sh "$PKG"
 bash scripts/pack-editor.sh "$PKG"
 
 # 5. VST2 meter insert plugin
@@ -111,6 +112,6 @@ echo "pack-launcher: pkg/ assembled at $PKG"
 echo "  controller pair:  $(sha256sum "$PKG/OXIE16.lua" | cut -c1-16)…"
 echo "  sidekick:         $(sha256sum "$PKG/sidekick/panel.so" | cut -c1-16)…"
 echo "  metering:         $(sha256sum "$PKG/output-recorder/live-output-recorder.so" | cut -c1-16)…"
-echo "  mpclib, mpcweb:   $(sha256sum "$PKG/oxie16/mpclib.so" | cut -c1-16) $(sha256sum "$PKG/oxie16/mpcweb" | cut -c1-16)"
+echo "  library, server:  $(sha256sum "$PKG/live-library/live-library.so" | cut -c1-16) $(sha256sum "$PKG/live-web-server/live-web-server" | cut -c1-16)"
 echo "  track-recorder:     $(sha256sum "$PKG/track-recorder/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so" | cut -c1-16)…"
 echo "  addin-restore:    present"

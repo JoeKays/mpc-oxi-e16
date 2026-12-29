@@ -1,6 +1,6 @@
 // mpc_memory.h - reading the memory of the MPC software from inside it, and finding its objects by their class.
 // Everything foreign is read through vstPeek, a wrong address gives nothing instead of a crash. Linux only.
-// Used by mpclib (this folder) and by the Live Track Recorder plugin (../../../track-recorder). One copy per library: build with hidden visibility.
+// Used by the Live Library (this folder) and by the Live Track Recorder plugin (../../../track-recorder). One copy per library: build with hidden visibility.
 #ifndef MPC_MEMORY_H
 #define MPC_MEMORY_H
 
@@ -24,7 +24,7 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 
-namespace mpclib {
+namespace livelib {
 
 // ---- safe access to host memory ----------------------------------------------------------------------
 constexpr uint64_t kNameOff = 0x58, kTrackX = 0x178, kXOwner = 0xa0, kTrackProgram = 0x3f0;
@@ -281,11 +281,12 @@ inline void pin()
 // Every library with a scan of its own takes this in its worker thread. One at a time: a scan would find the other's copies of objects.
 struct ScanLock
 {
+    // The name stays: the Live Track Recorder 0.3 has it too, and only one of them may scan at a time.
     int fd = open("/dev/shm/mpclib.scan", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     ScanLock() { if (fd >= 0) flock(fd, LOCK_EX); }
     ~ScanLock() { if (fd >= 0) close(fd); }
     ScanLock(const ScanLock&) = delete;
 };
 
-}   // namespace mpclib
+}   // namespace livelib
 #endif

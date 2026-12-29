@@ -380,7 +380,7 @@ end)
 H.test("the E16 shows the level of a track without the meter insert", function()
   local asked = 0
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, page, b) if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if sym == "live_library_call" then return function(cmd, page, b) if cmd == 0 then return 1, 3, 0, 0, 0 end
       if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
       if cmd == 11 then
         local a, c = 2166136261, 5381

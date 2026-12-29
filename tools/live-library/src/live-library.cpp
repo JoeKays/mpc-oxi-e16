@@ -1,7 +1,7 @@
-// mpclib.cpp - the library itself: two functions for package.loadlib of a controller script, see mpclib.h and mpc_files.h.
+// live-library.cpp - the library itself: two functions for package.loadlib of a controller script, see live-library.h and mpc_files.h.
 // The MPC does not export the Lua API, so the arguments are read from the frame of the call and the results written back over them.
 // Lua 5.4 on 64 bit, proven on the MPC Live III. Anything else is refused: no results.
-#include "mpclib.h"
+#include "live-library.h"
 
 static_assert(sizeof(void*) == 8, "64 bit only");
 
@@ -72,7 +72,7 @@ static bool lxReadInt(unsigned char* func, int index, int64_t* out)
 
 }   // namespace
 
-extern "C" __attribute__((visibility("default"))) int mpclib_call(void* L)
+extern "C" __attribute__((visibility("default"))) int live_library_call(void* L)
 {
     constexpr int kN = 5;                       // results replace the argument slots
     unsigned char* func = lxFrame(L, kN);
@@ -83,40 +83,40 @@ extern "C" __attribute__((visibility("default"))) int mpclib_call(void* L)
     {
         int64_t a = 0, b = 0, c = 0;
         if (!lxReadInt(func, 2, &a) || !lxReadInt(func, 3, &b) || !lxReadInt(func, 4, &c)) return 0;
-        if (cmd == 24) mpclib::clip(page, a, vals);
-        else if (cmd == 30) mpclib::readLearn(page, vals);
-        else if (cmd == 31) mpclib::readAssignment(page, a, vals);
-        else if (cmd == 32) mpclib::changeLearn(page, a, b, c, vals);
-        else if (cmd < 27) mpclib::row((int)cmd, page, vals);
-        else if (cmd == 27) mpclib::arrangement(vals);
-        else if (cmd == 29) { const int64_t pages[4] = { page, a, b, c }; mpclib::meters(pages, vals); }
-        else mpclib::change(page, a, b, c, vals);
+        if (cmd == 24) livelib::clip(page, a, vals);
+        else if (cmd == 30) livelib::readLearn(page, vals);
+        else if (cmd == 31) livelib::readAssignment(page, a, vals);
+        else if (cmd == 32) livelib::changeLearn(page, a, b, c, vals);
+        else if (cmd < 27) livelib::row((int)cmd, page, vals);
+        else if (cmd == 27) livelib::arrangement(vals);
+        else if (cmd == 29) { const int64_t pages[4] = { page, a, b, c }; livelib::meters(pages, vals); }
+        else livelib::change(page, a, b, c, vals);
     }
     else if (cmd > 21)
     {
         int64_t slot = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &slot) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        if (cmd == 23) mpclib::openEffect((int)page, slot, h1, h2, vals);
-        else mpclib::readInsert((int)page, slot, h1, h2, vals);
+        if (cmd == 23) livelib::openEffect((int)page, slot, h1, h2, vals);
+        else livelib::readInsert((int)page, slot, h1, h2, vals);
     }
-    else if (cmd == 21) mpclib::setQuantise(page, vals);
+    else if (cmd == 21) livelib::setQuantise(page, vals);
     else if (cmd > 18)
     {
         int64_t row = 0;
         if (!lxReadInt(func, 2, &row)) return 0;
-        mpclib::clips((int)cmd, page, row, vals);
+        livelib::clips((int)cmd, page, row, vals);
     }
-    else if (cmd > 16) mpclib::settings((int)cmd, vals);
-    else if (cmd == 16) mpclib::readSend((int)page, vals);
+    else if (cmd > 16) livelib::settings((int)cmd, vals);
+    else if (cmd == 16) livelib::readSend((int)page, vals);
     else if (cmd >= 12)
     {
         int64_t code = 0, h1 = 0, h2 = 0;
         if (!lxReadInt(func, 2, &code) || !lxReadInt(func, 3, &h1) || !lxReadInt(func, 4, &h2)) return 0;
-        if (cmd == 15) mpclib::writeSend((int)page, code, h1, h2, vals);
-        else mpclib::writeRoute((int)page, (int)cmd, code, h1, h2, vals);
+        if (cmd == 15) livelib::writeSend((int)page, code, h1, h2, vals);
+        else livelib::writeRoute((int)page, (int)cmd, code, h1, h2, vals);
     }
-    else if (cmd == 11) mpclib::readRoutes((int)page, vals);
-    else { vals[0] = 1; vals[1] = mpclib::kInterface; }
+    else if (cmd == 11) livelib::readRoutes((int)page, vals);
+    else { vals[0] = 1; vals[1] = livelib::kInterface; }
     func = lxFrame(L, kN);                      // what the MPC did may have run a script and moved the stack of Lua
     if (func == nullptr) return 0;
     for (int i = 0; i < kN; ++i)

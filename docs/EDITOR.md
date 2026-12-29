@@ -1,4 +1,4 @@
-# The layout editor
+# Live Web E16, the layout editor
 
 Looking for the faders on a tablet? See [MIXER.md](MIXER.md).
 
@@ -17,8 +17,8 @@ a mapping the 16 default pages are in use. The E16 needs neither the editor nor 
 in a browser in the same network. Without the last part you get a list of all pages on the MPC. The address is in the network settings of the MPC and looks like `192.168.1.20`.
 The editor loads the mapping that is on the MPC, if there is one.
 
-By hand: copy `web/e16layout/` of the zip to `/data/mpc-addins/`. It also needs the [library](../tools/mpclib/README.md) and the
-[web server](../tools/mpcweb/README.md), and a script that starts the server: `OXIE16.lua` does while an E16 is connected, the
+By hand: copy `web/e16layout/` of the zip to `/data/mpc-addins/`. It also needs the [library](../tools/live-library/README.md) and the
+[web server](../tools/live-web-server/README.md), which starts with the MPC. If it does not run, a script starts it: `OXIE16.lua` does while an E16 is connected, the
 [mixer](MIXER.md) always.
 
 **Without the MPC.** Unpack the release zip and open `editor/index.html`. `Save for MPC` gives you a `mapping.json`. Copy
@@ -40,7 +40,7 @@ This is about the whole web page: editor, mixer, clips and log. The E16 itself w
 
 **Close it,** for example for a gig. You need a root shell on the MPC:
 
-1. In `/data/mpc-addins/oxie16/mpcweb.conf` change `bind=0.0.0.0` to `bind=127.0.0.1`.
+1. In `/data/mpc-addins/live-web-server/live-web-server.conf` change `bind=0.0.0.0` to `bind=127.0.0.1`.
 2. Save your project and restart the MPC. Now nobody in the network can open the page, you neither.
 
 `bind=0.0.0.0` and a restart open it again. An update keeps the setting.
@@ -53,10 +53,10 @@ the pages of all add-ins. It is optional and not part of our package.
    gateway, not in ours.
 3. Open `https://<address of the MPC>/e16layout/`. The browser warns about the certificate the first time, because the MPC made it itself. The gateway
    explains how to install it on your devices.
-4. Works? Then close our own address as above, with `bind=127.0.0.1` in `mpcweb.conf`. **Without this step the page stays open without the password
+4. Works? Then close our own address as above, with `bind=127.0.0.1` in `live-web-server.conf`. **Without this step the page stays open without the password
    too.**
 
-You cannot get in any more? Set `bind=0.0.0.0` in `mpcweb.conf` and restart the MPC, then the page is at `http://<address of the MPC>:8616` again.
+You cannot get in any more? Set `bind=0.0.0.0` in `live-web-server.conf` and restart the MPC, then the page is at `http://<address of the MPC>:8616` again.
 
 ## Your first own page
 
@@ -108,7 +108,7 @@ This works without the editor, on Q-Link encoders of Project 1, Project 2 and Tr
 2. Move a control on the MPC.
 3. Let go. The Q-Link now moves that control, what was on it before is replaced.
 
-It needs the [library](../tools/mpclib/README.md) on the MPC, which the installer puts there.
+It needs the [library](../tools/live-library/README.md) on the MPC, which the installer puts there.
 
 ## If something does not work
 

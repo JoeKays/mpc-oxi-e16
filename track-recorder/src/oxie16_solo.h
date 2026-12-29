@@ -1,6 +1,6 @@
 // oxie16_solo.h - "Record Tracks" without a script: the insert works on its own.
 //
-// With the Live Mixer or OXIE16 on the MPC their script reads the registry all the time and starts the recorder when the switch is
+// With the Live Web Mixer or OXIE16 on the MPC their script reads the registry all the time and starts the recorder when the switch is
 // pressed (it knows the numbers of the tracks, and shows errors). If no script has done that for a while, a thread of our own does it.
 // It starts at once and looks for the names of the tracks afterwards: that walks through the memory of the MPC and takes a moment.
 // Until then stem::g_named keeps the files closed. Files are called after the track only, the number is not known here.

@@ -1,4 +1,4 @@
 ADDIN_ID=webmixer
-ADDIN_NAME="Live Mixer"
+ADDIN_NAME="Live Web Mixer"
 ADDIN_WEB_PORT=8616
 ADDIN_WEB_PATH=/webmixer/

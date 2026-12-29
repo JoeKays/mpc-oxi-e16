@@ -10,9 +10,9 @@ sum() { printf '%s %s\n' "$(sha256sum "$1" | cut -d' ' -f1)" "$2"; }
     sum "$P/OXIE16.lua" "/nvme/MPC Documents/Devices/OXIE16/OXIE16.lua"
     sum "$P/WebMixer.lua" "/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
     sum "$P/track-recorder/$V" "/nvme/VST2 Plugins/$V"
-    for f in "$P"/oxie16/* "$P"/e16layout/* "$P"/webmixer/*; do
+    for f in "$P"/live-library/* "$P"/live-web-server/* "$P"/e16layout/* "$P"/webmixer/*; do
         f=${f#"$P/"}
-        case "${f#*/}" in *.sh|*.manifest|mpc-plugin.json|mpcweb.conf|build.txt|LICENSE*) ;; *) sum "$P/$f" "/data/mpc-addins/$f" ;; esac
+        case "${f#*/}" in *.sh|*.manifest|mpc-plugin.json|live-web-server.conf|build.txt|LICENSE*) ;; *) sum "$P/$f" "/data/mpc-addins/$f" ;; esac
     done
     sum "$P/output-recorder/live-output-recorder.so" "/data/mpc-addins/live-output-recorder/live-output-recorder.so"
 } > "$P/build.txt"

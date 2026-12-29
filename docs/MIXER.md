@@ -1,10 +1,10 @@
-# The Live Mixer
+# The Live Web Mixer
 
 All channels of the MPC on a tablet, phone or computer: tracks, submixes, returns and outputs. Open
 
     http://<address of the MPC>:8616/webmixer/
 
-in a browser in the same network, or press `Mixer` in the editor. The Live Mixer is a script and a page of its own, with mixer and clips. It needs no
+in a browser in the same network, or press `Mixer` in the editor. The Live Web Mixer is a script and a page of its own, with mixer and clips. It needs no
 E16. If you have one, both work side by side and show the same. `Editor` on top leads back to the editor.
 
 The clips have a page of their own, alone or together with the mixer: [CLIPS.md](CLIPS.md)
@@ -26,7 +26,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Output:** the list under the fader shows where the audio goes and changes it: `Sub 1`, `Out 1/2` and
   so on, after the pairs the single outputs like `Out 1`. `<none>` are those your MPC does not have.
   Right after a start it can take some seconds until the outputs are in the list.
-  `-` and `+` step through it. It needs the [library](../tools/mpclib/README.md), which the installer brings along. MPC scripts have no
+  `-` and `+` step through it. It needs the [library](../tools/live-library/README.md), which the installer brings along. MPC scripts have no
   function for this, so the library uses the one behind the screen of the MPC. If a firmware is different, the line only
   shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
 - **Insert effects** are next to the meter, slot 1 on top. As on the MPC, a tap selects the track and opens that
@@ -65,7 +65,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 | --- | --- | --- |
 | `WebMixer.lua`, `WebMixer.ini`, in `mixer/` in the zip | `MPC Documents/Devices/WebMixer/` | nothing works. The MPC loads the script at every start |
 | the page, `web/webmixer/` in the zip | `/data/mpc-addins/webmixer/` | the address does not open |
-| [library](../tools/mpclib/README.md) and [web server](../tools/mpcweb/README.md) | `/data/mpc-addins/oxie16/` | the address does not open |
+| [Live Library](../tools/live-library/README.md) and [Live Web Server](../tools/live-web-server/README.md) | `/data/mpc-addins/live-library/`, `live-web-server/` | the address does not open |
 | Live Output Recorder | `/data/mpc-addins/live-output-recorder/` | no `Outputs` button, no meters of the outputs |
 | Live Track Recorder, the insert `Track Rec` | `/nvme/VST2 Plugins/` | no `Tracks` button |
 

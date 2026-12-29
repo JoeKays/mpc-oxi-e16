@@ -4,7 +4,7 @@ How the mixer reads and sets the audio output of every channel, the audio input 
 Lua API of the MPC has no function for any of them. This page has the results, the way there with its wrong turns, and what to do after a
 firmware update.
 
-- Code: [`tools/mpclib`](../tools/mpclib/README.md), the library for scripts. "The library" below is `src/mpclib.h` in there, a cmd is
+- Code: [`tools/live-library`](../tools/live-library/README.md), the library for scripts. "The library" below is `src/live-library.h` in there, a cmd is
   one of its commands. The Live Track Recorder plugin has only the search for its own track left (`track-recorder/src/oxie16_trackmap.h`),
   `X.outs` and `X.output` in `mixer/WebMixer.lua`, `output` and `input` in `mixer/web/mixer.js`
 - Tool: [`tools/re/mpcre.py`](../tools/re/mpcre.py), looks things up in the MPC program
@@ -181,7 +181,7 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 
 ## Commands of the library
 
-`mpclib_call(cmd, page, a, hash1, hash2)` returns five integers. `mpclib.lua` has a function for each of them, use those. The hashes are FNV-1a and DJB2 of the track name.
+`live_library_call(cmd, page, a, hash1, hash2)` returns five integers. `live-library.lua` has a function for each of them, use those. The hashes are FNV-1a and DJB2 of the track name.
 
 | Cmd | Page | Returns |
 |---|---|---|
@@ -194,7 +194,7 @@ what is read for about 1.5 seconds and reports a value the MPC did not take.
 | 14 | row | sets the monitor of an audio track to `a`: status |
 | 15 | row | Send To: `a` = 0 none, or the row of the target + 1, with its hash1 from bit 16 up: status |
 | 16 | row | rows, 0 unknown / 1 none / 2 a track, its hash1, its hash2, valid |
-| 29 | row | the meters of up to four rows, all five values are described in `mpclib.h` |
+| 29 | row | the meters of up to four rows, all five values are described in `live-library.h` |
 | 30 | Q-Link or -1 | the Q-Link mode, LEARN with its boxes, how many assignments the Q-Link has |
 | 31 | Q-Link, n | one assignment: parameter, type, track |
 | 32 | what, value, n, parameter | set the Q-Link mode, LEARN or one of its boxes, remove an assignment |
@@ -442,7 +442,7 @@ The program belongs to its maker and is never committed (see `CONTRIBUTING.md`).
 8. Compare a submix, an output pair, a single output, an input pair, a single input, an audio monitor and
    a Send To with the screen of the MPC, then set each of them and listen.
 
-The tests use stand-ins with the same class names and offsets: `tools/mpclib/tests/test_mpclib.cpp`.
+The tests use stand-ins with the same class names and offsets: `tools/live-library/tests/test_live_library.cpp`.
 
 ## Not done
 

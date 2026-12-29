@@ -1,67 +1,67 @@
-// mpclib.h - what the script API of the MPC does not offer: outputs and inputs, insert effects, meters, the clip matrix with its
+// live-library.h - what the script API of the MPC does not offer: outputs and inputs, insert effects, meters, the clip matrix with its
 // rows and settings, the Q-Link mode and LEARN. It follows the objects of the MPC software by their class and calls its own functions,
 // each only after its code was compared. What does not match reports "not in this firmware". How it was found, and how to check a new
 // MPC OS: docs/HOST_INTERNALS.md, tools/re/mpcre.py. Seen in 3.10.0.49, 3.10.1.12 and 3.11.0.12, tested on an MPC Live III.
-// A script does not call this directly but through mpclib.lua, which has a function for each of these commands.
+// A script does not call this directly but through live-library.lua, which has a function for each of these commands.
 //
-// Lua: mpclib_call(0, 0, 0, 0, 0) -> (1, version of this interface, 0, 0, 0)
-// Lua: mpclib_call(11, page, 0, 0, 0) -> (rows, output, nameHash1, nameHash2, valid)
+// Lua: live_library_call(0, 0, 0, 0, 0) -> (1, version of this interface, 0, 0, 0)
+// Lua: live_library_call(11, page, 0, 0, 0) -> (rows, output, nameHash1, nameHash2, valid)
 //   The audio output of every track, read-only, for tracks without a meter too. page -1 starts a scan and
 //   reports rows = -1 until it is finished. The other pages read the memory of that moment, so a new output
 //   shows without a scan; valid = 0: the track is gone, scan again; 2: nothing is at this place, that is fine.
 //   A track keeps its page in every later scan, so scripts that use this side by side do not disturb each other.
 //   Program +0x610: int destination (1 submix, 2 outputs), int number, uint64 channels (1 left, 2 right).
-// Lua: mpclib_call(12, page, output, nameHash1, nameHash2) -> (status, 0, 0, 0, 0)
+// Lua: live_library_call(12, page, output, nameHash1, nameHash2) -> (status, 0, 0, 0, 0)
 //   Sets the output of the track of that page (output 1-24, 101-132 as in cmd 11) with the function of the MPC that its own screen uses.
 //   The audio thread does it a moment later, cmd 11 shows it then. page -1 only asks whether that is possible.
 //   status 1 sent / possible, 0 the function looks different in this firmware, -1 not the main thread, -2 another track.
-// Lua: mpclib_call(13, page, input, nameHash1, nameHash2): the same for the input of an audio track
+// Lua: live_library_call(13, page, input, nameHash1, nameHash2): the same for the input of an audio track
 //   Input: first the stereo pairs, then the single channels; hardware inputs first, then USB. cmd 12 with page -1 also
 //   returns the number of hardware and USB input channels (0 = unknown, then inputs cannot be set) and of the output pairs
 //   (0 = unknown, then single outputs cannot be set). cmd 11 returns the
 //   input in bits 16-23 of the output, plus 1; 0 = no audio track.
-// Lua: mpclib_call(14, page, monitor, nameHash1, nameHash2): the same for the monitor of an audio track, 0 off, 1 in,
+// Lua: live_library_call(14, page, monitor, nameHash1, nameHash2): the same for the monitor of an audio track, 0 off, 1 in,
 //   2 auto, 3 merge. cmd 11 returns it in bits 24 and up, plus 1; 0 = no audio track, or it cannot be set.
 //   output: 1-8 submix, 9-24 output pair 1/2 .. 31/32, 101-132 one output, 0 none of these
-// Lua: mpclib_call(16, page, 0, 0, 0) -> (rows, state, nameHash1, nameHash2, valid): "Send To", the track this one sends
+// Lua: live_library_call(16, page, 0, 0, 0) -> (rows, state, nameHash1, nameHash2, valid): "Send To", the track this one sends
 //   its MIDI to. state 0 = unknown, or a track that cannot send; 1 = none; 2 = the track with that name
-// Lua: mpclib_call(15, page, target, nameHash1, nameHash2) -> (status, 0, 0, 0, 0): sets it. target 0 = none, else the
+// Lua: live_library_call(15, page, target, nameHash1, nameHash2) -> (status, 0, 0, 0, 0): sets it. target 0 = none, else the
 //   page of that track + 1, with its nameHash1 from bit 16 up. status as above, -3 = it would send to itself in the end
-// Lua: mpclib_call(17, 0, 0, 0, 0) -> (status, settings, bars, metronome mode, 0): settings of the MPC no script function can read.
+// Lua: live_library_call(17, 0, 0, 0, 0) -> (status, settings, bars, metronome mode, 0): settings of the MPC no script function can read.
 //   settings: fixed length recording, record launch << 4, clip record to << 8, record arm << 12, a tap selects << 16,
 //   arrangement in the matrix << 20. status 1 = found (by the scan of cmd 11), 0 = not; then the second value says why
 //   (1 no engine, 2 a value out of range, 3 the function that saves looks different) and the third how many engines there were
-// Lua: mpclib_call(19, column, row, 0, 0) -> (status, s0, s1, s2, s3): the states of 16 columns (4 bits each) in 4 rows of the
+// Lua: live_library_call(19, column, row, 0, 0) -> (status, s0, s1, s2, s3): the states of 16 columns (4 bits each) in 4 rows of the
 //   clip matrix, with the numbers of the MPC (docs/PROTOCOL.md). status 1 = there, 0 = not
-// Lua: mpclib_call(20, column, row, 0, 0) -> (status, r, p0, p1, p2): r = the states of 16 rows; p = where the clip that
+// Lua: live_library_call(20, column, row, 0, 0) -> (status, r, p0, p1, p2): r = the states of 16 rows; p = where the clip that
 //   plays is, 8 columns in each, 8 bits per column: 0-250 of its length, 255 = nothing plays there
-// Lua: mpclib_call(18, 0, 0, 0, 0) -> (status, 0, 0, 0, 0): the MPC writes all its settings into its store. Do this before
+// Lua: live_library_call(18, 0, 0, 0, 0) -> (status, 0, 0, 0, 0): the MPC writes all its settings into its store. Do this before
 //   engine.SetUserSetting: that loads ALL settings from the store again, and what was changed since would be lost.
-// Lua: mpclib_call(22, page, slot, nameHash1, nameHash2) -> (state, n0, n1, n2, n3): insert effect `slot` (0 = first) of the
+// Lua: live_library_call(22, page, slot, nameHash1, nameHash2) -> (state, n0, n1, n2, n3): insert effect `slot` (0 = first) of the
 //   track of that page, read-only. state: number of slots | on << 8 | filled << 9, 0 = not known or another track; n = its name,
 //   32 bytes with zeros at the end. An effect of an unknown class is filled and has no name.
-// Lua: mpclib_call(23, page, slot, nameHash1, nameHash2) -> (status, code, effects, mode, 0): the MPC opens the window of that
+// Lua: live_library_call(23, page, slot, nameHash1, nameHash2) -> (status, code, effects, mode, 0): the MPC opens the window of that
 //   effect. status 1 done, 0 not in this firmware (then the next three say what was found), -1 not the main thread, -2 another track
 //   or an empty slot. page -1 only asks
-// Lua: mpclib_call(24, column, row, 0, 0), (25, row, 0, 0, 0), (26, row, 0, 0, 0), (27, 0, 0, 0, 0): a clip, a row, its name and the
-//   arrangement; mpclib_call(28, what, column | row << 16, value, extra) -> (status, 0, 0, 0, 0): sets something there. See clip(),
+// Lua: live_library_call(24, column, row, 0, 0), (25, row, 0, 0, 0), (26, row, 0, 0, 0), (27, 0, 0, 0, 0): a clip, a row, its name and the
+//   arrangement; live_library_call(28, what, column | row << 16, value, extra) -> (status, 0, 0, 0, 0): sets something there. See clip(),
 //   row(), arrangement() and change() below
-// Lua: mpclib_call(29, page, page2, page3, page4) -> (status, m1, m2, m3, m4): the meters of up to four tracks, page -1 = none.
+// Lua: live_library_call(29, page, page2, page3, page4) -> (status, m1, m2, m3, m4): the meters of up to four tracks, page -1 = none.
 //   m = left | right << 20, after the fader, 1.0 = 100000 | velocity of the notes 0-127 << 40 | 1 << 48 if there is audio | 1 << 49
 //   if there are notes. 0 = not known. A page with bit 16 set is only read. status 1 = fine, -1 not the main thread
-// Lua: mpclib_call(30, Q-Link 0-15 or -1, 0, 0, 0) -> (status, mode | LEARN on << 8 | Add << 9 | Range << 10 | behaviour << 12, assignments)
+// Lua: live_library_call(30, Q-Link 0-15 or -1, 0, 0, 0) -> (status, mode | LEARN on << 8 | Add << 9 | Range << 10 | behaviour << 12, assignments)
 //   mode 0-14: Screen, Project 1, Project 2, Track, PadScene, PadParameter, Track FX, MIDI, Volume, Pan, Send 1-4, Step Sequencer.
 //   behaviour 0 none, 1 Toggle, 2 Trigger. assignments -1 = the mode has none. status 1 = fine, 0 not in this firmware (second value: 1 no
 //   engine, 2 functions, 3 objects), -1 not the main thread, -2 still looking, ask again
-// Lua: mpclib_call(31, Q-Link, n, 0, 0) -> (status, parameter, type, track): one assignment, -3 = no such
-// Lua: mpclib_call(32, what, value, n, parameter) -> status: 0 mode, 1 LEARN, 2 Add, 3 Range, 4 behaviour, 5 remove assignment n of
+// Lua: live_library_call(31, Q-Link, n, 0, 0) -> (status, parameter, type, track): one assignment, -3 = no such
+// Lua: live_library_call(32, what, value, n, parameter) -> status: 0 mode, 1 LEARN, 2 Add, 3 Range, 4 behaviour, 5 remove assignment n of
 //   Q-Link `value`, only if it has this parameter
-#ifndef MPCLIB_H
-#define MPCLIB_H
+#ifndef LIVE_LIBRARY_H
+#define LIVE_LIBRARY_H
 
 #include "mpc_memory.h"
 
-namespace mpclib {
+namespace livelib {
 
 constexpr int64_t kInterface = 3;                       // goes up with every new command. What is there never changes its meaning
 
@@ -1622,5 +1622,5 @@ inline void change(int64_t what, int64_t where, int64_t value, int64_t extra, in
     vals[0] = 1;
 }
 
-}   // namespace mpclib
+}   // namespace livelib
 #endif

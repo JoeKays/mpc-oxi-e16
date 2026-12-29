@@ -1,14 +1,14 @@
-// mpcweb.c -- a small web server on the MPC for the pages of controller scripts and add-ins.
+// live-web-server.c -- a small web server on the MPC for the pages of controller scripts and add-ins.
 //
-// A program of its own, not a library in the MPC app: whatever happens here, the project keeps running. A script starts it
-// with mpcweb.lua. It lives in the control group of the MPC service, so it ends with it; a second copy finds the port taken and
+// A program of its own, not a library in the MPC app: whatever happens here, the project keeps running. The MPC starts
+// it (starter.c), or a script does with live-web-server.lua. It lives in the control group of the MPC service, so it ends with it; a second copy finds the port taken and
 // leaves, so every script that needs it just starts it.
 //
 // An add-in folder with a web.conf (/data/mpc-addins/<id>/web.conf) is an app here, its page is /<id>/. README.md next to this
-// file describes web.conf, the way to the script and back, and mpcweb.lua.
+// file describes web.conf, the way to the script and back, and live-web-server.lua.
 //
 //   GET /                      the page of the only app, or a list
-//   GET /api/info              {"app":"mpcweb","api":1,"apps":[{"id":"...","name":"..."}]}
+//   GET /api/info              {"app":"live-web-server","api":1,"apps":[{"id":"...","name":"..."}]}
 //   GET /api/ports             the MIDI ports of the connected devices, by the number the MPC uses for them
 //   GET /<id>/<file>           .html, .js, .css, pictures and fonts from the folder of the app; index.html without a name
 //   GET /<id>/api/info         {"app":"<id>","api":1}
@@ -16,24 +16,24 @@
 //   GET /<id>/api/live         the last picture the script sent, once
 //   GET /<id>/api/events       the same as a stream (server-sent events), up to 25 a second
 //   POST /<id>/api/do          lines for the script, see "hands"
-//   GET, PUT /<id>/api/file/<name>  a file named in web.conf; its ETag is "<size>:<FNV-1a>", what mpclib.lua calls the signature.
+//   GET, PUT /<id>/api/file/<name>  a file named in web.conf; its ETag is "<size>:<FNV-1a>", what live-library.lua calls the signature.
 //                              PUT keeps the one before as .bak. If-Match: only if nobody else changed it, If-None-Match: * only if
 //                              there is none; otherwise 412
 //   GET /<id>/api/dir/<name>   names of files, as web.conf says: ["a.xtd",...]
 //   GET /<id>/api/log          what is installed (compared with build.txt of the app) and its messages in the journal
 //
-// The picture is /dev/shm/mpcweb/<id>/live.json, written by the script while <...>/watch exists; that file is there exactly
+// The picture is /dev/shm/live-web-server/<id>/live.json, written by the script while <...>/watch exists; that file is there exactly
 // while somebody looks at the stream.
 //
 // Web pages may use the API only if this server sent them or if they come from the reader's own computer (http://localhost).
 //
 // or through MPC Gateway (a password and HTTPS in front of the add-ins) from its own address.
 //
-// mpcweb.conf next to the program: bind=0.0.0.0 (everybody in the network) or bind=127.0.0.1 (only the MPC itself).
+// live-web-server.conf next to the program: bind=0.0.0.0 (everybody in the network) or bind=127.0.0.1 (only the MPC itself).
 //
-//   mpcweb [-p port] [-b address] [-d dir] [-a folder] [-s file] [-f]
-//     -b  instead of mpcweb.conf
-//     -d  the folder of the pictures, /dev/shm/mpcweb
+//   live-web-server [-p port] [-b address] [-d dir] [-a folder] [-s file] [-f]
+//     -b  instead of live-web-server.conf
+//     -d  the folder of the pictures, /dev/shm/live-web-server
 //     -a  the folder of the add-ins, /data/mpc-addins
 //     -s  the list of MIDI ports (tests)
 //     -f  stay in the foreground
@@ -60,7 +60,7 @@
 #define MAXC 24
 #define LIVEMAX 32768
 #define REQMAX 4096
-#define FILEMAX 65536           // what mpclib can read
+#define FILEMAX 65536           // what livelib can read
 #define MAXAPPS 16
 #define MAXQ 96                 // lines that wait for a script
 #define TAKE 12                 // lines it gets at once
@@ -98,7 +98,7 @@ struct client {
 	long long since;        // last sign of life, ms
 };
 static struct client C[MAXC];
-static const char *dir = "/dev/shm/mpcweb", *addins = "/data/mpc-addins";
+static const char *dir = "/dev/shm/live-web-server", *addins = "/data/mpc-addins";
 static char etag[48];           // goes out with the next reply
 
 static long long now(void) {
@@ -365,7 +365,7 @@ static void list(struct client *c, int html, int headonly) {
 	if (html && k == 1) { snprintf(t, sizeof t, "/%s/", a[0]->id); moved(c, t); return; }
 	int n = snprintf(b, sizeof b, "%s", html ? "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>MPC</title>"
 		"<style>body{font:18px system-ui;background:#16181d;color:#e8eaf0;max-width:32em;margin:3em auto;padding:0 1em}a{display:block;margin:.6em 0;padding:1em;"
-		"border-radius:8px;background:#252932;color:inherit;text-decoration:none}a:hover{background:#323845}</style><h1>On this MPC</h1>" : "{\"app\":\"mpcweb\",\"api\":1,\"apps\":[");
+		"border-radius:8px;background:#252932;color:inherit;text-decoration:none}a:hover{background:#323845}</style><h1>On this MPC</h1>" : "{\"app\":\"live-web-server\",\"api\":1,\"apps\":[");
 	if (html && !k) n += snprintf(b + n, sizeof b - (size_t)n, "<p>No app with a page is installed.");
 	for (int i = 0; i < k; i++) {
 		quote(t, sizeof t, a[i]->name, html);
@@ -418,7 +418,7 @@ static void store(struct client *c) {
 	snprintf(tmp, sizeof tmp, "%s.new", name);
 	snprintf(bak, sizeof bak, "%s.bak", name);
 	if ((n > 0 && (n != c->got || memcmp(old, c->body, (size_t)n)) && !writeall(bak, old, n)) || !writeall(tmp, c->body, c->got) || rename(tmp, name)) {
-		fprintf(stderr, "[mpcweb]: %s not written: %s\n", name, strerror(errno));
+		fprintf(stderr, "[live-web-server]: %s not written: %s\n", name, strerror(errno));
 		unlink(tmp);
 		etag[0] = 0;
 		fail(c, "507 Insufficient Storage");
@@ -626,7 +626,7 @@ static const char LOGSH[] =     // $1 folder of the app, $2 version of the MPC, 
 	"[ -n \"$7\" ] && for f in /media/*/'VST2 Plugins'/\"$7\"; do [ -d \"$f\" ] && echo \"SECOND COPY of the plugin: $f\"; done\n"
 	"echo \"now: $(date '+%b %d %H:%M:%S')\"\n"
 	"echo '--- log'\n"
-	"[ -n \"$5\" ] && journalctl -u acvs -b --no-pager 2>&1 | grep -aF -e \"$5\" -e '[mpcweb]' | sed \"s/ [^ ]* [^ ]*\\[\\([0-9]*\\)\\]: \\[$5\\]/ [\\1]/\" | grep -avE \"${6:-^$}\" | tail -n 500\n";
+	"[ -n \"$5\" ] && journalctl -u acvs -b --no-pager 2>&1 | grep -aF -e \"$5\" -e '[live-web-server]' | sed \"s/ [^ ]* [^ ]*\\[\\([0-9]*\\)\\]: \\[$5\\]/ [\\1]/\" | grep -avE \"${6:-^$}\" | tail -n 500\n";
 static void logs(struct client *c, int headonly) {
 	static long long last = -1000;
 	if (now() - last < 300) { fail(c, "503 Service Unavailable"); return; }
@@ -765,7 +765,7 @@ static void closefds(void) {    // the MPC app's audio and MIDI devices came alo
 	while (n) close(list[--n]);
 }
 
-// bind= in mpcweb.conf next to the program. Without the file the network may in; with a line nobody understands it stays out.
+// bind= in live-web-server.conf next to the program. Without the file the network may in; with a line nobody understands it stays out.
 static void address(char *out, size_t max) {
 	char name[512], l[200];
 	ssize_t n = readlink("/proc/self/exe", name, sizeof name - 12);
@@ -808,7 +808,7 @@ int main(int argc, char **argv) {
 
 	struct in_addr ip;
 	if (inet_pton(AF_INET, at, &ip) != 1) {
-		fprintf(stderr, "[mpcweb]: bind=%s is no address, only the MPC itself can open the pages\n", at);
+		fprintf(stderr, "[live-web-server]: bind=%s is no address, only the MPC itself can open the pages\n", at);
 		snprintf(at, sizeof at, "127.0.0.1");
 		inet_pton(AF_INET, at, &ip);
 	}
@@ -828,7 +828,7 @@ int main(int argc, char **argv) {
 	}
 	if (bad || listen(ls, 16)) {
 		int e = errno;
-		fprintf(stderr, "[mpcweb]: port %d: %s\n", port, strerror(e));
+		fprintf(stderr, "[live-web-server]: port %d: %s\n", port, strerror(e));
 		return e == EADDRINUSE ? 3 : 4;                       // 3 = one is already running
 	}
 	if (!fg) {
@@ -840,7 +840,7 @@ int main(int argc, char **argv) {
 		if (z >= 0) { dup2(z, 0); dup2(z, 1); if (z > 2) close(z); }
 	}
 	if (chdir("/")) {}
-	fprintf(stderr, "[mpcweb]: listening on port %d%s\n", port, ip.s_addr ? ", not for the whole network (bind in mpcweb.conf)" : "");
+	fprintf(stderr, "[live-web-server]: listening on port %d%s\n", port, ip.s_addr ? ", not for the whole network (bind in live-web-server.conf)" : "");
 	for (int i = 0; i < MAXC; i++) C[i].fd = -1;
 	mkdir(dir, 0755);
 	struct app *found[MAXAPPS];

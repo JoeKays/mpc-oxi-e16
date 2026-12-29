@@ -1,6 +1,6 @@
 -- shared/newtrack.lua -- a track as a template, for every script that wants it (tools/embed-libs.py copies the closure).
 -- The file of a track holds its output and its inserts, which no script function can set.
---   local new = newtrack{ lib = mpclib, log = f(text), tell = f(text), popup = f() -> true while a window is open on the MPC, done = f() }
+--   local new = newtrack{ lib = livelib, log = f(text), tell = f(text), popup = f() -> true while a window is open on the MPC, done = f() }
 --   new.save(tick)          the selected track becomes the template of its kind
 --   new.make(tick, "Drum")  a new track from it, see new.KINDS
 --   new.step(tick)          every tick; new.made ~= nil while one is being made

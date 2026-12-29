@@ -2,7 +2,7 @@
 #
 # host-test: x86_64 self-test, needs nothing but gcc (no Lua, no cross
 #            toolchain, no docker). Gate for any device install.
-# aarch64:   the .so for MPC Gen2, built like tools/mpclib: in the
+# aarch64:   the .so for MPC Gen2, built like tools/live-library: in the
 #            gcc:14-bookworm arm64 docker image, with -fno-stack-protector
 #            (the MPC processes must not need __stack_chk_* symbols).
 #            If this dies with "exec format error": the WSL kernel has no

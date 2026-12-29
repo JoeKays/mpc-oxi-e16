@@ -27,7 +27,7 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
   local routes, scans, waiting = {}, 0, 0                  -- { track name, output }
   local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end, O)
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, page, x, h1, h2) if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if sym == "live_library_call" then return function(cmd, page, x, h1, h2) if cmd == 0 then return 1, 3, 0, 0, 0 end
       if cmd >= 12 and cmd <= 14 then
         if page < 0 then return 1, 2, 24, 2, 0 end
         wrote = { page, x, h1, h2 }; if not deaf then routes[page + 1][cmd - 10] = x end
@@ -326,7 +326,7 @@ H.test("the clip matrix of the web page: slots, launching, rows, settings that s
   local now, disk, saves, plugin, states, quant = {}, {}, 0, true, nil, 5
   local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end, { app = "webmixer" })
   local function lib(_, sym)
-    if sym == "mpclib_call" then return function(cmd, c, r) if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if sym == "live_library_call" then return function(cmd, c, r) if cmd == 0 then return 1, 3, 0, 0, 0 end
       if cmd == 19 and states then
         local v = { 0, 0, 0, 0 }
         for i = 0, 3 do for k = 0, 15 do v[i + 1] = v[i + 1] | states.slot(c + k, r + i) << 4 * k end end
@@ -467,7 +467,7 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
   end
   local page = MM.page(function(t) pic = J.decode(t) end, function() local b = todo; todo = nil return b end, { app = "webmixer" })
   local function lib(_, sym)
-    if sym == "mpclib_call" then return vst end
+    if sym == "live_library_call" then return vst end
     return page(_, sym)
   end
   local w = pair({ ntracks = 24, lib = lib, default = true })

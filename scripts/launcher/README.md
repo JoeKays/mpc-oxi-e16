@@ -12,9 +12,9 @@ mode menu (page after the last mode page).
 | 1 | Signed controller pair `OXIE16.lua` + `OXIE16.ini` | `/nvme/MPC Documents/Devices/OXIE16/` |
 | 2 | Sidekick panel add-in (mode sync foundation); **skipped if Sidekick is already installed**, its files and settings stay untouched | `/data/mpc-addins/sidekick/` (LD_PRELOAD drop-in) |
 | 3 | Live Output Recorder (VU rings, dBFS, clip flash) | `/data/mpc-addins/live-output-recorder/` (LD_PRELOAD drop-in) |
-| 1 | Live Mixer: `WebMixer.lua` + `WebMixer.ini` | `/nvme/MPC Documents/Devices/WebMixer/` |
-| 4 | The library `mpclib.so` and the web server `mpcweb` | `/data/mpc-addins/oxie16/` (LD_PRELOAD drop-in) |
-| 4 | The pages of the layout editor and the Live Mixer | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
+| 1 | Live Web Mixer: `WebMixer.lua` + `WebMixer.ini` | `/nvme/MPC Documents/Devices/WebMixer/` |
+| 4 | Live Library and Live Web Server | `/data/mpc-addins/live-library/`, `/data/mpc-addins/live-web-server/` (LD_PRELOAD drop-in) |
+| 4 | The pages of the layout editor and the Live Web Mixer | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
 | 5 | Live Track Recorder VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - Track Rec/` |
 | 6 | Addin Restore patch (reboot persistence) | `/nvme/MPC Documents/Devices/Addin Restore/` |
 | 7 | `systemctl restart acvs` (once, at the end) | -- |
@@ -26,7 +26,7 @@ the MPC service (or press this tile again).
 
 ## The web pages
 
-After the install the MPC serves the layout editor and the Live Mixer at `http://<address of the MPC>:8616`, for
+After the install the MPC serves the layout editor and the Live Web Mixer at `http://<address of the MPC>:8616`, for
 browsers in the same network. There is no password. See `docs/EDITOR.md` and `docs/MIXER.md` in the
 release zip.
 
@@ -41,8 +41,8 @@ read-only root filesystem does not allow persistent systemd drop-ins.
 ## Build the package
 
     python scripts/build-track-recorder.py      # build the VST plugin
-    python tools/mpclib/build.py             # the library
-    sh tools/mpcweb/build.sh arm64           # the web server (WSL, docker)
+    python tools/live-library/build.py             # the library
+    sh tools/live-web-server/build.sh arm64           # the web server (WSL, docker)
     python tools/sign_script.py MPC-from-image build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini
     bash scripts/pack-launcher.sh            # assemble release/launcher/pkg/
 

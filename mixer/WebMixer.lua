@@ -1,6 +1,6 @@
 -- WebMixer.lua -- all channels and clips of the MPC in a browser, for tablets, phones and computers. Lua 5.3, MPC OS 3.10/3.11.
 -- A controller script without a port: the MPC loads it at every start, whatever is connected. It makes the picture for the page in
--- mixer/web, the web server is a program of its own (tools/mpcweb). What the script API cannot do comes from the library (tools/mpclib).
+-- mixer/web, the web server is a program of its own (tools/live-web-server). What the script API cannot do comes from the library (tools/live-library).
 -- The global table is named after this file. The blocks between BEGIN and END are copies (tools/embed-libs.py).
 local NAME = "WebMixer"
 _G[NAME] = _G[NAME] or {}
@@ -61,9 +61,9 @@ local function faderGain(v)
   return 2 * v * v
 end
 
--- BEGIN tools/mpclib/mpclib.lua (do not edit here: tools/embed-libs.py)
+-- BEGIN tools/live-library/live-library.lua (do not edit here: tools/embed-libs.py)
 S.lib = (function()
-  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
   local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
@@ -85,17 +85,17 @@ S.lib = (function()
   function M.open()
     if fn or M.why then return fn ~= nil, M.why end
     for _, path in ipairs(M.PATHS) do
-      local ok, f = pcall(function() return package.loadlib(path, "mpclib_call") end)
+      local ok, f = pcall(function() return package.loadlib(path, "live_library_call") end)
       if ok and type(f) == "function" then
         local r = ask(f, 0)
         if r and r[1] == 1 and r[2] >= M.INTERFACE then
-          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "mpclib_file")), path, nil
+          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "live_library_file")), path, nil
           return true
         end
-        M.why = "mpclib.so has an older version"
+        M.why = "live-library.so has an older version"
       end
     end
-    M.why = M.why or "mpclib.so is not installed"
+    M.why = M.why or "live-library.so is not installed"
     return false, M.why
   end
 
@@ -200,7 +200,7 @@ S.lib = (function()
   function M.openInsert(row, slot, key) return table.unpack(raw(23, row, slot, halves(key)), 1, 4) end
 
   -- ---------- settings
-  -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see mpclib.h; 0 = no library), engines found.
+  -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see live-library.h; 0 = no library), engines found.
   --    quantise: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16; 0 or less = not known, and why
   function M.settings()
     local r = raw(17)
@@ -307,11 +307,11 @@ S.lib = (function()
   function M.removeTarget(q, n, param) return raw(32, 5, q, n - 1, param or EMPTY)[1] end -- the n-th of M.qlinks, -3 = it is another one now
   return M
 end)()
--- END tools/mpclib/mpclib.lua
--- BEGIN tools/mpcweb/mpcweb.lua (do not edit here: tools/embed-libs.py)
+-- END tools/live-library/live-library.lua
+-- BEGIN tools/live-web-server/live-web-server.lua (do not edit here: tools/embed-libs.py)
 S.host = (function()
   return function(lib, id)
-    local W = { PROGRAMS = { "/data/mpc-addins/mpcweb/mpcweb", "/data/mpc-addins/oxie16/mpcweb" }, DIR = "/dev/shm/mpcweb/" .. id }
+    local W = { PROGRAMS = { "/data/mpc-addins/live-web-server/live-web-server" }, DIR = "/dev/shm/live-web-server/" .. id }
     -- Starts the server, or finds it running. -> true or false, a text for the log. Not in OnLoad: the MPC waits a moment for it.
     function W.start()
       for _, p in ipairs(W.PROGRAMS) do
@@ -343,7 +343,7 @@ S.host = (function()
     return W
   end
 end)()
--- END tools/mpcweb/mpcweb.lua
+-- END tools/live-web-server/live-web-server.lua
 -- BEGIN shared/newtrack.lua
 S.newtrack = (function()
   return function(env)
@@ -823,7 +823,7 @@ do
     end
     if c.midi[1] == "null" then c.midi = nil end           -- a firmware without it
   end
-  -- The audio output of the tracks: no script function knows it, but the library does (tools/mpclib). A scan finds the tracks once, after that a few of them are read per tick.
+  -- The audio output of the tracks: no script function knows it, but the library does (tools/live-library). A scan finds the tracks once, after that a few of them are read per tick.
   X.o = { map = {}, new = {}, page = {}, newPage = {}, dest = {}, newDest = {}, want = {}, set = 0, hw = 0, usb = 0, pairs = 0, n = 0, k = 0, last = -1e9 }
   function X.outs()
     local o = X.o

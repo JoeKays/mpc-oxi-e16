@@ -1,4 +1,4 @@
-# mpcweb
+# Live Web Server
 
 A web page for your controller script or add-in on the MPC, without a server of your own. One small server runs for all of them, on port
 8616. It knows nothing about the pages: every add-in folder with a `web.conf` is an app with its own address.
@@ -10,7 +10,7 @@ http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the na
 
 > There is no password. Everybody in the same network can open the pages and use them.
 
-`mpcweb.conf` next to the program has one setting, read when the MPC starts: `bind=0.0.0.0` for everybody in the network, `bind=127.0.0.1`
+`live-web-server.conf` next to the program has one setting, read when the MPC starts: `bind=0.0.0.0` for everybody in the network, `bind=127.0.0.1`
 for the MPC only. With [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) in front the pages get a password and HTTPS; put these into your
 `addin.manifest`, so it finds yours:
 
@@ -48,13 +48,14 @@ A new app and a changed `web.conf` count at once, no restart.
 
 ## The script
 
-`mpcweb.lua` needs [mpclib](../mpclib/README.md) for the files. Copy both closures into your script.
+The server needs nothing else. For the way between page and script there is `live-web-server.lua`, which uses the [Live Library](../live-library/README.md), as the Lua of
+the MPC cannot read files. Copy both closures into your script.
 
 ```lua
-local web = mpcweb(mpclib, "myapp")
+local web = webserver(livelib, "myapp")
 
 -- some seconds after the start, not in OnLoad
-log(select(2, web.start()))                       -- starts the server, or finds it running
+log(select(2, web.start()))                       -- finds the server, or starts it
 
 -- in the timer
 if web.watched() then                             -- somebody has the page open; asking twice a second is enough
@@ -95,11 +96,12 @@ Pages from elsewhere cannot use the API, except through MPC Gateway from its own
 
 ## Install, build and test
 
-The server is `/data/mpc-addins/oxie16/mpcweb` for now, together with the library. The installer of OXIE16 puts it there. A package of its own will use
-`/data/mpc-addins/mpcweb/`; `start` looks there first. It runs as root, like everything the MPC starts.
+It is an add-in in `/data/mpc-addins/live-web-server/`. The MPC loads `live-web-server.so`, which does one thing: it starts the program next to
+it. That is a process of its own and runs as root, like everything the MPC starts. On the Live III add-ins are not loaded after a reboot, unless
+the patch *restore addins after a reboot* of OpenMPC is installed. Without it the first script with a page starts the server.
 
 ```
-sh tools/mpcweb/build.sh          # build/web/mpcweb for this computer, with "arm64" for the MPC (docker)
-bash tests/test_web_server.sh     # with a real Lua and the layout editor
-build/web/mpcweb -f -a <folder with app folders> -d /tmp/mpcweb        # try a page on a Linux computer
+sh build.sh              # for this computer, with "arm64" for the MPC (docker)
+bash test_starter.sh     # after build.sh
+build/live-web-server -f -a <folder with app folders> -d /tmp/live-web-server        # try a page on a Linux computer
 ```

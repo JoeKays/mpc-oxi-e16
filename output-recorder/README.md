@@ -9,7 +9,7 @@ MPC: `out1-2`, `out3-4` and so on for the jacks, `usb1-2` to `usb23-24` for the 
 
 **Hold Shift and press Rec to Arrange** to start, the same again to stop. It needs nothing else, no page and no controller. It records live, whether the MPC plays or is stopped.
 While it records the light of the button blinks, bright while Rec to Arrange is on and dimmed while it is off; if it cannot start, the light flickers for a second. Without
-Shift the button does what it always did. `Outputs` in the [Live Mixer](../docs/MIXER.md) and the E16 start and stop the same recording and
+Shift the button does what it always did. `Outputs` in the [Live Web Mixer](../docs/MIXER.md) and the E16 start and stop the same recording and
 show how long it runs.
 
 - The button is known on the MPC Live III, and on the XL, where nobody has tried it yet. For another model or another button, write its note number, for example `0x20`,
@@ -35,7 +35,7 @@ playback funnels through that one kernel ioctl. Zero Lua calls per audio block;
 the script polls once per tick.
 
 From a device script (the MPC does not export the Lua C API, so the
-arguments come back through their own slots, the proven `tools/mpclib`
+arguments come back through their own slots, the proven `tools/live-library`
 pattern; wrap the loadlib in `pcall`):
 
 ```lua

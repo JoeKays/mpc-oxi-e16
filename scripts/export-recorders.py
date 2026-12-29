@@ -26,8 +26,8 @@ for d in ("src", "tests"):
 for f in sorted((HERE / "track-recorder").glob("src/*")) + sorted((HERE / "track-recorder").glob("tests/*.*")):
     if f.suffix in (".cpp", ".h", ".py", ".sh"):
         rel = f.relative_to(HERE / "track-recorder")
-        put(f.relative_to(HERE), TRACK / rel, *([("../../tools/mpclib/src/mpc_memory.h", "mpc_memory.h")] if f.name == "oxie16_trackmap.h" else []))
-put("tools/mpclib/src/mpc_memory.h", TRACK / "src/mpc_memory.h", ("Used by mpclib (this folder) and by the Live Track Recorder plugin (../../../track-recorder).", "Also used by mpclib in JoeKays/mpc-oxi-e16."))
+        put(f.relative_to(HERE), TRACK / rel, *([("../../tools/live-library/src/mpc_memory.h", "mpc_memory.h")] if f.name == "oxie16_trackmap.h" else []))
+put("tools/live-library/src/mpc_memory.h", TRACK / "src/mpc_memory.h", ("Used by livelib (this folder) and by the Live Track Recorder plugin (../../../track-recorder).", "Also used by livelib in JoeKays/mpc-oxi-e16."))
 for f in ("plugin.json", "ui.json"):
     put("track-recorder/" + f, TRACK / f)
 put("scripts/build-track-recorder.py", TRACK / "build.py", ("scripts/build-track-recorder.py", "build.py"), ("scripts\\\\build-track-recorder.py", "build.py"),

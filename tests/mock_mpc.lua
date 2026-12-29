@@ -433,7 +433,7 @@ function M.new(cfg)
   return m
 end
 
--- mpclib.so for package.loadlib: M.lib({ read = function(path) -> text, write = function(path, text) -> ok, exists = ..., remove = ...,
+-- live-library.so for package.loadlib: M.lib({ read = function(path) -> text, write = function(path, text) -> ok, exists = ..., remove = ...,
 -- start = function(program) -> status, call = function(cmd, a, b, c, d) -> 5 integers })(path, symbol). Without call it is an MPC OS nobody knows.
 function M.lib(o)
   local copy, sig
@@ -463,7 +463,7 @@ function M.lib(o)
     end
     return op, path, text, table.unpack(v)
   end
-  return function(_, sym) return sym == "mpclib_call" and call or sym == "mpclib_file" and file or nil end
+  return function(_, sym) return sym == "live_library_call" and call or sym == "live_library_file" and file or nil end
 end
 -- { op, id, x }, ... as the page sends them for the mixer
 function M.mixops(...)
@@ -474,9 +474,9 @@ end
 -- The web page: pic(text) gets every picture, want() -> the lines of what somebody did, or nil; watched = false: nobody looks
 function M.page(pic, want, o)
   o = o or {}
-  o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("mpcweb$") ~= nil or path:find("e16layout/web.conf", 1, true) ~= nil and not o.noeditor end
-  o.write = function(path, text) assert(path == "/dev/shm/mpcweb/" .. (o.app or "e16layout") .. "/live.json" and #text <= 32000); pic(text) return true end
-  o.read = function(path) if path == "/dev/shm/mpcweb/" .. (o.app or "e16layout") .. "/do" then return want and want() end return not o.none and path:find("track-template", 1, true) and "x" or nil end
+  o.exists = function(path) if path:find("/watch$") then return not o.watched or o.watched() end return path:find("live%-web%-server$") ~= nil or path:find("e16layout/web.conf", 1, true) ~= nil and not o.noeditor end
+  o.write = function(path, text) assert(path == "/dev/shm/live-web-server/" .. (o.app or "e16layout") .. "/live.json" and #text <= 32000); pic(text) return true end
+  o.read = function(path) if path == "/dev/shm/live-web-server/" .. (o.app or "e16layout") .. "/do" then return want and want() end return not o.none and path:find("track-template", 1, true) and "x" or nil end
   return M.lib(o)
 end
 

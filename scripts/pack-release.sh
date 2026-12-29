@@ -114,8 +114,8 @@ fi
 if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   bash scripts/pack-launcher.sh
   cp -r release/launcher "$rel/OXIE16Setup"
-  # the same add-in for an installation by hand
-  mkdir -p "$rel/mode-sync"; cp -r release/launcher/pkg/oxie16 "$rel/mode-sync/"
+  # the same add-ins for an installation by hand
+  mkdir -p "$rel/mode-sync"; cp -r release/launcher/pkg/live-library release/launcher/pkg/live-web-server "$rel/mode-sync/"
   mkdir -p "$rel/web"; cp -r release/launcher/pkg/e16layout "$rel/web/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
   # and mixer and clips by hand: WebMixer/ for Devices; web/ has the pages for the add-ins folder

@@ -803,7 +803,7 @@ H.test("v1.5.0: a missing library or a failing append never breaks the mixer", f
   m.page(11)                            -- the mode stays manual; the script must not throw
   local hinted, err = false, false
   for _, l in ipairs(m.logs) do
-    if l:find("mode sync: mpclib.so is not installed", 1, true) then hinted = true end
+    if l:find("mode sync: live-library.so is not installed", 1, true) then hinted = true end
     if l:find("ERROR: HandleMIDICC failed", 1, true) then err = true end
   end
   H.eq(hinted, true, "the missing library logged its hint")

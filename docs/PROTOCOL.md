@@ -72,7 +72,7 @@ echo window (`qresend`/`resendQState` on the MPC).
 
 A mapping file (`/nvme/MPC Documents/Devices/OXIE16/mapping.json`, written by the web editor) gives every
 encoder of a page its own channel, parameter, label and actions. The MPC looks at the file every 2 s through
-the library (`read` in `tools/mpclib/mpclib.lua`) and applies a change by itself; a broken file leaves the last good mapping
+the library (`read` in `tools/live-library/live-library.lua`) and applies a change by itself; a broken file leaves the last good mapping
 in place. **Without a file none of the messages below is ever sent.** Pages the file does not name keep their
 built-in function.
 
@@ -102,7 +102,7 @@ change the Q-Links stay hidden until their names have changed, or for 0.8 s at m
 ## Live view
 
 `S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
-web server is [mpcweb](../tools/mpcweb/README.md), a process of its own that the script starts 3 s after itself, if the layout
+web server is the [Live Web Server](../tools/live-web-server/README.md), a process of its own that starts with the MPC, else the script starts it 3 s after itself, if the layout
 editor (`editor/web/`, on the MPC `/data/mpc-addins/e16layout/`) is installed. The server knows nothing about the E16: `web.conf` of the editor names the
 files, everything else goes through `/e16layout/api/events` and `/e16layout/api/do`. Without editor or server the script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
 
@@ -234,7 +234,7 @@ with this one, 8 random without it, 9 + n row n.
 | `one.row` | `[color or -1, follow action + 1 or 0, its time, tempo or 0, snapshot, name]` |
 | `one.arr` | `[loop, loop start, loop end, punch (-1 = not known), punch in, punch out, beats of a bar, pulses of a beat]` |
 
-The states come from the library (`states` in `tools/mpclib/mpclib.lua`), all in one go. Without it the script asks
+The states come from the library (`states` in `tools/live-library/live-library.lua`), all in one go. Without it the script asks
 `mpc.clipMatrix` slot by slot; that knows playing, recording and stopped only. The clip matrix aperture of the device is not used: the MPC
 shows that window on its screen, and it has 16 x 16 slots at most.
 
@@ -312,7 +312,7 @@ itself: the launcher always boots on g_page 1, which is a LIVE page now
 The Lua API can neither read nor switch the Q-Link mode (verified: the
 API dump has no mode property, and QEMU panel probing found the notes
 below). `S.link` in `OXIE16.lua` therefore asks the MPC itself through the
-library (`tools/mpclib`, see `HOST_INTERNALS.md`, "Q-Link mode and LEARN").
+library (`tools/live-library`, see `HOST_INTERNALS.md`, "Q-Link mode and LEARN").
 Back from the MPC, a new mode sends the E16 to its page with CC 30 on
 channel 0, the same as the action `gotoPage`.
 
@@ -343,7 +343,7 @@ mode number), so the anchor sequences in the table are what the QEMU
 daemon presses; both paths were verified to land on the same mode.
 
 Degradation is deliberate and log-only: a missing library logs
-`mode sync: mpclib.so is not installed, the mode stays manual`
+`mode sync: live-library.so is not installed, the mode stays manual`
 once, a failing append logs `mode sync: panel-cmd append failed
 (Sidekick add-in installed?), the mode stays manual` once, and a later
 success logs `mode sync: available again`. No page switch, turn, press

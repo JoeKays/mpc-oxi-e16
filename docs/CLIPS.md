@@ -83,7 +83,7 @@ The name of a row is shown; scripts cannot change it, so rename it on the MPC.
 **The track:** stop its clips, launch its arrangement, rename or delete it, and open its settings or insert effects on the MPC.
 
 What you change here can be undone on the MPC wherever the MPC itself has an undo for it. The values need the
-[library](../tools/mpclib/README.md) of the same version, which the installer brings along.
+[library](../tools/live-library/README.md) of the same version, which the installer brings along.
 
 ## Settings
 
@@ -91,14 +91,14 @@ What you change here can be undone on the MPC wherever the MPC itself has an und
 (it is the same value as `Fixed Length (Bars)`), record launch, clip record to, record arm, tapping a clip selects it, show
 arrangement in clip matrix, metronome and count-in. The page always shows what the MPC really uses, also when it is changed there.
 
-All but metronome and count-in, and the launch quantization on top, need the [library](../tools/mpclib/README.md) of the same version. MPC scripts
+All but metronome and count-in, and the launch quantization on top, need the [library](../tools/live-library/README.md) of the same version. MPC scripts
 can set these values, but not read them, and setting one of them makes the MPC load all of them again as they were saved last. Record
 launch, record arm or the metronome would jump back. So the library tells the MPC to save them first. Details:
 [HOST_INTERNALS.md](HOST_INTERNALS.md#settings)
 
 ## Good to know
 
-- How far a clip is, and the blinking while a clip or a row waits, need the [library](../tools/mpclib/README.md) in the version of this page.
+- How far a clip is, and the blinking while a clip or a row waits, need the [library](../tools/live-library/README.md) in the version of this page.
   Without it, the page still shows what plays, records and stops.
 - While a window is open on the MPC, the clips, the mixer and all settings here are locked until it is closed. The views and the transport go on.
 - Submixes, returns and outputs have no clips here.

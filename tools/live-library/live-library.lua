@@ -1,12 +1,12 @@
--- mpclib.lua: what the script API of the MPC does not offer. For controller scripts: copy the closure below into yours (the MPC loads
--- one signed file, there is no require), or have tools/embed-libs.py do it. The work is done by mpclib.so, which has to be installed once
+-- live-library.lua: what the script API of the MPC does not offer. For controller scripts: copy the closure below into yours (the MPC loads
+-- one signed file, there is no require), or have tools/embed-libs.py do it. The work is done by live-library.so, which has to be installed once
 -- for all scripts. It uses undocumented functions of the MPC software: an MPC OS it does not know gives nil or status 0, not a guess.
 --
 -- Call everything from the script (OnLoad, HandleTimer...), that is the main thread of the MPC. Rows are numbers of the last scan.
 -- A key is made from a track's name (M.key), so a changed list of tracks never hits the wrong one. A status is a number: 1 = done,
 -- 0 = not in this MPC OS, -1 = wrong thread, -2 = no such thing (another track, clip or value), -3 see there.
 return (function()
-  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/mpclib/mpclib.so", "/data/mpc-addins/oxie16/mpclib.so" } }
+  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
   local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
@@ -28,17 +28,17 @@ return (function()
   function M.open()
     if fn or M.why then return fn ~= nil, M.why end
     for _, path in ipairs(M.PATHS) do
-      local ok, f = pcall(function() return package.loadlib(path, "mpclib_call") end)
+      local ok, f = pcall(function() return package.loadlib(path, "live_library_call") end)
       if ok and type(f) == "function" then
         local r = ask(f, 0)
         if r and r[1] == 1 and r[2] >= M.INTERFACE then
-          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "mpclib_file")), path, nil
+          fn, file, M.path, M.why = f, select(2, pcall(package.loadlib, path, "live_library_file")), path, nil
           return true
         end
-        M.why = "mpclib.so has an older version"
+        M.why = "live-library.so has an older version"
       end
     end
-    M.why = M.why or "mpclib.so is not installed"
+    M.why = M.why or "live-library.so is not installed"
     return false, M.why
   end
 
@@ -143,7 +143,7 @@ return (function()
   function M.openInsert(row, slot, key) return table.unpack(raw(23, row, slot, halves(key)), 1, 4) end
 
   -- ---------- settings
-  -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see mpclib.h; 0 = no library), engines found.
+  -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see live-library.h; 0 = no library), engines found.
   --    quantise: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16; 0 or less = not known, and why
   function M.settings()
     local r = raw(17)

@@ -6,7 +6,7 @@
  * through them, plus the interposer through a simulated PCM stream.
  *
  * The Lua-access path is the one the device actually uses: no exported Lua
- * C API, argument slots overwritten in place (tools/mpclib pattern).
+ * C API, argument slots overwritten in place (tools/live-library pattern).
  *
  * Run: make host-test   (the Makefile sets LD_PRELOAD itself)
  */

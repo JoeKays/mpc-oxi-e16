@@ -166,7 +166,7 @@
     }
     const some = one && (one.clip || one.row || one.arr);
     if (some) asked = now;
-    write(parts.why, some || side || now - asked < 3000 ? '' : 'These values need the library (mpclib) on the MPC, in the version of this page: run OXI E16 Setup again. More in the log.');
+    write(parts.why, some || side || now - asked < 3000 ? '' : 'These values need the library (Live Library) on the MPC, in the version of this page: run OXI E16 Setup again. More in the log.');
   }
   function take(mix) {
     const o = mix && mix.one;

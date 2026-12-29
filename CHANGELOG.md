@@ -5,18 +5,19 @@
 ### Added
 - **Shift + Rec to Arrange starts and stops the recording of the outputs,** without a page or an E16. The light of the button blinks while it records.
   ([More](https://github.com/JoeKays/mpc-oxi-e16/blob/main/output-recorder/README.md))
-- **`Record Tracks` in the insert works without a script,** so the Live Track Recorder needs neither the Live Mixer nor an E16.
+- **`Record Tracks` in the insert works without a script,** so the Live Track Recorder needs neither the Live Web Mixer nor an E16.
 - **The Live Output Recorder records all outputs,** not only 1/2 to 7/8. Out 1/2 always gets a file, every other pair as soon as something plays on it,
   and all files have the same length. The names are `out1-2` and so on for the jacks (before: `out12`) and `usb1-2` and so on for the USB outputs.
 - The insert shows how many tracks are ready before you start, for example `5/6 tracks armed`.
 
 ### Changed
-- **The web server is a program of its own now** ([tools/mpcweb](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpcweb/README.md)) that other
+- **The web server is a program of its own now** ([tools/live-web-server](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/live-web-server/README.md)) that other
   scripts and add-ins can use for their pages too. `http://<address of the MPC>:8616` shows a list of all pages.
 - **The layout editor is a page of its own:** `http://<address of the MPC>:8616/e16layout/`. Your mapping and Q-Link layouts stay where they are.
   The E16 needs neither the editor nor the server.
+- **Library and web server are two add-ins with their own names now,** Live Library and Live Web Server. The server starts with the MPC and needs no script.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
-- **Mixer and clips are now the Live Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
+- **Mixer and clips are now the Live Web Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings
   both and copies the track templates to `Devices/WebMixer/`. [What belongs to it](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md#what-belongs-to-it)
 - **The recorders have names that say what they do.** The insert OXIE16 Meter is now the **Live Track Recorder**, on the MPC it is called `Track Rec`, the add-in is **Live Output Recorder**.
@@ -31,7 +32,7 @@
   that no E16 is connected, until the MPC was restarted.
 - **Fixed: a new layout for the page the E16 shows** left old tracks on encoders that are empty now, until the page was opened again.
 - **Fixed:** `LEARN` in the title of the E16 could come late when encoder 16 showed a channel or nothing.
-- New settings file `mpcweb.conf`: `bind=127.0.0.1` closes the page for the network. The page also works through
+- New settings file `live-web-server.conf`: `bind=127.0.0.1` closes the page for the network. The page also works through
   [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway), which adds a password and HTTPS ([how](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/EDITOR.md#who-can-open-the-page)).
 - An editor saved on a computer from an older version cannot connect to this one, use the one in the zip.
 
@@ -48,7 +49,7 @@
 >    your project and press **OXI E16 Setup** in the mode menu (MPC 3.11+). The MPC restarts.
 > 2. If you use the web page, reload it once.
 >
-> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too. Installing by hand: `mpclib.so` from `mode-sync/` is new
+> Coming from a version before v1.7.0, copy `e16mixer.lua` to `/scripts` on the E16 too. Installing by hand: `live-library.so` from `mode-sync/` is new
 > and has to go to `/data/mpc-addins/oxie16/`.
 
 ### Changed
@@ -56,7 +57,7 @@
   on an MPC OS where that does not work. Quick learn no longer needs MPC 3.11.
 - **Mode sync works both ways:** choose Project 1, Project 2, Track or Screen on the MPC while the E16 shows a page of Q-Links, and the E16 goes to
   the page of that mode, built-in or mapped. Pages with channels stay where they are.
-- **The access to the MPC is a library of its own now** ([tools/mpclib](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/mpclib/README.md)): outputs, inserts, meters, clips, settings, Q-Link
+- **The access to the MPC is a library of its own now** ([tools/live-library](https://github.com/JoeKays/mpc-oxi-e16/blob/main/tools/live-library/README.md)): outputs, inserts, meters, clips, settings, Q-Link
   mode and LEARN no longer need the OXIE16 Meter plugin on the drive. The plugin is only for the stem recorder and its own meter. The installer
   brings both. Other scripts can use the library too.
 

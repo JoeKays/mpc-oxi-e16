@@ -8,7 +8,7 @@
 // or used; the only facts taken from that project are unprotectable findings
 // (inserts run on Gen2 MPCs, inserts sit pre-fader). The Lua bridge contract
 // (in-place integer result slots) comes from this project's own, device-proven
-// output-recorder/meter.c / tools/mpclib.
+// output-recorder/meter.c / tools/live-library.
 //
 // Design (see README.md in this folder for the full protocol):
 //   * The plugin is a 2-in/2-out pass-through: in-place processing means we
@@ -388,7 +388,7 @@ MPC_PLUGIN_ENTRY(LiveTrackRecorder)
 #endif
 
 // ---------------------------------------------------------------------------
-// Lua bridge: in-place integer result slots, the meter.c/mpclib
+// Lua bridge: in-place integer result slots, the meter.c/livelib
 // contract (the MPC exports no Lua C API; the caller passes INTEGER literals,
 // we validate the frame and replace only the value unions with lua_Integer
 // bits, leaving the caller's type tags alone).
@@ -409,7 +409,7 @@ namespace {
 // the Lua side keeps its own (wrong) magic and treats the registry as
 // unavailable. The meter itself (process(), registry, presets) runs everywhere.
 // Lua 5.4 leading-field mirrors, device-verified in this project's
-// tools/mpclib and output-recorder/meter.c. LxValue holds no
+// tools/live-library and output-recorder/meter.c. LxValue holds no
 // pointers, so its layout (16 bytes) is valid on every target.
 struct LxValue
 {

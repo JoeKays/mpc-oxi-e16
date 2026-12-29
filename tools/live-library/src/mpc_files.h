@@ -1,6 +1,6 @@
-// mpc_files.h - files and programs for controller scripts: the Lua of the MPC has no io and no os. Included by mpclib.cpp.
+// mpc_files.h - files and programs for controller scripts: the Lua of the MPC has no io and no os. Included by live-library.cpp.
 //
-// Lua: mpclib_file(op, path, text, a, mark, 0 x 16) -> the same 21 values, from the fourth on with the results:
+// Lua: live_library_file(op, path, text, a, mark, 0 x 16) -> the same 21 values, from the fourth on with the results:
 //   op 1 read     a = offset. -> size (-1 = no such file, or too big), FNV-1a of it (1 = there, but too big), 128 bytes as 16 integers,
 //                 little endian. Offset 0 takes a fresh copy of the file, the other offsets read that copy. Up to 64 KB.
 //   op 2 write    replaces the file in one go (<path>.new, then renamed). a = 1: makes its folder if there is none. -> 1 done, 0 not
@@ -107,7 +107,7 @@ static int64_t programStart(char* path, const char* text, size_t n)
 
 }   // namespace
 
-extern "C" __attribute__((visibility("default"))) int mpclib_file(void* L)
+extern "C" __attribute__((visibility("default"))) int live_library_file(void* L)
 {
     constexpr int kN = 21, kOut = 3;
     unsigned char* func = lxFrame(L, kN);

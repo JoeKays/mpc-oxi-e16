@@ -1,4 +1,4 @@
-// live.js -- the connection to the MPC: what the E16 shows right now (tools/mpcweb sends it, S.web in
+// live.js -- the connection to the MPC: what the E16 shows right now (tools/live-web-server sends it, S.web in
 // OXIE16.lua makes it, docs/PROTOCOL.md "Live view" describes it). Knows nothing about the page.
 (function () {
   'use strict';

@@ -1,5 +1,5 @@
-// Host test for mpclib: stand-ins with the class names and field offsets of the MPC, so the scan resolves real RTTI and the calls land
-// in functions of this file. The arguments go through a made up lua_State. Linux only. Build and run: sh tools/mpclib/test.sh
+// Host test for livelib: stand-ins with the class names and field offsets of the MPC, so the scan resolves real RTTI and the calls land
+// in functions of this file. The arguments go through a made up lua_State. Linux only. Build and run: sh tools/live-library/test.sh
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -10,7 +10,7 @@
 #include <cstring>
 #include <memory>
 #include <vector>
-#include "../src/mpclib.cpp"
+#include "../src/live-library.cpp"
 
 // like the host: the plugin pointer lives in a secondary base of InsertEffect at +0xa0 ...
 struct InsBase { virtual ~InsBase() {} char pad[0x98] = {}; };
@@ -41,10 +41,10 @@ struct MpcClipLanes { virtual ~MpcClipLanes() {} V(0) V(1) virtual int slot(uint
     V(10) virtual std::shared_ptr<void> clip(uint64_t c, uint64_t r) const { return c == 2 && r == 1 ? held : nullptr; } V(12) V(13) V(14) V(15) V(16) V(17) V8(2) V8(3) V8(4) V(50) V(51) V(52) V(53) V(54) V(55) V(56)
     virtual uint64_t colour(uint64_t r) const { return r == 1 ? 0x1ff112233ULL : 0x77; } virtual const char* const& name(uint64_t r) const { static const char* n[2] = { "", "Row one has a rather long name, longer than 32" }; return n[r == 1]; }
     virtual int row(uint64_t r) const { return r < 9 ? 4 : 0; }
-    virtual mpclib::Follow follow(uint64_t r) const { return r == 1 ? now : mpclib::Follow{}; } virtual void setFollow(uint64_t r, const mpclib::Follow* f) { last = (int)r; now = *f; }
+    virtual livelib::Follow follow(uint64_t r) const { return r == 1 ? now : livelib::Follow{}; } virtual void setFollow(uint64_t r, const livelib::Follow* f) { last = (int)r; now = *f; }
     virtual void take(uint64_t r) { snap = (int)r; } virtual void forget(uint64_t) { snap = 0; } V(62) V(63) virtual void noTempo(uint64_t) { bpm = 0; }
     virtual bool has(uint64_t r) const { return snap == (int)r; } virtual uint64_t tempo(uint64_t) const { uint32_t x; memcpy(&x, &bpm, 4); return bpm > 0 ? x | 1ULL << 32 : 0; }
-    Block at; std::shared_ptr<void> held; mpclib::Follow now = {}; int last = 0, snap = 0; float bpm = 0; };
+    Block at; std::shared_ptr<void> held; livelib::Follow now = {}; int last = 0, snap = 0; float bpm = 0; };
 struct Keys { V(0) V(1) V(2) V(3) virtual const void* key(uint64_t c) const { return (const char*)this + c; } };
 static struct { void* factory; int value; uint64_t sequence; const void* key; int row; int n; } g_clip;
 // Q-Link mode and LEARN: the classes have the names of the MPC, the places are those of its objects
@@ -109,7 +109,7 @@ static bool lua(int64_t cmd, int64_t page, int64_t a, int64_t b, int64_t c, int 
     for (int i = 0; i < 5; ++i) { g_frame[2 * i + 2] = args[i]; g_frame[2 * i + 3] = type; }
     struct { void* next; unsigned char tt, rest[7]; void* top; void* global; void* ci; } state = { nullptr, { 8 }, {}, g_frame + 12 + 2 * more, nullptr, nullptr };
     void* func = g_frame; state.ci = &func;
-    return mpclib_call(&state) == 5;
+    return live_library_call(&state) == 5;
 }
 static void call(int64_t page, int64_t* v, int64_t cmd, int64_t a = 0, int64_t b = 0, int64_t c = 0)
 {
@@ -145,12 +145,12 @@ int main()
     {   // an audio track: its own pointer counts, over X there is a program without its inserts
         Track* t = new Track; t->strip = programWith(nullptr, 3); t->x = new TrackX; t->x->owner = new Program;
         const uint64_t view = (uint64_t)static_cast<TrackView*>(t);
-        if (mpclib::programOf(view) != (uint64_t)t->strip) { printf("program of an audio track\n"); return 1; }
-        t->strip = nullptr; if (mpclib::programOf(view) != (uint64_t)t->x->owner) { printf("program over X\n"); return 1; }
+        if (livelib::programOf(view) != (uint64_t)t->strip) { printf("program of an audio track\n"); return 1; }
+        t->strip = nullptr; if (livelib::programOf(view) != (uint64_t)t->x->owner) { printf("program over X\n"); return 1; }
         delete t;
     }
     int64_t v[5] = {};
-    call(0, v, 0); if (v[0] != 1 || v[1] != mpclib::kInterface) { printf("version\n"); return 1; }
+    call(0, v, 0); if (v[0] != 1 || v[1] != livelib::kInterface) { printf("version\n"); return 1; }
     if (lua(10, 0, 0, 0, 0) || lua(33, 0, 0, 0, 0) || lua(-1, 0, 0, 0, 0) || lua(17, 0, 0, 0, 0, 4) || lua(17, 0, 0, 0, 0, 0x13, 1)) { printf("not refused\n"); return 1; }
     Block* seq = new Block; Block* rec = new Block; Block* recorder = new Block; Block* head = new Block; Block* metro = new Block; Block* clip = new Block; Block* matrix = new Block;
     static MpcEngine* volatile engine; engine = new MpcEngine; static MpcEngine* volatile empty; empty = new MpcEngine;
@@ -180,7 +180,7 @@ int main()
     const int64_t h1 = v[2], h2 = v[3];
     call(page, v, 12, 9, h1, h2);
     if (v[0] != 0) { printf("set without the function: %lld\n", (long long)v[0]); return 1; }
-    mpclib::g_setter = (*(uint64_t**)plain->x->owner)[10];     // as if its code had been checked
+    livelib::g_setter = (*(uint64_t**)plain->x->owner)[10];     // as if its code had been checked
     call(-1, v, 12); if (v[0] != 1) { printf("not possible: %lld\n", (long long)v[0]); return 1; }
     call(page, v, 12, 9, h1 + 1, h2);
     if (v[0] != -2 || g_sets) { printf("set on another track\n"); return 1; }
@@ -198,10 +198,10 @@ int main()
     // cmd 13: the input of an audio track
     AudioProgram* audio = new AudioProgram; audio->input = 3; plain->x->owner = audio;
     static MpcAudioIOChannelTypes* volatile io = new MpcAudioIOChannelTypes; (void)io;
-    mpclib::g_hardware = 2;
+    livelib::g_hardware = 2;
     routes(n);
     call(-1, v, 12); if (v[0] != 1 && v[0] != 0) { printf("inputs: status %lld\n", (long long)v[0]); return 1; }
-    mpclib::g_setter = (*(uint64_t**)audio)[10];
+    livelib::g_setter = (*(uint64_t**)audio)[10];
     call(-1, v, 12); if (v[0] != 1 || v[1] != 2 || v[2] != 24) { printf("inputs: %lld + %lld\n", (long long)v[1], (long long)v[2]); return 1; }
     if (out("Renamed") >> 16 != 4 /* and no monitor without its function */ || out("Drum Track") >> 16) { printf("input is %lld\n", (long long)(out("Renamed") >> 16)); return 1; }
     int drumPage = -1;
@@ -213,7 +213,7 @@ int main()
     if (v[0] != -2 || g_sets != sets) { printf("input of a drum track\n"); return 1; }
     // cmd 14: the monitor of an audio track
     call(page, v, 14, 1, h1, h2); if (v[0] != 0 || audio->monitor != 2) { printf("monitor without the function\n"); return 1; }
-    mpclib::g_monitor = (uint64_t)(uintptr_t)&setMonitor;
+    livelib::g_monitor = (uint64_t)(uintptr_t)&setMonitor;
     if (out("Renamed") >> 24 != 3 || (out("Renamed") >> 16 & 0xff) != 44 || out("Drum Track") >> 16) { printf("monitor is %lld\n", (long long)(out("Renamed") >> 24)); return 1; }
     for (const int64_t x : { 0, 1, 2, 3 }) { call(page, v, 14, x, h1, h2); if (v[0] != 1 || audio->monitor != x || (out("Renamed") >> 24) - 1 != x) { printf("monitor %lld failed\n", (long long)x); return 1; } }
     const int before = g_sets;
@@ -223,7 +223,7 @@ int main()
     if (v[0] != -2 || g_sets != before) { printf("monitor of a drum track\n"); return 1; }
     audio->monitor = 77; if (out("Renamed") >> 24) { printf("another layout\n"); return 1; }
     const uint32_t there[3] = { 0xd287af02, 0x8b020000, 0x17e16610 }, other[3] = { 0xd287af02, 0x8b020000, 0x97e16610 };
-    if (mpclib::monitorCall(there, 0x25ec19c) != 0x1e459e4 - 0 || mpclib::monitorCall(other, 0x25ec19c)) { printf("branch %llx\n", (unsigned long long)mpclib::monitorCall(there, 0x25ec19c)); return 1; }
+    if (livelib::monitorCall(there, 0x25ec19c) != 0x1e459e4 - 0 || livelib::monitorCall(other, 0x25ec19c)) { printf("branch %llx\n", (unsigned long long)livelib::monitorCall(there, 0x25ec19c)); return 1; }
     // cmd 15 and 16: Send To
     submix->type = 8;
     int64_t dh1 = 0, dh2 = 0; call(drumPage, v, 11); dh1 = v[2]; dh2 = v[3];
@@ -231,7 +231,7 @@ int main()
     const int64_t sh1 = (call(subPage, v, 11), v[2]), toDrum = (drumPage + 1) | dh1 << 16, toPlain = (page + 1) | h1 << 16;
     call(page, v, 16); if (v[1] || v[4]) { printf("send without the function\n"); return 1; }
     call(page, v, 15, toDrum, h1, h2); if (v[0] != 0 || plain->sendTo) { printf("send set without the function\n"); return 1; }
-    mpclib::g_send = (uint64_t)(uintptr_t)&setSend;
+    livelib::g_send = (uint64_t)(uintptr_t)&setSend;
     call(page, v, 16); if (v[0] != n || v[1] != 1 || v[4] != 1) { printf("send: none is %lld\n", (long long)v[1]); return 1; }
     call(subPage, v, 16); if (v[1] || v[4]) { printf("a submix sends\n"); return 1; }
     call(page, v, 15, toDrum, h1, h2); if (v[0] != 1 || plain->sendTo != static_cast<TrackView*>(drum)) { printf("send failed: %lld\n", (long long)v[0]); return 1; }
@@ -243,11 +243,11 @@ int main()
     call(page, v, 15, 0, h1, h2 + 1); if (v[0] != -2 || g_sets != sent) { printf("send of another track\n"); return 1; }
     plain->type = 6; call(page, v, 15, 0, h1, h2); if (v[0] != -2) { printf("an audio track sends\n"); return 1; } plain->type = 3;
     call(page, v, 15, 0, h1, h2); if (v[0] != 1 || plain->sendTo) { printf("send: not off\n"); return 1; }
-    mpclib::g_hardware = 4; if (mpclib::isInput(14) || mpclib::isInput(15) || !mpclib::isInput(13) || !mpclib::isInput(16) || !mpclib::isInput(43) || mpclib::isInput(44)) { printf("14 pairs\n"); return 1; }
-    if (mpclib::hardwareInputs("ACVG") != 2 || mpclib::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
+    livelib::g_hardware = 4; if (livelib::isInput(14) || livelib::isInput(15) || !livelib::isInput(13) || !livelib::isInput(16) || !livelib::isInput(43) || livelib::isInput(44)) { printf("14 pairs\n"); return 1; }
+    if (livelib::hardwareInputs("ACVG") != 2 || livelib::hardwareInputs("ACV8")) { printf("device\n"); return 1; }
     // cmd 17 and 18: the settings
     call(0, v, 18); if (v[0] || g_saves) { printf("saved with a function nobody checked\n"); return 1; }
-    mpclib::g_save = (*(uint64_t**)(MpcEngine*)engine)[8];
+    livelib::g_save = (*(uint64_t**)(MpcEngine*)engine)[8];
     call(0, v, 17); if (v[0] != 1 || v[1] != (1 | 3 << 4 | 1 << 8 | 1 << 12 | 1 << 16) || v[2] != 7 || v[3] != 2) { printf("settings: %lld %llx %lld\n", (long long)v[0], (long long)v[1], (long long)v[2]); return 1; }
     call(0, v, 18); if (v[0] != 1 || g_saves != 1) { printf("not saved: %lld\n", (long long)v[0]); return 1; }
     std::thread([&] { call(0, v, 18); }).join(); if (v[0] != -1 || g_saves != 1) { printf("saved on another thread\n"); return 1; }
@@ -263,7 +263,7 @@ int main()
     n1->put(176, 1); n1->put(496, table); n1->put(504, table + 0xe0 * 3); n1->put(544, player);      // slot 1 has no clip
     player->put<int64_t>(184, 960); player->put<int64_t>(296, 3840); player->put<int64_t>(304, 1920); player->put<int64_t>(392, 2880);
     call(0, v, 19, 0); if (v[0]) { printf("a function nobody checked\n"); return 1; }
-    uint64_t* vt = *(uint64_t**)lanes; mpclib::g_slotState = vt[4]; mpclib::g_rowState = vt[46];
+    uint64_t* vt = *(uint64_t**)lanes; livelib::g_slotState = vt[4]; livelib::g_rowState = vt[46];
     call(1, v, 19, 2); if (v[0] != 1 || v[1] != 0x54 || v[2] != 0x65 || v[4] != 0x87) { printf("states: %llx %llx\n", (long long)v[1], (long long)v[2]); return 1; }
     auto at = [&](int c) { call(0, v, 20, 0); return (int)((const unsigned char*)(v + 2))[c]; };
     if (at(2) != 62 || at(0) != 255 || at(1) != 255 || at(3) != 255 || v[1] != 0x444444444) { printf("progress: %d, rows %llx\n", at(2), (long long)v[1]); return 1; }
@@ -276,7 +276,7 @@ int main()
     // cmd 24-28: a clip, a row, the arrangement
     {
         call(2, v, 24, 1); if (v[0]) { printf("a clip from a class nobody checked\n"); return 1; }
-        mpclib::g_lanes = (uint64_t)vt; lanes->at.put<uint64_t>(0x68 - 8, 3); lanes->at.put<uint64_t>(0x90 - 8, 9);
+        livelib::g_lanes = (uint64_t)vt; lanes->at.put<uint64_t>(0x68 - 8, 3); lanes->at.put<uint64_t>(0x90 - 8, 9);
         auto clip = std::make_shared<Block>(); lanes->held = clip; Block* sign = new Block; Block* node = new Block;
         clip->put<int>(0x328, 0); clip->put<int>(0x3a0, 7680); clip->put<int>(0x418, 960); clip->put<int>(0x490, 3840); clip->put<int>(0x2d0, 5); clip->put<int>(0x5c0, 1); clip->put<uint32_t>(0x618, 0xff40e080); clip->put<char>(0x510, 1);
         call(2, v, 24, 1); if (v[0] != 1 || v[1] != 7680LL << 32 || v[2] != (960 | 3840LL << 32) || v[3] != (0xff40e080LL | 5LL << 32 | 1LL << 40 | 1LL << 44) || v[4]) { printf("a clip: %lld %llx %llx %llx\n", (long long)v[0], (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
@@ -297,10 +297,10 @@ int main()
         auto set = [&](int what, int c, int r, int64_t x, int64_t more = 0) { call(what, v, 28, c | r << 16, x, more); return v[0]; };
         if (set(0, 2, 1, 1)) { printf("set without a factory\n"); return 1; } lanes->at.put(0x2f0 - 8, factory);
         if (set(0, 2, 1, 1)) { printf("set without the function\n"); return 1; }
-        for (int i = 0; i < 5; ++i) mpclib::g_set[i] = (uint64_t)(uintptr_t)&setClip;
-        mpclib::g_set[5] = mpclib::g_set[6] = (uint64_t)(uintptr_t)&setEnd;
+        for (int i = 0; i < 5; ++i) livelib::g_set[i] = (uint64_t)(uintptr_t)&setClip;
+        livelib::g_set[5] = livelib::g_set[6] = (uint64_t)(uintptr_t)&setEnd;
         if (set(0, 2, 1, 1) || g_clip.n) { printf("set without the key of the track\n"); return 1; }
-        lanes->at.put(0x178 - 8, *(uint64_t*)keys); mpclib::g_trackKey = (*(uint64_t**)keys)[4];
+        lanes->at.put(0x178 - 8, *(uint64_t*)keys); livelib::g_trackKey = (*(uint64_t**)keys)[4];
         if (set(0, 2, 1, 1) != 1 || g_clip.factory != factory || g_clip.value != 1 || g_clip.sequence || g_clip.row != 1 || g_clip.key != (char*)lanes + 0x178 + 2) { printf("not set: %lld\n", (long long)v[0]); return 1; }
         if (set(2, 2, 1, 0xff102030) != 1 || (uint32_t)g_clip.value != 0xff102030) { printf("colour\n"); return 1; }
         const int n = g_clip.n;
@@ -337,9 +337,9 @@ int main()
         call(dp, v, 22, 0, a + 1, b); if (v[0]) { printf("inserts of another track\n"); return 1; }
         // cmd 23: the window of one effect
         call(-1, v, 23); if (v[0] || v[1]) { printf("window without the function\n"); return 1; }
-        mpclib::g_open = (uint64_t)(uintptr_t)&openWindow; static Effects* volatile effects; effects = new Effects; static EngineMode* volatile mode; mode = new EngineMode;
+        livelib::g_open = (uint64_t)(uintptr_t)&openWindow; static Effects* volatile effects; effects = new Effects; static EngineMode* volatile mode; mode = new EngineMode;
         call(-1, v, 23); if (v[0] || !v[1] || v[2]) { printf("window without the objects\n"); return 1; }
-        mpclib::g_engine = (uint64_t)(uintptr_t)(MpcEngine*)engine; engine->at.put(0x700 - 8, (Effects*)effects); engine->at.put(0x720 - 8, (Effects*)effects); engine->at.put(0x210 - 8, (EngineMode*)mode);
+        livelib::g_engine = (uint64_t)(uintptr_t)(MpcEngine*)engine; engine->at.put(0x700 - 8, (Effects*)effects); engine->at.put(0x720 - 8, (Effects*)effects); engine->at.put(0x210 - 8, (EngineMode*)mode);
         call(-1, v, 23); if (v[0] != 1 || effects->n) { printf("window: %lld %lld %lld\n", (long long)v[1], (long long)v[2], (long long)v[3]); return 1; }
         call(dp, v, 23, 2, a, b); if (v[0] != 1 || effects->n != 1 || effects->slot != 2 || effects->mode != mode || effects->mixable != (char*)drum->x->owner + 0x78) { printf("window of an effect\n"); return 1; }
         list->slots[1] = nullptr; call(dp, v, 23, 1, a, b); if (v[0] != -2) { printf("window of nothing\n"); return 1; }
@@ -358,7 +358,7 @@ int main()
         auto* post = new ((char*)drum->x->owner + 0x570) MixableMeter; auto* bus = new ((char*)submix->strip + 0x570) MixableMeter;
         MixableMeter* notes[2] = { new ((char*)drum + 0x5c8) MixableMeter, new ((char*)drum + 0x620) MixableMeter };
         call(dp, v, 29, sp, -1, -1); if (v[1] || post->on) { printf("meters without the known function\n"); return 1; }
-        mpclib::g_meterEnable = (uint64_t)(uintptr_t)+[](void* m, bool x) { ((MixableMeter*)m)->enable(x); };
+        livelib::g_meterEnable = (uint64_t)(uintptr_t)+[](void* m, bool x) { ((MixableMeter*)m)->enable(x); };
         call(dp | 1 << 16, v, 29, -1, -1, -1); if (!(v[1] >> 48 & 1) || post->on || notes[0]->on) { printf("switched on while a window is open\n"); return 1; }
         call(dp, v, 29, sp, -1, -1); if (!post->on || !bus->on || !notes[0]->on || !notes[1]->on) { printf("meters are off\n"); return 1; }
         post->l = 0.5f; post->r = 2.0f; notes[0]->l = 0.8f; notes[1]->r = 0.4f; bus->l = NAN; bus->r = 50.0f;
@@ -373,14 +373,14 @@ int main()
     {
         call(-1, v, 30); if (v[0] || v[1] != 2) { printf("Q-Links without the functions: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
         const uint64_t f[5] = { (uint64_t)(uintptr_t)&qMode, (uint64_t)(uintptr_t)&qGroup, (uint64_t)(uintptr_t)&qInt, (uint64_t)(uintptr_t)&qFlag, (uint64_t)(uintptr_t)&qInt };
-        memcpy(mpclib::g_q, f, sizeof f);
+        memcpy(livelib::g_q, f, sizeof f);
         call(-1, v, 30); if (v[0] || v[1] != 3) { printf("Q-Links without the objects: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
         auto* holder = new Holder; auto* ctrl = new QLinkModeController; auto* learn = new Learn; g_group = new Group;
         holder->at.put(0x158, ctrl); holder->at.put(0x08, learn); for (const int p : { 0x38, 0x58, 0x78, 0x98 }) learn->at.put(p + 0x10, learn->at.b + p + 8);
         engine->at.put(0xdc0 - 8, holder);
         call(-1, v, 30); if (v[0] != 1 || v[1] != 1 << 9 || v[2] != -1) { printf("Q-Links: %lld %llx\n", (long long)v[0], (long long)v[1]); return 1; }
         call(0, v, 32, 1); call(0, v, 30); if ((v[1] & 255) != 1 || v[2] != -1) { printf("a group nobody checked\n"); return 1; }
-        mpclib::g_qGroup = *(uint64_t*)&g_group->in;
+        livelib::g_qGroup = *(uint64_t*)&g_group->in;
         call(0, v, 30); if (v[0] != 1 || v[2] != 0) { printf("no assignments: %lld\n", (long long)v[2]); return 1; }
         for (const int id : { 7, 8, 9 }) { auto a = std::make_shared<ProjectControlAssignment>(); a->data->put<int>(8, id); a->data->put<int>(0x18, 257); a->data->put(0x10, drum); g_group->in.control->targets.push_back(a); }
         g_group->in.layout();
@@ -394,12 +394,12 @@ int main()
         std::thread([&] { call(0, v, 32, 2); }).join(); if (v[0] != -1) { printf("Q-Links on another thread\n"); return 1; }
         engine->at.put(0xdd0 - 8, holder); call(-1, v, 30); if (v[0] != 1) { printf("the same object twice\n"); return 1; }
         learn->at.put<int>(0x58 + 0x1c, 9); call(-1, v, 30); if (v[0] || v[1] != 3) { printf("nonsense in LEARN\n"); return 1; } learn->at.put<int>(0x58 + 0x1c, 0);
-        mpclib::g_engine = 0; for (int w = 0; (call(-1, v, 30), v[0] == -2) && w < 6000; ++w) usleep(10000);
-        if (v[0] || v[1] != 2 || !mpclib::g_engine) { printf("looking for the engine: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
+        livelib::g_engine = 0; for (int w = 0; (call(-1, v, 30), v[0] == -2) && w < 6000; ++w) usleep(10000);
+        if (v[0] || v[1] != 2 || !livelib::g_engine) { printf("looking for the engine: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
     // somebody starts a scan of the tracks and never comes back for it
-    mpclib::g_engine = 0; call(-1, v, 11); if (v[0] != -1) { printf("no new scan\n"); return 1; }
+    livelib::g_engine = 0; call(-1, v, 11); if (v[0] != -1) { printf("no new scan\n"); return 1; }
     for (int w = 0; (call(-1, v, 30), v[0] == -2) && w < 1000; ++w) usleep(10000);
-    if (v[0] || v[1] != 2 || !mpclib::g_engine) { printf("a scan nobody takes: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
+    if (v[0] || v[1] != 2 || !livelib::g_engine) { printf("a scan nobody takes: %lld %lld\n", (long long)v[0], (long long)v[1]); return 1; }
     call(-1, v, 11); if (v[0] < 1) { printf("the tracks of that scan are gone: %lld\n", (long long)v[0]); return 1; }
         engine->at.put<uint64_t>(0xdc0 - 8, 0); engine->at.put<uint64_t>(0xdd0 - 8, 0); call(0, v, 17);
     }
@@ -407,7 +407,7 @@ int main()
     static Project* volatile project; project = new Project; engine->at.put(0x4c0 - 8, (Project*)project); Block* prop = &project->at; const size_t q = 0xb20 - 8;
     if (v[4] != -1) { printf("quantization without the function\n"); return 1; }
     call(5, v, 21); if (v[0]) { printf("set without the function\n"); return 1; }
-    mpclib::g_quantise = (uint64_t)(uintptr_t)&setMonitor;
+    livelib::g_quantise = (uint64_t)(uintptr_t)&setMonitor;
     call(0, v, 17); if (v[0] != 1 || v[4] != -2) { printf("not a property\n"); return 1; }
     prop->put(q + 0x10, prop->b + q + 8); prop->put<int>(q + 0x50, 5);
     call(0, v, 17); if (v[0] != 1 || v[4] != 6) { printf("quantization is %lld\n", (long long)v[4]); return 1; }
@@ -418,14 +418,14 @@ int main()
     prop->put<int>(q + 0x50, 5000); call(5, v, 21); if (v[0]) { printf("something else there\n"); return 1; }
     prop->put<int>(q + 0x50, 5); engine->at.put(0x4c0 - 8, seq); call(5, v, 21); if (v[0]) { printf("set in another class\n"); return 1; }
     {   // a second script scans: everybody keeps their places
-        using R = mpclib::RouteTrack;
+        using R = livelib::RouteTrack;
         const auto is = [](const std::vector<R>& a, std::initializer_list<uint64_t> b) { size_t i = 0; if (a.size() != b.size()) return false; for (uint64_t x : b) if (a[i++].track != x) return false; return true; };
-        const std::vector<R> a = mpclib::keepPlaces({}, {{10, 7}, {20, 7}, {30, 8}, {40, 7}});
-        if (!is(a, {10, 20, 30, 40}) || !is(mpclib::keepPlaces(a, {{40, 7}, {30, 8}, {20, 7}, {10, 7}}), {10, 20, 30, 40})) { printf("places moved\n"); return 1; }
-        if (!is(mpclib::keepPlaces(a, {{40, 7}, {10, 7}}), {10, 0, 0, 40}) || !is(mpclib::keepPlaces(a, {{10, 7}, {20, 7}}), {10, 20})) { printf("tracks gone\n"); return 1; }
-        if (!is(mpclib::keepPlaces(a, {{50, 7}, {40, 7}, {60, 7}, {10, 7}, {70, 7}}), {10, 50, 60, 40, 70}) || !is(mpclib::keepPlaces(a, {}), {})) { printf("new tracks\n"); return 1; }
-        mpclib::g_routes = {{0, 1}}; call(0, v, 11); if (v[0] != 1 || v[4] != 2) { printf("an empty place\n"); return 1; }
+        const std::vector<R> a = livelib::keepPlaces({}, {{10, 7}, {20, 7}, {30, 8}, {40, 7}});
+        if (!is(a, {10, 20, 30, 40}) || !is(livelib::keepPlaces(a, {{40, 7}, {30, 8}, {20, 7}, {10, 7}}), {10, 20, 30, 40})) { printf("places moved\n"); return 1; }
+        if (!is(livelib::keepPlaces(a, {{40, 7}, {10, 7}}), {10, 0, 0, 40}) || !is(livelib::keepPlaces(a, {{10, 7}, {20, 7}}), {10, 20})) { printf("tracks gone\n"); return 1; }
+        if (!is(livelib::keepPlaces(a, {{50, 7}, {40, 7}, {60, 7}, {10, 7}, {70, 7}}), {10, 50, 60, 40, 70}) || !is(livelib::keepPlaces(a, {}), {})) { printf("new tracks\n"); return 1; }
+        livelib::g_routes = {{0, 1}}; call(0, v, 11); if (v[0] != 1 || v[4] != 2) { printf("an empty place\n"); return 1; }
     }
-    printf("mpclib: ok\n");
+    printf("livelib: ok\n");
     return 0;
 }
