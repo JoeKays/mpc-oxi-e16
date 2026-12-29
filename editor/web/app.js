@@ -158,7 +158,7 @@
       if (Live.where() !== null) { const s = isSynced(); $('export').textContent = s ? 'Saved on the MPC' : 'Save to MPC'; $('export').className = s ? '' : 'on'; }
       return;
     }
-    $('top').replaceChildren(h('h1', {}, 'E16 Layouts'),
+    $('top').replaceChildren(h('h1', {}, 'Live Web E16'),
       text('Mapping name', map.meta.name, (v) => edit(() => { map.meta.name = v; }, 'name'), { maxLength: 80 }),
       ...(!mixer ? [] : [['Clips', 'The clip matrix of the MPC'], ['Mixer', 'All channels of the MPC: faders, meters, pan and sends']].map(([t, title]) => btn(t, () => { location.href = '../webmixer/#' + t.toLowerCase(); }, { title }))),
       location.protocol === 'file:' ? '' : btn('Log', () => { window.open((Live.where() ? Live.where() + '/e16layout/' : '') + 'log.html', 'oxie16-log'); }, { title: 'Versions and messages of OXIE16 on the MPC' }),
