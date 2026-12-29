@@ -29,7 +29,7 @@ setup() {   # name
     fake_so "$L/pkg/track-recorder/JoeKays - VST - Track Rec/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
-    for a in sidekick:sidekick:panel.so:sidekick.conf output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so:; do
+    for a in sidekick:sidekick:panel.so:sidekick.conf output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so: oxi-e16:oxi-e16:oxi-e16.so:; do
         IFS=: read -r dir id so conf <<< "$a"
         mkdir -p "$L/pkg/$dir"
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
@@ -104,6 +104,12 @@ for v in "bridge oxie16bridge.so oxie16web -" "test mpclib.so mpcweb mpcweb.conf
     check "$1: an update keeps the setting" grep -qx bind=192.168.1.5 "$A/live-web-server/live-web-server.conf"
     for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "$1: $x registered" preloads "$x"; done
 done
+
+echo "-- another MIDI port"
+setup port; O="$D/nvme/MPC Documents/Devices/OXIE16"; mkdir -p "$O"; printf 'input=My & | Port\r\noutput=Out\r\nchecksum=9\r\n' > "$O/OXIE16.ini"
+printf 'input=E16\noutput=E16\nchecksum=1\n' > "$L/pkg/OXIE16.ini"; run
+check "port: it stays, the checksum is the new one" test "$(cat "$O/OXIE16.ini" | tr '\n' ';')" = "input=My & | Port;output=Out;checksum=1;"
+check "port: the add-in is registered" preloads oxi-e16/oxi-e16.so
 
 echo "-- newer versions from the catalog"
 setup newer; run

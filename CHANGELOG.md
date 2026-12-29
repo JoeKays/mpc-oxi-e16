@@ -17,7 +17,8 @@
   The E16 needs neither the editor nor the server.
 - **Library and web server are two add-ins with their own names now,** Live Library and Live Web Server. The server starts with the MPC and needs no script.
 - **The Live Web Mixer and the layout editor, Live Web E16, are add-ins too.** The mixer brings its script along.
-- The installer leaves newer versions alone that came from the Open MPC catalog.
+- The controller script for the E16 is an add-in too, OXI E16 for MPC, so it can be installed and updated from the Open MPC catalog.
+- The installer leaves newer versions alone that came from the Open MPC catalog, and another MIDI port in `OXIE16.ini` stays.
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
 - **Mixer and clips are now the Live Web Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings

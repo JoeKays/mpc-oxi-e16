@@ -56,7 +56,11 @@ fi
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     step "1/$STEPS controller script -> /nvme/MPC Documents/Devices/OXIE16/"
     DEVDIR="$ROOT/nvme/MPC Documents/Devices/OXIE16"
+    port() { sed -n "s/^$1=//p" "$DEVDIR/OXIE16.ini" 2>/dev/null | tr -d '\r' | head -n 1 | sed 's/[&|\\]/\\&/g'; }
+    IN=$(port input); OUT=$(port output)                      # the MIDI port may be another one here
     if mkdir -p "$DEVDIR" && cp "$PKG/OXIE16.lua" "$PKG/OXIE16.ini" "$DEVDIR/"; then
+        [ -z "$IN" ] || sed -i "s|^input=.*|input=$IN|" "$DEVDIR/OXIE16.ini"
+        [ -z "$OUT" ] || sed -i "s|^output=.*|output=$OUT|" "$DEVDIR/OXIE16.ini"
         sha256sum "$DEVDIR/OXIE16.lua" "$DEVDIR/OXIE16.ini" >> "$LOG" 2>&1
         ok "controller pair copied to $DEVDIR"
     else
@@ -168,6 +172,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     [ -f "$ADDINS/e16layout/live-web-e16.so" ] || rm -rf "${ADDINS:?}/e16layout"
     addin webmixer webmixer "Live Web Mixer"
     addin e16layout e16layout "Live Web E16"
+    addin oxi-e16 oxi-e16 "OXI E16 for MPC"                   # keeps the script of step 1 in its place, updates come from the catalog
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then

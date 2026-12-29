@@ -10,6 +10,7 @@
 #   pkg/output-recorder/                         Live Output Recorder
 #   pkg/live-library/, live-web-server/   library and web server (scripts/pack-addin.sh)
 #   pkg/oxie16/                           the old address of the editor
+#   pkg/oxi-e16/                          the E16 script as an add-in (scripts/pack-e16.sh)
 #   pkg/e16layout/                        layout editor (scripts/pack-editor.sh)
 #   pkg/track-recorder/                     Live Track Recorder VST2 insert plugin
 #   pkg/addin-restore-patch.sh            reboot persistence patch
@@ -47,6 +48,7 @@ need build/trackmap/WebMixer.ini
 need build/trackmap/webmixer/web.conf
 need mixer/build/arm64/live-web-mixer.so      # sh mixer/build.sh arm64, before pack-mixer.sh
 need editor/build/arm64/live-web-e16.so       # sh editor/build.sh arm64
+need addin/build/arm64/oxi-e16.so             # sh addin/build.sh arm64
 
 # --- sidekick panel add-in
 need tools/sidekick-addin/panel.so
@@ -97,6 +99,7 @@ cp output-recorder/build-aarch64/live-output-recorder.so \
 # 4. library and web server, layout editor
 bash scripts/pack-addin.sh "$PKG"
 bash scripts/pack-editor.sh "$PKG"
+bash scripts/pack-e16.sh "$PKG"
 
 # 5. VST2 meter insert plugin
 mkdir -p "$PKG/track-recorder"
