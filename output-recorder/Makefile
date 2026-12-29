@@ -33,7 +33,7 @@ aarch64-cc: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h
 	mkdir -p build-aarch64
 	aarch64-linux-gnu-gcc -shared $(DEVFLAGS) -o build-aarch64/live-output-recorder.so meter.c -lm
 
-host-test: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h test_meter.c test_button.c
+host-test: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h test_meter.c test_button.c test_rec.c
 	mkdir -p build-host
 	$(CC_HOST) $(CFLAGS) -shared -o build-host/live-output-recorder.so meter.c -lm
 	$(CC_HOST) $(CFLAGS) -o build-host/test_meter test_meter.c
@@ -41,6 +41,9 @@ host-test: meter.c alsa_abi.h oxie16_rec.h oxie16_button.h oxie16_flac.h test_me
 	$(CC_HOST) $(CFLAGS) -shared -DFAKE -o build-host/libfake.so test_button.c -lpthread
 	$(CC_HOST) $(CFLAGS) -o build-host/test_button test_button.c -Lbuild-host -lfake -Wl,-rpath,$(CURDIR)/build-host -ldl
 	LD_PRELOAD=$(CURDIR)/build-host/live-output-recorder.so $(CURDIR)/build-host/test_button
+	$(CC_HOST) $(CFLAGS) -shared -DFAKE -o build-host/libfakepcm.so test_rec.c
+	$(CC_HOST) $(CFLAGS) -o build-host/test_rec test_rec.c -Wl,--no-as-needed -Lbuild-host -lfakepcm -Wl,-rpath,$(CURDIR)/build-host -ldl
+	LD_PRELOAD=$(CURDIR)/build-host/live-output-recorder.so $(CURDIR)/build-host/test_rec
 
 clean:
 	rm -rf build-aarch64 build-host

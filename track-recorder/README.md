@@ -1,6 +1,6 @@
 # Live Track Recorder (VST2 insert)
 
-On the MPC the insert is called `Track Rec`, that fits on a slot. Records your tracks while the MPC plays, one FLAC file (24 bit) per track, all starting in the same moment. It works on tracks, submixes
+On the MPC the insert is called `Track Rec`, that fits on a slot. Records your tracks live, whether the MPC plays or is stopped, one FLAC file (24 bit) per track, all starting in the same moment. It works on tracks, submixes
 and returns, before the fader. The files are in `MPC Documents/Recordings`. This has nothing to do with the stem separation of the MPC.
 
 Its page says how many inserts there are and how many will record (`5/6 tracks armed`; an insert that is switched off or on a

@@ -1,10 +1,13 @@
 # Live Output Recorder (add-in)
 
-Records the outputs 1/2, 3/4, 5/6 and 7/8 while the MPC plays, one FLAC file per pair, after the faders. The files are in
+Records the outputs of the MPC, one FLAC file (24 bit) per stereo pair, after the faders. The files are in
 `MPC Documents/Recordings`. Up to v1.9.3 it was called OXIE16 Meter.
 
-**Hold Shift and press Rec to Arrange** to start, the same again to stop. It needs nothing else, no page and no controller. It does not start
-the MPC, press Play too. While it records the light of the button blinks, bright while Rec to Arrange is on and dimmed while it is off; if it cannot start, the light flickers for a second. Without
+Out 1/2 always gets a file. Every other output gets one as soon as something plays on it, with silence in front, so all files start
+together and have the same length. An output that stays silent gets none.
+
+**Hold Shift and press Rec to Arrange** to start, the same again to stop. It needs nothing else, no page and no controller. It records live, whether the MPC plays or is stopped.
+While it records the light of the button blinks, bright while Rec to Arrange is on and dimmed while it is off; if it cannot start, the light flickers for a second. Without
 Shift the button does what it always did. `Outputs` in the [Live Mixer](../docs/MIXER.md) and the E16 start and stop the same recording and
 show how long it runs.
 
@@ -67,7 +70,7 @@ this wraps `ioctl` and, for the button, `snd_rawmidi_open/close/read/write`; all
 ## Build (WSL)
 
 ```sh
-make host-test   # x86_64 tests: must print SELF-TEST PASSED and BUTTON TEST PASSED
+make host-test   # x86_64 tests: must print SELF-TEST, BUTTON TEST and RECORDER TEST PASSED
 make aarch64     # -> build-aarch64/live-output-recorder.so (docker gcc:14-bookworm arm64 image)
 ```
 

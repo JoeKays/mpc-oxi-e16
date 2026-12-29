@@ -296,7 +296,7 @@ output-strip mutes):
 
 ### The Live Output Recorder
 
-The same add-in records the outputs 1/2 to 7/8, one FLAC file per pair. Hold Shift and press Rec to Arrange on the MPC to start and to stop, its
+The same add-in records the outputs, one FLAC file for every stereo pair that plays, also while the MPC is stopped. Hold Shift and press Rec to Arrange on the MPC to start and to stop, its
 light blinks meanwhile, bright while Rec to Arrange is on, dimmed while it is off. The E16 and the Live Mixer show that recording too and can stop it. More: `output-recorder/README.md`.
 
 ### The Live Track Recorder

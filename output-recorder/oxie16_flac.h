@@ -302,4 +302,21 @@ static size_t fl_encode_frame(flac_work *w, const int32_t *L, const int32_t *R, 
     return bw.n;
 }
 
+/* A full frame of digital silence, the same bytes fl_encode_frame() makes of zeros (at most 21). */
+#define FL_SILENCE_MAX 24
+static inline size_t fl_silence(uint8_t *o, unsigned rate, uint32_t frameno)
+{
+    fl_tables();
+    size_t n = 0;
+    o[n++] = 0xFF; o[n++] = 0xF8;
+    o[n++] = (uint8_t)((12 << 4) | fl_ratecode(rate));
+    o[n++] = (uint8_t)((1 << 4) | (6 << 1));
+    n += fl_utf8(frameno, o + n);
+    o[n] = fl_crc8(o, n); n++;
+    memset(o + n, 0, 8); n += 8;                                  /* two CONSTANT subframes: type + 24 bit */
+    uint16_t crc = fl_crc16(o, n);
+    o[n++] = (uint8_t)(crc >> 8); o[n++] = (uint8_t)crc;
+    return n;
+}
+
 #endif /* OXIE16_FLAC_H */

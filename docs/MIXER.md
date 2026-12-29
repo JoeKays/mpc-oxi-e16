@@ -17,7 +17,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
 - **Record, Overdub, Stop, Play, Play Start** are in the bar on top. Play is green while the MPC plays, Record and
   Overdub are red while they are on and blink until the MPC plays.
 - **Tracks** and **Outputs** in the same bar start and stop the [Live Track Recorder](../track-recorder/README.md) and the
-  [Live Output Recorder](../output-recorder/README.md) and show how long they run. Tracks writes one FLAC file per channel, Outputs one per output pair. They do not start the MPC, press Play too. **Shift + Rec to Arrange** on the MPC does the same as Outputs. The files are in
+  [Live Output Recorder](../output-recorder/README.md) and show how long they run. Tracks writes one FLAC file per channel, Outputs one for Out 1/2 and for every other output pair that plays. They record live, whether the MPC plays or is stopped. **Shift + Rec to Arrange** on the MPC does the same as Outputs. The files are in
   `MPC Documents/Recordings`.
 - **+ Track:** set up a track the way you like it, for example with its output on a submix and `Track Rec` on insert 4,
   select it and choose `Save the selected track as template`. From then on the same menu makes new tracks from it, with

@@ -127,7 +127,7 @@ int main(void)
     ioctl(fd, OX_PCM_IOCTL_WRITEI_FRAMES, &x);
 
     CHECK(sends(panel, "\x90\x20\0\x90\x20", 5, "\x90\x20\0\x90\x20") && sends(panel, "\x7F", 1, "\0"), "a message in two parts, Shift still held");
-    CHECK(until(1) && files(dir) == 2, "it records, one file per pair");
+    CHECK(until(1) && files(dir) == 1, "it records, silent outputs get no file");
     snd_rawmidi_write(panel, "\xF0\x47", 2);                      /* the MPC is in the middle of a long message */
     usleep(50000); fake_sent(b);
     usleep(900000);
@@ -153,7 +153,7 @@ int main(void)
     usleep(500000);
     CHECK(until(1) && fake_sent(b) >= 3, "started by a script: the light blinks too");
     status(v, 2);
-    CHECK(until(0) && files(dir) == 4, "and stopped by it");
+    CHECK(until(0) && files(dir) == 2, "and stopped by it");
     snd_rawmidi_close(panel);
     close(fd);
     snprintf(path, sizeof path, "rm -rf %s", dir);

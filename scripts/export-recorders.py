@@ -33,7 +33,7 @@ for f in ("plugin.json", "ui.json"):
 put("scripts/build-track-recorder.py", TRACK / "build.py", ("scripts/build-track-recorder.py", "build.py"), ("scripts\\\\build-track-recorder.py", "build.py"),
     ("from the e16-main repo", ""), ("<repo>/track-recorder", "<repo>"), ("track-recorder/README.md", "README.md"))
 
-for f in ("meter.c", "alsa_abi.h", "oxie16_flac.h", "oxie16_rec.h", "oxie16_button.h", "test_meter.c", "test_button.c", "Makefile", "addin.manifest"):
+for f in ("meter.c", "alsa_abi.h", "oxie16_flac.h", "oxie16_rec.h", "oxie16_button.h", "test_meter.c", "test_button.c", "test_rec.c", "Makefile", "addin.manifest"):
     put("output-recorder/" + f, OUTPUT / f)
 for d in (TRACK, OUTPUT):
     put("LICENSE", d / "LICENSE")

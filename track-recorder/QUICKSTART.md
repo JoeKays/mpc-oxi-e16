@@ -1,6 +1,6 @@
 # Live Track Recorder
 
-Records your tracks while the MPC plays, one FLAC file per track, into `MPC Documents/Recordings`. It works on tracks, submixes and returns.
+Records your tracks live, whether the MPC plays or is stopped, one FLAC file per track, into `MPC Documents/Recordings`. It works on tracks, submixes and returns.
 Start and stop it with `Record Tracks` on the page of any of the inserts, with `Tracks` in the Live Mixer or on an OXI E16. It works
 without those two. Everything ships prebuilt.
 

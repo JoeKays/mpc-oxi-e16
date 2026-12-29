@@ -11,6 +11,6 @@
   "shortName": "Track Rec",
   "file32": "VST/live-track-recorder-arm32.so",
   "file64": "VST/live-track-recorder-arm64.so",
-  "description": "Records the tracks it sits on while the MPC plays, one FLAC file per track. The sound passes through unchanged.",
+  "description": "Records the tracks it sits on live, whether the MPC plays or is stopped, one FLAC file per track. The sound passes through unchanged.",
   "license": "MIT"
 }

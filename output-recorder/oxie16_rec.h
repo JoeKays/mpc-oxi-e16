@@ -2,17 +2,20 @@
  * oxie16_rec.h - stage 1 recorder for the live-output-recorder tap.
  *
  * Included by oxie16_meter.c right before the interposers (see the 5 hooks
- * listed in README-rec.txt). Records one or two stereo pairs of the live
- * playback stream to 24-bit WAV files (one stereo file per pair).
+ * listed in README-rec.txt). Records the live playback stream to 24-bit
+ * FLAC files, one stereo file per output pair. Out 1/2 has its file from the
+ * start; another pair gets one with its first block that is not silent
+ * (REC_SIGNAL), with silence in front of it, so all files start together and
+ * have the same length.
  *
  * Threading model:
  *  - audio thread (inside the WRITEI ioctl wrapper, AFTER the real ioctl
- *    returned): rec_after_writei() converts the selected channels to
+ *    returned): rec_after_writei() converts all channel pairs to
  *    left-justified int32 and copies them into a preallocated lock-free
  *    SPSC ring. No malloc, no file I/O, no logging, no locks.
  *  - writer thread (detached, nice +10): drains the ring, converts to
  *    24-bit packed, writes with raw syscalls (bypasses every libc wrapper,
- *    including the sidekick add-in's), refreshes the WAV header every ~2 s
+ *    including the sidekick add-in's), refreshes the FLAC header every ~2 s
  *    of audio, finalizes on stop.
  *  - control thread (the Lua caller, or the one of oxie16_button.h): rec_start() / rec_stop() / status via
  *    oxie16_rec(), same in-place INTEGER slot contract as the other bridge
@@ -29,7 +32,7 @@
  * by exactly `drops` frames.
  *
  * Env: OXIE16_REC_DIR       output dir (default /data/tmp; one level is created)
- *      OXIE16_REC_RING_SECS ring length in seconds (default 16)
+ *      OXIE16_REC_RING_SECS ring length in seconds (default 8)
  */
 #ifndef OXIE16_REC_H
 #define OXIE16_REC_H
@@ -45,7 +48,8 @@
 #include <sys/syscall.h>
 #include "oxie16_flac.h"
 
-#define REC_MAXFILES 4
+#define REC_MAXFILES (MAXCH / 2)
+#define REC_SIGNAL   8                /* of 2^23, -120 dBFS: below it a pair counts as silent */
 #define REC_CHUNK    FLAC_BS          /* frames per writer/encoder iteration */
 
 enum { REC_IDLE = 0, REC_RUN = 1, REC_FIN = 2 };   /* FIN = stop requested, draining */
@@ -228,13 +232,52 @@ static void rec_flush_flac(Rec *r, unsigned f, unsigned n, int *werr)
     r->fbytes[f] += sz;
 }
 
+/* the file of a pair: header, then as many silent blocks as the others already have */
+static int rec_open_pair(Rec *r, unsigned f, unsigned blocks)
+{
+    unsigned char b[4096];
+    r->fl_frameno[f] = blocks; r->fl_min[f] = ~0u; r->fl_max[f] = 0; r->fbytes[f] = 0;
+    int fd = real_open(r->path[f], O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return 0;
+    fl_streaminfo(b, r->rate, FLAC_BS, FLAC_BS, 0, 0, 0);
+    size_t n = 42;
+    for (unsigned i = 0; i < blocks; i++) {
+        size_t k = fl_silence(b + n, r->rate, i);
+        if (k < r->fl_min[f]) r->fl_min[f] = (unsigned)k;
+        if (k > r->fl_max[f]) r->fl_max[f] = (unsigned)k;
+        r->fbytes[f] += k; n += k;
+        if (n > sizeof b - FL_SILENCE_MAX) { if (rec_fullwrite(fd, b, n) < 0) { real_close(fd); return 0; } n = 0; }
+    }
+    if (rec_fullwrite(fd, b, n) < 0) { real_close(fd); return 0; }
+    r->fd[f] = fd;
+    return 1;
+}
+
+static int rec_silent(const Rec *r, unsigned f, unsigned n)
+{
+    const int32_t *b = r->facc + (size_t)f * 2 * FLAC_BS;
+    for (unsigned i = 0; i < n; i++)
+        if (b[i] >= REC_SIGNAL || b[i] <= -REC_SIGNAL || b[FLAC_BS + i] >= REC_SIGNAL || b[FLAC_BS + i] <= -REC_SIGNAL) return 0;
+    return 1;
+}
+
+/* one block of every pair; `blocks` = blocks before it */
+static void rec_flush_all(Rec *r, unsigned n, unsigned blocks, int *werr)
+{
+    for (unsigned f = 0; f < r->nfiles; f++) {
+        if (r->fd[f] < 0) {
+            if (*werr || rec_silent(r, f, n)) continue;
+            if (!rec_open_pair(r, f, blocks)) { *werr = 1; continue; }
+        }
+        rec_flush_flac(r, f, n, werr);
+    }
+}
+
 static void rec_hdr_update(Rec *r, unsigned long long frames, int sync)
 {
     unsigned char h[42];
-    unsigned bmin = FLAC_BS, bmax = FLAC_BS;
     for (unsigned f = 0; f < r->nfiles; f++) {
-        if (r->fl_min[f] != ~0u && r->fl_min[f] < bmin) bmin = r->fl_min[f];
-        if (r->fl_max[f] > bmax) bmax = r->fl_max[f];
+        if (r->fd[f] < 0) continue;
         fl_streaminfo(h, r->rate,
                       r->fl_min[f] == ~0u ? FLAC_BS : (r->fl_min[f] < 16 ? 16 : r->fl_min[f]),
                       r->fl_max[f] ? r->fl_max[f] : FLAC_BS,
@@ -259,6 +302,7 @@ static void *rec_writer(void *unused)
     const unsigned long long mask = r->cap - 1;
     const unsigned long long hdr_every = (unsigned long long)r->rate * 2;
     unsigned long long tail = 0, hdr_at = 0, written = 0;
+    unsigned blocks = 0;
     int werr = 0;
     r->faccn = 0;
 
@@ -282,8 +326,7 @@ static void *rec_writer(void *unused)
                 base[FLAC_BS + r->faccn]  = rec_to24(src[2 * f + 1]);
             }
             if (++r->faccn >= FLAC_BS) {
-                for (unsigned f = 0; f < nf; f++)
-                    rec_flush_flac(r, f, FLAC_BS, &werr);
+                rec_flush_all(r, FLAC_BS, blocks++, &werr);
                 r->faccn = 0;
             }
         }
@@ -299,13 +342,11 @@ static void *rec_writer(void *unused)
         }
     }
     if (r->faccn > 0) {
-        for (unsigned f = 0; f < nf; f++)
-            rec_flush_flac(r, f, r->faccn, &werr);
-        written += r->faccn;
+        rec_flush_all(r, r->faccn, blocks, &werr);
         r->faccn = 0;
     }
     rec_hdr_update(r, written, 1);
-    for (unsigned f = 0; f < nf; f++) real_close(r->fd[f]);
+    for (unsigned f = 0; f < nf; f++) if (r->fd[f] >= 0) { real_close(r->fd[f]); r->fd[f] = -1; }
     free(r->facc); r->facc = NULL;
     atomic_store(&r->state, REC_IDLE);
     return NULL;
@@ -326,7 +367,6 @@ static int rec_begin(int64_t p0, int64_t p1)
         return rec_fail(REC_E_NOSTREAM);
     if (!s->physbytes || !rec_fmt_ok(s->fmt)) return rec_fail(REC_E_FORMAT);
 
-    /* always record all available output pairs (up to 4) */
     unsigned nf = s->channels / 2;
     if (nf > REC_MAXFILES) nf = REC_MAXFILES;
     if (nf == 0) return rec_fail(REC_E_PAIR);
@@ -336,8 +376,8 @@ static int rec_begin(int64_t p0, int64_t p1)
     (void)p0; (void)p1;
 
     const char *e = getenv("OXIE16_REC_RING_SECS");
-    double secs = e ? strtod(e, NULL) : 16.0;
-    if (!(secs >= 0.01) || secs > 120.0) secs = 16.0;
+    double secs = e ? strtod(e, NULL) : 8.0;
+    if (!(secs >= 0.01) || secs > 120.0) secs = 8.0;
     unsigned long long cap = 4096;
     while (cap < (unsigned long long)(secs * s->rate)) cap <<= 1;
     size_t need = (size_t)(cap * nf * 2 * sizeof(int32_t));
@@ -369,41 +409,19 @@ static int rec_begin(int64_t p0, int64_t p1)
              tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
              tm.tm_hour, tm.tm_min, tm.tm_sec);
 
-    static const char *pairname[4] = { "out12", "out34", "out56", "out78" };
-    int opened = 0;
-    for (unsigned f = 0; f < nf; f++) {
-        if (r->project[0])
-            snprintf(r->path[f], sizeof r->path[f], "%s/%s_%s_%s.flac",
-                     dir, stamp, r->project, pairname[f]);
-        else
-            snprintf(r->path[f], sizeof r->path[f], "%s/%s_%s.flac",
-                     dir, stamp, pairname[f]);
-        r->fd[f] = real_open(r->path[f], O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (r->fd[f] < 0) {
-            for (int k = 0; k < opened; k++) real_close(r->fd[k]);
-            free(r->facc); r->facc = NULL;
-            return rec_fail(REC_E_OPEN);
-        }
-        opened++;
-    }
-    /* write initial FLAC stream headers (fLaC + STREAMINFO placeholder) */
-    unsigned char h[42];
-    fl_streaminfo(h, s->rate, FLAC_BS, FLAC_BS, 0, 0, 0);
-    for (unsigned f = 0; f < nf; f++) {
-        r->fl_frameno[f] = 0;
-        r->fl_min[f] = ~0u; r->fl_max[f] = 0;
-        r->fbytes[f] = 0;
-        if (rec_fullwrite(r->fd[f], h, 42) < 0) {
-            for (unsigned k = 0; k < nf; k++) real_close(r->fd[k]);
-            free(r->facc); r->facc = NULL;
-            return rec_fail(REC_E_OPEN);
-        }
-    }
-
     r->slot = s; r->nfiles = nf;
-    for (unsigned f = 0; f < nf; f++) r->pair[f] = pair[f];
+    for (unsigned f = 0; f < nf; f++) {
+        r->pair[f] = pair[f];
+        r->fd[f] = -1; r->fbytes[f] = 0;
+        snprintf(r->path[f], sizeof r->path[f], "%s/%s_%s%sout%u-%u.flac", dir, stamp,
+                 r->project, r->project[0] ? "_" : "", 2 * pair[f] + 1, 2 * pair[f] + 2);
+    }
     r->rate = s->rate; r->srcch = s->channels; r->fmt = (unsigned)s->fmt;
     r->physbytes = s->physbytes; r->cap = cap;
+    if (!rec_open_pair(r, 0, 0)) {
+        free(r->facc); r->facc = NULL;
+        return rec_fail(REC_E_OPEN);
+    }
     atomic_store(&r->head, 0); atomic_store(&r->tail, 0);
     atomic_store(&r->drops, 0); atomic_store(&r->written, 0);
     atomic_store(&r->err, REC_E_NONE);
@@ -419,7 +437,7 @@ static int rec_begin(int64_t p0, int64_t p1)
     if (rc != 0) {
         atomic_store(&r->stop_req, 1);
         while (atomic_load(&r->inflight)) rec_msleep(1);
-        for (unsigned f = 0; f < nf; f++) real_close(r->fd[f]);
+        real_close(r->fd[0]); r->fd[0] = -1;
         free(r->facc); r->facc = NULL;
         atomic_store(&r->state, REC_IDLE);
         return rec_fail(REC_E_THREAD);
@@ -480,7 +498,7 @@ static int in_nums(const void *L, int nargs, int64_t *vals)
 
 /* rec(cmd, pairA, pairB, 0, 0) -> state, secs, kib, drops, err   (5 int slots)
  *   cmd 0 = status only, 1 = start, 2 = stop
- *   pairA/pairB ignored (always records all output pairs as FLAC).
+ *   pairA/pairB ignored (every output pair that plays is recorded).
  *   state: 0 idle, 1 recording, 2 finalizing. secs/kib/drops describe the
  *   running or most recent recording. err: see REC_E_* (0 = ok). */
 int oxie16_rec(const void *L)
