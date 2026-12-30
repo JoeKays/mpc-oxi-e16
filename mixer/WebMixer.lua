@@ -689,6 +689,10 @@ do
         log(what .. ": started")
       elseif now then R.failed(err) end
     end
+    function R.want(on)                                        -- start or stop, nothing if it is so already
+      local st = poll()
+      if not st or (st == 1 or st == 2) ~= on then R.toggle() end
+    end
     return R
   end
   local function call(f, n, mark, ...)                         -- the results, or nil
@@ -1628,6 +1632,8 @@ do
       elseif x == 4 then callm(mpc.sequencer, "Overdub")
       elseif x == 5 then S.stem.toggle()
       elseif x == 6 then S.rec.toggle()
+      elseif x == 14 or x == 15 then S.stem.want(x == 15)
+      elseif x == 16 or x == 17 then S.rec.want(x == 17)
       elseif x == 7 then X.new.save()
       elseif X.new.KINDS[x - 7] then X.new.make(tick, X.new.KINDS[x - 7][1]) end
       X.playing()

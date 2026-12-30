@@ -303,6 +303,8 @@ H.test("the mixer: all channels, alone and next to the script of the E16", funct
     go(8, { 14, 0, 5 }); go(60); H.eq(pic.rec, 0, "and stopped")
     if not both then sides = (7 | 2 << 3) << 48; run(1); sides = 7 << 48; go(20); H.eq(pic.rec, 2, "started in the plugin"); sides = (7 | 1 << 3) << 48; run(1); sides = 7 << 48; go(60); H.eq(pic.rec, 0, "stopped in the plugin") end
     go(8, { 14, 0, 6 }); go(40); H.eq(pic.rec, 1, "the outputs"); H.eq(table.concat(pic.mix.master, " "), "9 0 0 0"); go(8, { 14, 0, 6 }); go(60); H.eq(pic.rec, 0)
+    go(8, { 14, 5, 15 }, { 14, 6, 17 }); go(40); H.eq(pic.rec, 3, "both recorders at once"); go(8, { 14, 5, 15 }); go(40); H.eq(pic.rec, 3, "start twice: it goes on")
+    go(8, { 14, 5, 14 }, { 14, 6, 16 }); go(60); H.eq(pic.rec, 0, "both stopped"); go(8, { 14, 5, 14 }, { 14, 6, 16 }); go(60); H.eq(pic.rec, 0, "stop twice: nothing starts")
     stem = 9; go(40, { 14, 0, 5 }); H.eq(pic.rec, 0); H.eq(pic.mix.stems[3], 8, "nothing is armed"); H.eq(pic.mix.stems[4], 1, "one failure"); armed, stem = {}, 0; w.S.stem.fails, w.S.stem.err = nil, nil
     sides = 7 << 48 | 1000000 << 24 | 100000
     go(90); H.eq(select(2, ch(4)), "7f55", "left 0 dB, right -20 dB")

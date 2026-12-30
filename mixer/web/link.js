@@ -7,7 +7,7 @@
   // these were part of the page of OXIE16 once: what was set there stays
   try { for (const k of ['split', 'follow', 'panel']) { const x = localStorage.getItem('oxie16-' + k); if (x !== null && localStorage.getItem('webmixer-' + k) === null) localStorage.setItem('webmixer-' + k, x); } } catch (e) { /* private mode */ }
 
-  function set(status) { if (status !== L.status) { L.status = status; onchange('status'); } }
+  function set(status) { if (status !== L.status) { L.status = status; if (status !== 'on') todo.clear(); onchange('status'); } }
   function connect() {
     if (es) es.close();
     es = new EventSource('api/events');
@@ -25,7 +25,8 @@
   }
   setInterval(() => { if (L.status === 'on' && Date.now() - L.at > SILENT) set('lost'); }, 500);
 
-  // what is moved here while a request is under way goes with the next one, only the newest of each counts
+  // what is moved here while a request is under way goes with the next one, only the newest of each counts. Without a connection
+  // nothing is kept: a button must not start something minutes later
   let todo = new Map(), busy = false;
   async function send() {
     if (busy || L.status !== 'on' || !todo.size) return;
@@ -35,7 +36,7 @@
     busy = false;
     send();
   }
-  function mix(op, id, x) { todo.set(op === 1 ? 1 : op * 1000 + id, op === 1 ? `=m1 ${id} ${x}` : `=m${op}.${id} ${x}`); send(); }
+  function mix(op, id, x) { if (L.status !== 'on') return; todo.set(op === 1 ? 1 : op * 1000 + id, op === 1 ? `=m1 ${id} ${x}` : `=m${op}.${id} ${x}`); send(); }
 
   async function list(what) { try { return await (await fetch(what)).json(); } catch (e) { return null; } }
   async function templates() {                               // the kinds of tracks there is a template of

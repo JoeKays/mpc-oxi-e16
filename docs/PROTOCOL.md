@@ -159,7 +159,7 @@ recorders for their state, so a recording that was started on one side shows on 
 | 36 | selects the track and opens a window on the MPC: 0 list of insert effects, 1 track settings, 2-9 the effect in slot 1-8 |
 | 22-24 | rename a track: 22 one byte of the new name (channel = its place, 0-39), then 24 the end (channel = length, value = sum), then 23 with the track and the sum of its old name |
 | 20 | Live Track Recorder on this channel, 0 or 1: the switch "Arm Track" of its Live Track Recorder insert. Not while it records |
-| 14 | transport, channel 0: 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 Live Track Recorder start/stop, 6 the same for the Live Output Recorder, 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `WebMixer.lua`; `api/dir/templates` lists what is there). Works with a window open too |
+| 14 | transport (channel: 0 for stop and play, else the number of the button, so that no tap replaces another one): 0 stop, 1 play, 2 play start, 3 record on/off, 4 overdub on/off, 5 Live Track Recorder start/stop, 6 the same for the Live Output Recorder, 14/15 stop/start the Live Track Recorder, 16/17 the same for the Live Output Recorder (these the page uses), 7 save the selected track as template, 8-13 new track from the template: Drum, Keygroup, Plugin, MIDI, CV, Audio (`track-template.xtd`, `xty`, `xtp`, `xtm`, `xtc`, `xta` next to `WebMixer.lua`; `api/dir/templates` lists what is there). Works with a window open too |
 
 Channels: 0-127 tracks, 128-135 submixes, 136-139 returns, 140-155 outputs. The picture then has a field `mix`:
 

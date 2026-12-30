@@ -39,9 +39,9 @@ p{margin:4px 0}
 #mixer #mx-go .rec[hidden]{display:none}
 #mixer #mx-go [data-go="3"],#mixer #mx-go [data-go="4"],#mixer #mx-go .rec{color:#ff5a73}
 #mixer #mx-go [data-go="3"].on,#mixer #mx-go [data-go="4"].on,#mixer #mx-go .rec.on{background:#e5173f;color:#fff}
-#mixer #mx-go .armed{animation:mx-arm 1s steps(2,jump-none) infinite}
+#mixer #mx-go .armed,#mixer #mx-go .rec.on{animation:mx-arm 1s steps(2,jump-none) infinite}
 @keyframes mx-arm{to{opacity:.45}}
-@media(prefers-reduced-motion:reduce){#mixer #mx-go .armed{animation:none}}
+@media(prefers-reduced-motion:reduce){#mixer #mx-go :is(.armed,.rec.on){animation:none}}
 #mixer #mx-groups button.on{border-color:#e8ebee}
 #mx-note{box-sizing:border-box;margin:0;height:26px;padding:0 12px;font-size:13px;line-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f0b83a;color:#17191b;flex:none}
 @media(max-width:600px){#mx-note{height:34px;padding:2px 8px;font-size:12px;line-height:15px;white-space:normal}}
