@@ -280,7 +280,7 @@ end)
 H.test("without the layout editor the script starts no web server", function()
   local started, page = 0, nil
   local function lib(_, sym)
-    page = page or MM.page(function() end, nil, { noeditor = true, watched = function() return false end, start = function() started = started + 1 return 0 end })
+    page = page or MM.page(function() end, nil, { noeditor = true, watched = function() return false end, start = function(_, how) if how == "" then started = started + 1 end return 0 end })
     return page(_, sym)
   end
   local w = pair({ ntracks = 12, lib = lib })
@@ -292,7 +292,7 @@ H.test("the live view for the editor shows what the E16 shows", function()
   local ql, watched, pic, n, started, page = {}, false, nil, 0, 0, nil
   for i = 0, 15 do ql[i] = MM.qlink({ name = i < 12 and "Param \"" .. string.char(65 + i) .. "\\" or "", text = i .. " %", pos = i * 8, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end
   local function lib(_, sym)
-    page = page or MM.page(function(t) n = n + 1; pic = J.decode(t) end, nil, { watched = function() return watched end, start = function() started = started + 1 return 0 end })
+    page = page or MM.page(function(t) n = n + 1; pic = J.decode(t) end, nil, { watched = function() return watched end, start = function(_, how) if how == "" then started = started + 1 end return 0 end })
     return page(_, sym)
   end
   local w = pair({ ntracks = 12, qlinks = ql, lib = lib })

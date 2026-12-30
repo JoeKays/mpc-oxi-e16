@@ -524,4 +524,13 @@ H.test("the panel beside the clips: a clip, its row, the arrangement", function(
   H.eq(w.S.mix.clip.bad, nil, "none in the panel"); H.eq(w.errors(), nil, "no errors")
 end)
 
+H.test("a part is missing: the MPC says so on its screen", function()
+  local w, shown = pair({ ntracks = 2, lib = function() return nil, "no such file" end }), {}
+  local M = w.m.env.mpc
+  M.engineMode.CurrentPopup.value, M.engineMode.CurrentMode = "No Popup", { value = "Main Mode" }
+  M.ui = { popups = { ShowInfoPopup = function(a, b) shown[#shown + 1] = a .. ": " .. b; M.engineMode.CurrentPopup.value = "MPC Question" end } }
+  w.ticks(700); H.eq(#shown, 1); assert(shown[1]:find("Live Library is not installed", 1, true))
+  M.engineMode.CurrentPopup.value = "No Popup"; w.ticks(1000); H.eq(#shown, 1, "once"); H.eq(w.errors(), nil)
+end)
+
 H.run()

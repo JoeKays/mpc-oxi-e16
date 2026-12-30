@@ -323,6 +323,74 @@ S.host = (function()
       end
       return false, "no server installed, everything else works without it"
     end
+    -- ---------- windows on the MPC
+    -- Puts a text on the screen when no other window has been open for a while. done("ok") = somebody pressed OK, done("menu") = the button
+    -- MENU, or another view of the MPC, done(nil) = nobody did anything for a minute, or something else came. It needs W.step in the timer, not the library.
+    -- done gets as second how long the window was open, in calls of the timer. Tapping beside the window does nothing, but the button MAIN closes
+    -- it, and in the main view that looks just like OK (device, MPC OS 3.11). So one "ok" alone is no yes to something that matters.
+    local todo, calm, open, gone, at = {}, 0, nil, nil, nil
+    local function look()
+      local ok, p, m = pcall(function() return tostring(mpc.engineMode.CurrentPopup.value or ""), tostring(mpc.engineMode.CurrentMode.value) end)
+      if not ok then return "?", "?" end
+      return p == "No Popup" and "" or p, m
+    end
+    function W.say(title, text, done) todo[#todo + 1] = { title, text, done } end
+    function W.step()                                        -- at every call of the timer, 50 a second
+      local x = todo[1]
+      if not x then return end
+      local p, m = look()
+      local function finish(how)
+        local t = open or 0
+        table.remove(todo, 1)
+        calm, open, gone = 200, nil, nil                     -- the next one after a second
+        if x[3] then x[3](how, t) end
+      end
+      if not open then
+        calm = p == "" and calm + 1 or 0
+        if calm < 250 then return end
+        if not pcall(function() mpc.ui.popups.ShowInfoPopup(x[1], x[2]) end) then return finish(nil) end
+        open, at = 0, m
+        return
+      end
+      open = open + 1
+      if open < 25 then return end
+      if p == "MPC Question" and not gone then
+        if open < 3000 then return end
+        pcall(function() mpc.ui.popups.CloseCurrentPopup() end)
+        return finish(nil)
+      end
+      gone = (gone or 0) + 1                                 -- it is away: what is there now, and does it stay like this?
+      if p == "Mode Select" or m ~= at then return finish("menu") end
+      if p ~= "" then return finish(nil) end
+      if gone > 25 then return finish("ok") end
+    end
+    -- The pages are closed for the network after the installation. Asks once on the MPC whether to open them; two scripts do not both ask.
+    -- After W.start. OK twice = open (see W.say), MENU = leave them closed and never ask again, no answer = again at the next start of the MPC.
+    function W.ask(log)
+      local p
+      for _, q in ipairs(W.PROGRAMS) do p = p or lib.exists(q) and q end
+      if not p or lib.start(p, "-q") ~= 10 then return end
+      local function no(how)
+        if how == "menu" then lib.start(p, "-n") return log("web: the pages stay closed for the network, somebody said no (MENU, or another view)") end
+        log("web: the pages stay closed for the network, nobody answered")
+      end
+      local function unlock(how, t)
+        if how ~= "ok" or t < 100 then return no(how) end    -- pressed away in a hurry: that was no answer to this
+        local r = lib.start(p, "-o")
+        log("web: the pages are open for the network, somebody pressed OK (" .. tostring(r) .. ")")
+        if r ~= 0 then return W.say("Live Web Server", "That did not work (" .. tostring(r) .. "). The pages are still closed.") end
+        local a = {}
+        for ip in (lib.read((W.DIR:gsub("/[^/]*$", "/address"))) or ""):gmatch("[%d.]+") do a[#a + 1] = "http://" .. ip .. ":8616" end
+        local where = a[1] and table.concat(a, "\n", 1, math.min(#a, 3))
+          or "http://<address of the MPC>:8616\n\nConnect the MPC to your network first."
+        W.say("Live Web Server", "The web pages are open now. In a browser:\n\n" .. where)
+      end
+      W.say("Live Web Server", "May other devices in your network open the web pages\nof this MPC, for example your tablet?\n\n"
+        .. "There is no password: everybody in the network\ncan control the MPC with them then.\n\nOK = yes\nButton MENU = no", function(how)
+        if how ~= "ok" then return no(how) end
+        W.say("Live Web Server", "Really open the web pages for your network?\n\nPress OK once more = yes\nButton MENU = no", unlock)
+      end)
+    end
     function W.watched() return lib.exists(W.DIR .. "/watch") end                          -- is somebody looking at the page?
     function W.send(json) return lib.write(W.DIR .. "/live.json", json, true) end          -- one line of JSON, at most 32000 bytes
     -- What the page wants, in order: a list of { kind, key, value }.
@@ -1670,10 +1738,16 @@ do
   end
   function S.page()
     X.run()
+    host.step()
     if tick == 200 then
       local ok, why = S.lib.open()
-      if ok then why = select(2, host.start()) end
+      local lib, there = ok, false
+      if ok then there, why = host.start() end
       log("web: " .. why)
+      if there then host.ask(log)
+      elseif not lib and why:find("not installed") or lib and why:find("no server") then
+        host.say("Live Web Mixer", (lib and "Live Web Server" or "Live Library") .. " is not installed.\nThe mixer does not work without it.\n\nInstall it with the Plugin Manager.")
+      end
     end
     if tick % 25 == 3 then S.watched = S.lib.open() and host.watched() end
     if not S.watched then return end

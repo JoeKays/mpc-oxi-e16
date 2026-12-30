@@ -17,7 +17,7 @@ jobs:
       - name: Syntax-block balance gate
         run: bash scripts/check-balance.sh src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
       - name: Offline test suite (mocked MPC and E16 APIs)
-        run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua && lua5.4 tests/test_mixer.lua
+        run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua && lua5.4 tests/test_mixer.lua && lua5.4 tests/test_ask.lua
       - name: Web server with the page, started through the library
         run: bash tests/test_web_server.sh && bash tools/live-web-server/test_starter.sh && bash mixer/test_starter.sh && bash editor/test_starter.sh && bash addin/test_starter.sh
       - name: The library for the MPC, against stand-ins

@@ -13,14 +13,21 @@ http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the na
 
 ## Who can open the pages
 
-`/data/mpc-addins/live-web-server/live-web-server.conf` has one setting, read when the MPC starts, and an update keeps it:
+After the installation the MPC asks on its own screen, as soon as a script that uses the server runs (the [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) or
+[OXI E16 for MPC](https://github.com/JoeKays/mpc-oxi-e16)):
 
-- `bind=127.0.0.1`: only the MPC itself, the state after the installation. From a computer: `ssh -N -L 8616:127.0.0.1:8616 root@<address of the MPC>`, then `http://localhost:8616/`.
-- `bind=0.0.0.0`: everybody in the network, for tablets and phones. `install.sh` asks about it the first time (not with `-y`). **The Plugin Manager on the MPC does not ask**, so do this once after installing with it, over SSH:
+- **OK**, and once more in a second window: everybody in the network can open them, for tablets and phones. The MPC then shows the address.
+- **The button MENU**: they stay closed, and it does not ask again.
+- No answer: the window closes after a minute, they stay closed, and it asks again at the next start.
+
+To change it later: `/data/mpc-addins/live-web-server/live-web-server.conf`, read when the MPC starts, and an update keeps it. `bind=127.0.0.1` is closed, `bind=0.0.0.0` open.
+Without the line `asked=1` the MPC asks again, as long as they are closed. Over SSH:
 
 ```
 sed -i 's/^bind=.*/bind=0.0.0.0/' /data/mpc-addins/live-web-server/live-web-server.conf && systemctl restart acvs     # restarts MPC, save first
 ```
+
+Closed, they can still be reached from a computer with `ssh -N -L 8616:127.0.0.1:8616 root@<address of the MPC>` at `http://localhost:8616/`.
 
 With [MPC Gateway](https://github.com/jacob-sabella/mpc-addin-gateway) in front the pages get a password and HTTPS; put these into your
 `addin.manifest`, so it finds yours:
@@ -85,8 +92,10 @@ local web = webserver(livelib, "myapp")
 
 -- some seconds after the start, not in OnLoad
 log(select(2, web.start()))                       -- finds the server, or starts it
+web.ask(log)                                      -- asks on the MPC who may open the pages, if nobody has answered yet
 
 -- in the timer
+web.step()                                        -- shows the windows on the MPC, at every call
 if web.watched() then                             -- somebody has the page open; asking twice a second is enough
   for _, x in ipairs(web.take()) do               -- what was done there: { kind, key, value }
     if x[1] == "=" and x[2] == "volume" then ... end

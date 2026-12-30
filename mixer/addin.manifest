@@ -1,6 +1,6 @@
 ADDIN_ID=webmixer
 ADDIN_NAME="Live Web Mixer"
-ADDIN_VERSION=0.1.0
+ADDIN_VERSION=0.2.0
 ADDIN_SO=live-web-mixer.so
 ADDIN_FILES="WebMixer.lua WebMixer.ini clips.js index.html link.js mixer.js panel.js style.css web.conf log.html build.txt remove.sh LICENSE"
 ADDIN_REMOVE=remove.sh

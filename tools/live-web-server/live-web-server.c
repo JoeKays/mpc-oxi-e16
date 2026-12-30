@@ -37,12 +37,18 @@
 //     -a  the folder of the add-ins, /data/mpc-addins
 //     -s  the list of MIDI ports (tests)
 //     -f  stay in the foreground
+//   For live-web-server.lua, which asks on the MPC who may open the pages:
+//     -q  is the question open? Ends with 10 = yes, and it is yours: nobody else gets a 10 until the MPC starts again; 0 = no
+//     -n  the answer is no: "asked=1" in live-web-server.conf, nobody asks again
+//     -o  the answer is yes: bind=0.0.0.0 too, and this copy takes the place of the running one. <dir>/address has the addresses of the MPC
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sched.h>
@@ -766,36 +772,129 @@ static void closefds(void) {    // the MPC app's audio and MIDI devices came alo
 }
 
 // bind= in live-web-server.conf next to the program. Without the file, or with a line nobody understands, only the MPC itself may in.
-static void address(char *out, size_t max) {
+static int confname(char *name, size_t max) {
+	ssize_t n = readlink("/proc/self/exe", name, max - 12);
+	if (n <= 0) return 0;
+	snprintf(name + n, max - (size_t)n, ".conf");
+	return 1;
+}
+static int address(char *out, size_t max) {                  // -> has somebody answered the question? (asked=1)
 	char name[512], l[200];
-	ssize_t n = readlink("/proc/self/exe", name, sizeof name - 12);
+	int asked = 0;
 	snprintf(out, max, "127.0.0.1");
-	if (n <= 0) return;
-	snprintf(name + n, sizeof name - (size_t)n, ".conf");
+	if (!confname(name, sizeof name)) return 0;
 	FILE *f = fopen(name, "re");
 	while (f && fgets(l, sizeof l, f)) {
 		char *v = strchr(l, '=');
 		if (!v) continue;
 		*v++ = 0;
 		if (!strcmp(trim(l), "bind")) snprintf(out, max, "%s", trim(v));
+		else if (!strcmp(trim(l), "asked")) asked = atoi(v) > 0;
 	}
 	if (f) fclose(f);
+	return asked;
+}
+static int answer(const char *at) {                          // into the settings, the rest of the file stays. at = NULL: bind stays too
+	char name[512], tmp[520], l[200], k[200];
+	int bound = !at, whole = 1;
+	if (!confname(name, sizeof name)) return 0;
+	snprintf(tmp, sizeof tmp, "%s.tmp", name);
+	FILE *f = fopen(name, "re"), *o = fopen(tmp, "we");
+	if (!o) { if (f) fclose(f); return 0; }
+	while (f && fgets(l, sizeof l, f)) {
+		snprintf(k, sizeof k, "%s", l);
+		char *v = strchr(k, '=');
+		if (v) *v = 0;
+		const char *key = v && whole ? trim(k) : "";
+		whole = strchr(l, '\n') != NULL;
+		if (!strcmp(key, "asked")) continue;
+		if (at && !strcmp(key, "bind")) { if (!bound) fprintf(o, "bind=%s\n", at); bound = 1; continue; }
+		fputs(l, o);
+		if (!whole && feof(f)) { fputc('\n', o); whole = 1; }
+	}
+	if (f) fclose(f);
+	if (!bound) fprintf(o, "bind=%s\n", at);
+	fprintf(o, "asked=1\n");
+	int bad = ferror(o) || fflush(o) || fsync(fileno(o));
+	if (fclose(o) || bad || rename(tmp, name)) { unlink(tmp); return 0; }
+	return 1;
+}
+static int claim(void) {                                     // two scripts, one question: the first one gets it, once for every start of the MPC app
+	char name[256];
+	int was = 0;
+	mkdir(dir, 0755);
+	snprintf(name, sizeof name, "%s/asking", dir);
+	FILE *f = fopen(name, "re");
+	if (f) { if (fscanf(f, "%d", &was) != 1) was = 0; fclose(f); }
+	if (was == (int)getppid() || !(f = fopen(name, "we"))) return 0;
+	fprintf(f, "%d\n", (int)getppid());
+	fclose(f);
+	return 1;
+}
+static void replace(void) {                                  // ends the copy that runs, this one takes over
+	char me[300], p[280], n[300];
+	pid_t old[16];
+	int k = 0;
+	ssize_t len = readlink("/proc/self/exe", me, sizeof me - 1);
+	DIR *d = len > 0 ? opendir("/proc") : NULL;
+	if (!d) return;
+	me[len] = 0;
+	for (struct dirent *e; k < 16 && (e = readdir(d));) {
+		pid_t pid = atoi(e->d_name);
+		if (pid < 1 || pid == getpid()) continue;
+		snprintf(p, sizeof p, "/proc/%s/exe", e->d_name);
+		ssize_t m = readlink(p, n, sizeof n - 1);
+		if (m < len) continue;
+		n[m] = 0;
+		if (!strncmp(n, me, (size_t)len) && (!n[len] || !strcmp(n + len, " (deleted)")) && !kill(pid, SIGTERM)) old[k++] = pid;
+	}
+	closedir(d);
+	for (int i = 0; i < 100; i++) {
+		int left = 0;
+		for (int j = 0; j < k; j++) left += !kill(old[j], 0);
+		if (!left) return;
+		usleep(10000);
+	}
+}
+static void addresses(void) {                                // of the MPC in the network, one per line
+	char name[256], t[INET_ADDRSTRLEN];
+	struct ifaddrs *all;
+	mkdir(dir, 0755);
+	snprintf(name, sizeof name, "%s/address", dir);
+	FILE *f = fopen(name, "we");
+	if (!f) return;
+	if (!getifaddrs(&all)) {
+		for (struct ifaddrs *a = all; a; a = a->ifa_next)
+			if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && (a->ifa_flags & IFF_RUNNING) && !(a->ifa_flags & IFF_LOOPBACK))
+				fprintf(f, "%s\n", inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, t, sizeof t));
+		freeifaddrs(all);
+	}
+	fclose(f);
 }
 
 int main(int argc, char **argv) {
 	char at[64];
-	address(at, sizeof at);
+	int asked = address(at, sizeof at), what = 0;
 	int port = 8616, fg = 0;
-	for (int o; (o = getopt(argc, argv, "p:b:d:a:s:f")) != -1;) {
+	for (int o; (o = getopt(argc, argv, "p:b:d:a:s:fqno")) != -1;) {
 		if (o == 'p') port = atoi(optarg);
 		else if (o == 'b') snprintf(at, sizeof at, "%s", optarg);
 		else if (o == 'd') dir = optarg;
 		else if (o == 'a') addins = optarg;
 		else if (o == 's') seq = optarg;
 		else if (o == 'f') fg = 1;
+		else if (o == 'q' || o == 'n' || o == 'o') what = o;
 		else return 2;
 	}
+	if (what == 'q') return !asked && !strncmp(at, "127.", 4) && claim() ? 10 : 0;
+	if (what == 'n') return answer(NULL) ? 0 : 1;
 	closefds();
+	if (what == 'o') {
+		snprintf(at, sizeof at, "0.0.0.0");
+		if (!answer(at)) return 1;
+		addresses();
+		replace();
+	}
 	// started from the MPC's timer thread: give back its priority and its signal settings
 	struct sched_param sp = {0};
 	sched_setscheduler(0, SCHED_OTHER, &sp);

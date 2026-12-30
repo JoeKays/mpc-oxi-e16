@@ -18,6 +18,7 @@ bash "$root/scripts/check-balance.sh" "$root/src/OXIE16.lua" "$root/mixer/WebMix
 "$lua" "$here/test_e16.lua"
 "$lua" "$here/test_mapped.lua"
 "$lua" "$here/test_mixer.lua"
+"$lua" "$here/test_ask.lua"
 python3 "$here/static_check.py" "$root/src/OXIE16.lua" "$root/mixer/WebMixer.lua" "$root/script/e16mixer.lua"
 
 echo "ALL TEST LAYERS PASSED"

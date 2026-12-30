@@ -70,6 +70,7 @@ USB re-enumeration. The mocks prove our logic, not the API contract.
 bash tests/run_tests.sh          # everything
 lua5.4 tests/test_mpc.lua        # layer 3 only
 lua5.4 tests/test_mixer.lua      # mixer and clips, alone and next to OXIE16
+lua5.4 tests/test_ask.lua        # the question on the MPC who may open the pages
 python3 tests/static_check.py src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
 luacheck src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua   # gate on the device scripts
 ```

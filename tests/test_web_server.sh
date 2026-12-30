@@ -205,6 +205,33 @@ check "open for the network" is "$(try 0.0.0.0)" "200 200"
 check "only the MPC itself" is "$(try 127.0.0.1)" "200 000"
 check "a typing mistake does not open it" is "$(try 127.0.0.l)" "200 000"
 check "and is in the log" grep -q 'is no address' "$T/bind/log"
+echo "-- the question on the MPC"
+Q="$T/bind/live-web-server"; CF="$T/bind/live-web-server.conf"; X=(-p 8629 -d "$T/d3" -a "$A")
+ask() { "$Q" "$@" "${X[@]}" 2>/dev/null; echo $?; }
+reach() { echo "$(code http://127.0.0.1:8629/api/info) $(code --max-time 1 http://${IP:-127.0.0.2}:8629/api/info)"; }
+running() { pgrep -fc "^$Q -"; }
+printf '# mine\nbind=127.0.0.1\n# end' > "$CF"; rm -f "$T/d3/asking"
+"$Q" -q "${X[@]}"; check "closed and never answered: ask" is $? 10
+"$Q" -q "${X[@]}"; check "only one script asks" is $? 0
+check "again at the next start of the MPC" is "$(ask -q)" 10
+"$Q" "${X[@]}" 2>/dev/null; sleep 0.3; check "closed" is "$(reach)" "200 000"
+check "yes" is "$(ask -o)" 0; sleep 0.3
+check "open at once" is "$(reach)" "200 200"
+check "one server runs" is "$(running)" 1
+check "the settings: the rest stays" is "$(cat "$CF")" "# mine
+bind=0.0.0.0
+# end
+asked=1"
+[ -z "$IP" ] || check "the address to show" grep -qx "$IP" "$T/d3/address"
+check "not this computer's own" is "$(grep -c '^127' "$T/d3/address")" 0
+check "nobody asks any more" is "$(ask -q)" 0
+printf 'bind=127.0.0.1\n' > "$CF"; check "no" is "$(ask -n)$(cat "$CF" | tr '\n' ' ')" "0bind=127.0.0.1 asked=1 "
+check "and nobody asks again" is "$(ask -q)" 0
+rm "$CF"; check "yes without settings" is "$(ask -o)$(cat "$CF" | tr '\n' ' ')" "0bind=0.0.0.0 asked=1 "
+sleep 0.2; check "still one server" is "$(running)" 1
+cp "$Q" "$Q.new"; mv "$Q.new" "$Q"; check "also over an older copy" is "$(ask -o)" 0; sleep 0.2; check "that is gone then" is "$(running)" 1
+check "the server of the others still runs" is "$(code $U/)" 200
+pkill -f "^$Q -"
 echo "-- hands"
 t() { lua5.4 "$T/b.lua" "$T" take; }
 D=$U/api/do
