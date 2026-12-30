@@ -16,7 +16,7 @@ http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the na
 `/data/mpc-addins/live-web-server/live-web-server.conf` has one setting, read when the MPC starts, and an update keeps it:
 
 - `bind=127.0.0.1`: only the MPC itself, the state after the installation. From a computer: `ssh -N -L 8616:127.0.0.1:8616 root@<address of the MPC>`, then `http://localhost:8616/`.
-- `bind=0.0.0.0`: everybody in the network, for tablets and phones. `install.sh` asks about it the first time (not with `-y`). Later, over SSH:
+- `bind=0.0.0.0`: everybody in the network, for tablets and phones. `install.sh` asks about it the first time (not with `-y`). **The Plugin Manager on the MPC does not ask**, so do this once after installing with it, over SSH:
 
 ```
 sed -i 's/^bind=.*/bind=0.0.0.0/' /data/mpc-addins/live-web-server/live-web-server.conf && systemctl restart acvs     # restarts MPC, save first

@@ -132,6 +132,9 @@ The setup opens the pages of the web server for your network, without a password
 access over SSH and the [Live Library](https://github.com/JoeKays/mpc-live-library). Unpack it on the MPC and run `sh install.sh` in its folder. Then switch on `Preferences >
 Enhancements > Unverified Controller Scripts`, because this script has no checksum. `e16mixer.lua` for the E16 is in the zip too.
 
+> **With the Plugin Manager on the MPC:** it does not install what this one needs. Install **Live Library** there too, and for the
+> editor in the browser **Live Web Server** and **Live Web E16**. Their pages are closed for your network at first, [open them once](https://github.com/JoeKays/mpc-live-web-e16#with-the-plugin-manager).
+
 **Coming from v1.9.3 or older?** Run `OXIE16Setup` once first. It removes the old web server and the old names, the add-ins alone do not.
 
 **Going back to v1.9.3?** Remove the new add-ins first, its setup does not know them and they would put the new script back at every start. On the MPC, as root:
