@@ -145,71 +145,21 @@ with channels on them stay where they are.
 
 The script cannot reach the mode through the Lua API. It asks the MPC through
 the library `live-library.so`, which the installer brings. The
-log says `Q-Links: mode and LEARN work without Sidekick`. There is nothing to
+log says `Q-Links: mode sync and LEARN are ready`. There is nothing to
 set up.
 
-### On an MPC OS the library does not know
+On an MPC OS the library does not know, or without the library, nothing
+breaks: the log says so once (`Q-Links: no mode sync and no LEARN` or
+`mode sync: live-library.so is not installed`) and the mode stays manual.
+You change the E16 page and the mode on the MPC by hand then.
 
-Then the log says `Q-Links: only with the Sidekick add-in`, and the mode sync
-rides on that add-in (github.com/jhirn/mpc-sidekick, MIT): each page change
-appends one command line to the add-in's shared folder and the add-in,
-running inside the MPC app, presses the panel for you. The installer brings it
-along. By hand, once (needs Developer Mode, Preferences >
-Enhancements, which opens both doors: root SSH from a computer, and the
-developer panel's own on-screen terminal, hold SHIFT + MENU). Every
-piece ships prebuilt in the release zip's `mode-sync/` folder — nothing
-to compile; the zip's `mode-sync/README.md` is the step-by-step
-quickstart for both paths. In short:
+Up to v2.1.0 the installer also brought the panel add-in of
+[MPC Sidekick](https://github.com/jhirn/mpc-sidekick) for this. It is not
+needed any more. An installed Sidekick stays as it is; if you do not use it
+yourself, `sh /data/mpc-addins/sidekick/uninstall.sh -y` removes it (restarts
+MPC, save your project first).
 
-1. Skip this step if MPC Sidekick is already installed
-   (`/data/mpc-addins/sidekick/panel.so` exists): our trimmed copy would
-   replace it. Otherwise copy the Sidekick panel add-in (the release zip's `mode-sync/
-   sidekick/` folder, or `tools/sidekick-addin/` in a checkout:
-   panel.so, sidekick.conf, addin.manifest, mpc-plugin.json plus the
-   shared installer scripts) to a temporary folder on the MPC and run
-   `sh install.sh -y` there; it registers the .so in MPC's LD_PRELOAD
-   and restarts MPC (save your project first).
-2. Copy the folders `mode-sync/live-library/` and `mode-sync/live-web-server/` of the
-   release zip to a temporary folder on the MPC too and run `sh install.sh -y` in each.
-   For the layout editor and the mixer do the same with the folders in `web/` of the zip.
-   The web server is closed for the network then: [who can open the page](EDITOR.md#who-can-open-the-page).
-3. Deploy the current MPC script pair (build_sign flow, restart the
-   script service); the banner tracks the internal scene/script
-   version, not the release number.
-
-No computer at hand? All of the above is just file copies plus
-`install.sh`, so Way B runs it entirely on the MPC: the on-screen
-terminal (SHIFT + MENU) works as root, and the device's wget and unzip
-download and unpack the release zip right there — the mode-sync README
-in the zip spells the commands out.
-
-**After every reboot (MPC Live III):** the MPC's root filesystem is
-read-only, so the installer can only register the .so through /run
-(tmpfs), which a reboot clears. Install the community **Addin
-Restore** patch once (open-mpc/mpc-vst-plugins, `addin-restore`, also
-in the Plugin Manager's patches section; tested on the Live III): its
-device script on the content drive notices a missing add-in at every
-MPC start, rewrites the drop-in and restarts MPC once, automatically.
-After that a power cycle costs one automatic restart right at the
-start and nothing else; no SSH, ever.
-
-    scp addin-restore-patch.sh root@<mpc>:/tmp/
-    ssh root@<mpc> "sh /tmp/addin-restore-patch.sh status && sh /tmp/addin-restore-patch.sh install"
-
-Without the patch, re-run the installer once after each reboot
-instead:
-
-    sh /data/mpc-addins/sidekick/install.sh -y
-
-Right after a reboot no project is open, so the MPC restart it does is
-harmless and the sync works immediately.
-
-Without the add-in or the .so nothing breaks: the script logs one hint
-(`mode sync: bridge not found` or `panel-cmd append failed`) and the
-mode stays manual, exactly like v1.4.9 — you flip the E16 page and the
-MPC mode together by hand again. For a dry run in the emulator there is
-`tools/oxie16-mode-daemon.sh` (QEMU only), which speaks the same command
-file.
+To install the library by hand see `add-ins/README.md` in the release zip.
 
 ## Ring semantics
 

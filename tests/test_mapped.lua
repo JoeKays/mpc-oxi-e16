@@ -244,9 +244,14 @@ H.test("chosen Q-Links on chosen encoders, next to volumes and the hybrid fillin
   local function rename(suffix) for i = 0, 15 do ql[i].TargetName.value = string.char(65 + i) .. suffix end end
   for i = 0, 15 do ql[i] = MM.qlink({ name = "-", text = i .. " %", pos = 64, natext = function(q, o) q.ValueString.value = math.floor(o.pos) .. " %" end }) end
   rename("old")
-  local modes, due = {}, nil
+  local modes, due, mode = {}, nil, 0                       -- mode: the number of the MPC
   local function lib(_, sym)
-    return MM.lib({ write = function(_, t) local line = t:match("%d+ ([^\n]*)\n$"); modes[#modes + 1] = line; due = { at = w.t + 18, s = line:match("4$") and "one" or "two" } return true end })(_, sym)
+    return MM.lib({ call = function(cmd, a, b)
+      if cmd == 30 then return 1, mode, -1, 0, 0 end
+      if cmd ~= 32 or a ~= 0 then return 0, 1, 0, 0, 0 end
+      mode = b; modes[#modes + 1] = "qlink mode " .. ({ [0] = 15, 4, 12, 5 })[b]; due = { at = w.t + 18, s = b == 1 and "one" or "two" }
+      return 1, 0, 0, 0, 0
+    end })(_, sym)
   end
   w = pair({ ntracks = 12, qlinks = ql, lib = lib, delay = 2 })
   local function run(n) for _ = 1, n do if due and w.t >= due.at then rename(due.s); due = nil end w.ticks(1) end end
@@ -494,20 +499,12 @@ H.test("the starter mapping of the editor loads completely", function()
 end)
 
 -- ---------------------------------------------------------------- quick learn
--- An MPC with the Sidekick add-in: its commands take effect 3 ticks later, panel.json shows the state after that.
+-- An MPC whose library knows mode and LEARN (cmd 30-32); none = an MPC OS it does not know.
 -- order "touch": LEARN waits for a control after the Q-Link was touched; order "control": it takes the control moved
 -- last when a Q-Link is touched. With Add off a touch clears the Q-Link, as on the device.
--- DIRECT: the meter plugin asks the MPC itself (cmd 30-32), no add-in there. Every test of it runs both ways.
-local DIRECT = false
-local function both(name, fn)
-  for _, direct in ipairs({ false, true }) do
-    H.test(name .. (direct and " (without Sidekick)" or ""), function() DIRECT = direct; fn(); DIRECT = false end)
-  end
-end
 local function learner(o)
   o = o or {}
-  local direct = DIRECT and not o.old and not o.none
-  local d = { learn = false, add = false, range = true, beh = "toggle", mode = 0, q = nil, slots = {}, todo = {}, cmds = {} }
+  local d = { learn = false, add = false, range = true, beh = "toggle", mode = 0, q = nil, slots = {}, cmds = {} }
   local ql, w = {}, nil
   local EMPTY = { track = "", name = "", id = 2147483647 }
   for i = 0, 15 do
@@ -553,12 +550,6 @@ local function learner(o)
       if #d.slots[i] == 0 then d.slots[i] = { EMPTY } end
     else error("unknown command " .. c) end
   end
-  local function panel()
-    local t = {}
-    for _, a in ipairs(d.q and d.slots[d.q] or {}) do t[#t + 1] = string.format('{"track":"%s","name":"%s","param":%d,"type":257,"in":[0,1],"range":[0,1],"curve":1,"flip":0,"toggle":0}', a.track, a.name, a.id) end
-    return string.format('{"version":"1","bank":1,"mode":%d,"mode_exact":true,"learn":%s,"learn_add":%s,"learn_range":%s,"learn_behaviour":"%s","learn_clear":%s,"qmode_enum":1,"momentary":[0,0],"assign":%s,"t":%d}\n',
-      d.mode, tostring(d.learn), tostring(d.add), tostring(d.range), d.beh, o.old and "null" or "true", d.q and '{"q":' .. d.q .. ',"targets":[' .. table.concat(t, ",") .. "]}" or "null", w.t)
-  end
   names(); d.assignNames = names
   local ENUM, MODES = { [15] = 0, [4] = 1, [12] = 2, [5] = 3 }, { [0] = 15, 4, 12, 5 }
   local BEH = { none = 0, toggle = 1, trigger = 2, [0] = "none", "toggle", "trigger" }
@@ -580,11 +571,9 @@ local function learner(o)
       return 1, 0, 0, 0, 0
     end
   end
-  local lib = MM.lib({ call = direct and vst or nil,
-    read = function(path) if path:find("panel.json", 1, true) and not o.none then return panel() end end,
-    write = function(_, t) local line = t:match("%d+ ([^\n]*)\n$"); d.cmds[#d.cmds + 1] = line; d.todo[#d.todo + 1] = { at = w.t + 3, c = line } return true end })
+  local lib = MM.lib({ call = not o.none and vst or nil })
   w = pair({ ntracks = o.ntracks or 16, qlinks = ql, lib = lib, delay = 2 })
-  function d.run(n) for _ = 1, n do while d.todo[1] and d.todo[1].at <= w.t do run(table.remove(d.todo, 1).c) end w.ticks(1) end end
+  function d.run(n) w.ticks(n) end
   function d.down(k) w.e.press(16 + FLIP[k + 1]) end
   function d.up(k) w.e.release(16 + FLIP[k + 1]) end
   function d.is(i) local t = {}; for _, a in ipairs(d.slots[i]) do t[#t + 1] = a.name end return table.concat(t, ",") end
@@ -595,7 +584,7 @@ end
 local function label(w, k) return (w.cell(k):gsub("%s", "")) end
 
 for _, order in ipairs({ "touch", "control" }) do
-  both("quick learn, " .. order .. " first: hold, move a control, let go", function()
+  H.test("quick learn, " .. order .. " first: hold, move a control, let go", function()
     local d, w = learner({ order = order })
     w.page(11); d.run(120)
     d.down(2); d.run(60)
@@ -612,7 +601,7 @@ for _, order in ipairs({ "touch", "control" }) do
   end)
 end
 
-both("quick learn stays out of the way", function()
+H.test("quick learn stays out of the way", function()
   local d, w = learner()
   local function learned() for _, c in ipairs(d.cmds) do if c == "qlink learn on" then return true end end return false end
   w.page(16); d.run(120); d.down(2); d.run(60); d.up(2); d.run(60); H.eq(learned(), false, "Screen has no LEARN")
@@ -621,12 +610,10 @@ both("quick learn stays out of the way", function()
   d.down(2); d.run(5); d.up(2); d.run(60); H.eq(learned(), false, "a short press is a press")
   d.learn = true; d.down(2); d.run(120); d.up(2); d.run(60); H.eq(learned(), false, "somebody is learning on the MPC: hands off"); H.eq(d.learn, true); d.learn = false
   d.down(2); d.run(26); w.turn(2, 1); d.run(3); w.turn(2, 1); d.run(60); d.up(2); d.run(120); H.eq(d.is(2), "Param C", "turned while LEARN was coming on"); d.clean("turned")
-  for _, o in ipairs({ { old = true }, { none = true } }) do
-    d, w = learner(o); w.page(11); d.run(120); d.down(2); d.run(200); H.ne(w.title(), "LEARN: MOVE A CONTROL"); d.up(2); d.run(60); H.eq(learned(), false, "add-in too old or not there"); H.eq(w.errors(), nil, "no errors")
-  end
+  d, w = learner({ none = true }); w.page(11); d.run(120); d.down(2); d.run(200); H.ne(w.title(), "LEARN: MOVE A CONTROL"); d.up(2); d.run(60); H.eq(learned(), false, "an MPC OS nobody knows"); H.eq(w.errors(), nil, "no errors")
 end)
 
-both("quick learn always ends: other page, E16 gone, script stopped, lossy wire", function()
+H.test("quick learn always ends: other page, E16 gone, script stopped, lossy wire", function()
   local d, w = learner()
   w.page(11); d.run(120); d.down(2); d.run(60); d.move("Cutoff", 7); d.run(3); w.page(9); d.run(120); d.clean("page"); d.up(2); d.run(60)
   w.page(11); d.run(120); d.down(3); d.run(60); H.eq(d.learn, true)
@@ -637,7 +624,7 @@ both("quick learn always ends: other page, E16 gone, script stopped, lossy wire"
   w.loss = 0; d.run(60); d.clean("loss")
 end)
 
-both("quick learn on mapped pages, in the hybrid filling and with a layout", function()
+H.test("quick learn on mapped pages, in the hybrid filling and with a layout", function()
   local d, w = learner({ ntracks = 12 })
   w.load({ format = "oxie16-mapping", version = 1, pages = { { id = "a", e16page = 13, title = "MIXED", qlinkMode = "project1", fallback = { type = "qlink", mode = "project1" },
     slots = join(row(0, "track", 1, "volume", { hold = { action = "toggleSolo" } }, 8), { { e16 = 8, source = { type = "qlink", index = 1 } }, { e16 = 9, source = { type = "qlink", index = 2 }, hold = { action = "gotoPage", page = "b" } } }, row(12, "track", 13, "volume", nil, 4)) },
@@ -654,7 +641,7 @@ both("quick learn on mapped pages, in the hybrid filling and with a layout", fun
   w.page(11); d.run(160); H.eq(label(w, 0), "F", "swapped by the layout"); d.down(0); d.run(60); d.move("Wet", 11); d.run(10); d.up(0); d.run(160); H.eq(d.is(5), "Wet", "the Q-Link behind the encoder"); H.eq(d.is(0), "Param A"); H.eq(label(w, 0), "Wet"); d.clean("layout")
 end)
 
-both("another mode chosen on the MPC takes the E16 to the page of that mode", function()
+H.test("another mode chosen on the MPC takes the E16 to the page of that mode", function()
   local d, w = learner()
   local function modes() local n = 0; for _, c in ipairs(d.cmds) do if c:match("^qlink mode") then n = n + 1 end end return n end
   w.page(11); d.run(200)
@@ -705,7 +692,7 @@ H.test("a Q-Link's ring looks the same on every page, built-in or mapped, whatev
   end
 end)
 
-both("a hybrid page can keep the Q-Links opened last instead of a fixed mode", function()
+H.test("a hybrid page can keep the Q-Links opened last instead of a fixed mode", function()
   local d, w = learner({ ntracks = 12 })
   local function hybrid(id, p, mode) return { id = id, e16page = p, title = id, fallback = { type = "qlink", mode = mode }, slots = row(0, "track", 1, "volume", nil, 16) } end
   w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last"), hybrid("FIXED", 14, "project2"), { id = "s", e16page = 5, title = "PAN", slots = row(0, "track", 1, "pan", nil, 8) } } })
@@ -724,7 +711,7 @@ both("a hybrid page can keep the Q-Links opened last instead of a fixed mode", f
   d.mode = 5; d.run(120); H.eq(w.e.pg, 14, "a mapped page stays when the MPC switches"); d.down(13); d.run(60); d.move("Decay", 9); d.run(10); d.up(13); d.run(200); H.eq(d.is(13), "Decay", "and learns what it shows"); d.clean("switched")
   w.page(5); d.run(60); w.page(14); d.run(120); H.eq(d.mode, 12)
   w.page(13); w.ticks(5); w.page(11); d.run(5); w.page(13); d.run(160); H.eq(d.mode, 4, "quick page changes"); H.eq(w.S.mp.hybMode(), 4); H.eq(w.errors(), nil, "no errors")
-  d, w = learner({ ntracks = 12, none = true })                                              -- no add-in: the mode is unknown
+  d, w = learner({ ntracks = 12, none = true })                                              -- an MPC OS nobody knows
   w.load({ format = "oxie16-mapping", version = 1, pages = { hybrid("LAST", 13, "last") } }); d.run(400); H.eq(label(w, 11), "TR12"); d.slots[12] = { { track = "a", name = "Wobble", id = 5 } }; d.assignNames(); d.run(120); H.eq(label(w, 12), "Wobb", "the Q-Links show anyway"); H.eq(w.errors(), nil, "no errors")
 end)
 

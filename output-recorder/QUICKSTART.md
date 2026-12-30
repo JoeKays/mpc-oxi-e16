@@ -62,7 +62,7 @@ the four top-row cells meter, submix/return cells keep their value arcs.
   and the install order does not matter.
 - **Reboots:** like every add-in, the LD_PRELOAD registration lives in
   /run (tmpfs) and is cleared by a reboot. The community **Addin
-  Restore** patch (see the mode-sync README in this zip) rewrites the
+  Restore** patch (see the add-ins README in this zip) rewrites the
   drop-in for every installed add-in at boot; with it installed you do
   nothing. Without it, re-run
   `sh /data/mpc-addins/live-output-recorder/install.sh -y` once after a reboot.

@@ -932,6 +932,9 @@ Project 1 = [3c, 3b], Project 2 = [3c, 3b, 3b], Track = [3c],
 Screen = [3f] (300 ms presses, 300 ms gaps; holds under 200 ms count
 as Q-Link taps).
 
+*(History: v1.5.0 to v2.1.0 worked like this. Since then the library asks the MPC itself, and the add-in and the daemon are no longer in this
+repository.)*
+
 **The Sidekick side channel.** Instead of injecting panel MIDI from
 our own script (the firmware listens on the fifo, but our MPC-side
 script has no file write access and no injector), the command rides

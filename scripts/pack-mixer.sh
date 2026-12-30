@@ -10,7 +10,7 @@ python3 tools/sign_script.py "${MPC_BIN:?set MPC_BIN to your own MPC binary}" "$
 bash tools/check-ini.sh "$D/WebMixer.ini" noport
 rm -rf "$D/webmixer"; mkdir -p "$D/webmixer"
 cp mixer/addin.manifest mixer/remove.sh mixer/web/* tools/live-web-server/page/* LICENSE "$D/WebMixer.lua" "$D/WebMixer.ini" "$D/webmixer/"
-cp tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh tools/sidekick-addin/addin-lib.sh "$D/webmixer/"
+cp tools/addin-installer/install.sh tools/addin-installer/uninstall.sh tools/addin-installer/addin-lib.sh "$D/webmixer/"
 echo '{"type": "bridge", "arch": "aarch64"}' > "$D/webmixer/mpc-plugin.json"
 sed -i 's/\r$//' "$D"/webmixer/*
 cp mixer/build/arm64/live-web-mixer.so "$D/webmixer/"

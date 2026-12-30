@@ -11,9 +11,8 @@
 #                             the maintainer's machine: build/ never enters
 #                             the repo and CI has no salt to sign with)
 #   e16mixer.lua              the E16 script, ready to install as-is
-#   mode-sync/                the optional prebuilt device pieces for the
-#                             Q-Link mode sync (v1.5.0): panel add-in
-#                             package + our bridge .so + a README quickstart
+#   add-ins/                  library and web server for an installation by hand
+#                             + a README quickstart
 #   output-recorder/          the optional Live Output Recorder
 #                             (v1.4.0): live-output-recorder.so + installer pair + a README
 #                             quickstart
@@ -66,24 +65,9 @@ cp templates/default.json "$rel/templates/"
 # the editor for a computer without an MPC (the MPC serves the same files itself)
 mkdir -p "$rel/editor"
 cp editor/web/* "$rel/editor/"
-# optional device pieces for the Q-Link mode sync (v1.5.0): prebuilt,
-# so a user needs no docker — only scp and install.sh. The .so files are
-# local build artifacts (gitignored like build/): a tree without them
-# packs the zip without this folder, the maintainer's clobber upload
-# completes it, exactly like the signed pair
-if [ -f tools/sidekick-addin/panel.so ]; then
-  mkdir -p "$rel/mode-sync/sidekick"
-  cp tools/sidekick-addin/panel.so tools/sidekick-addin/sidekick.conf \
-     tools/sidekick-addin/addin.manifest tools/sidekick-addin/mpc-plugin.json \
-     tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh \
-     tools/sidekick-addin/addin-lib.sh "$rel/mode-sync/sidekick/"
-  cp tools/sidekick-addin/QUICKSTART.md "$rel/mode-sync/README.md"
-else
-  echo "pack-release: no mode-sync binaries in tools/ — packing without the mode-sync folder (optional)" >&2
-fi
 # optional VU metering add-in (v1.4.0): prebuilt live-output-recorder.so (local build
 # artifact, gitignored like build/), so a user needs no docker. Same guard
-# pattern as the mode-sync folder: a tree without the .so packs the zip
+# pattern as the signed pair: a tree without the .so packs the zip
 # without this folder, the maintainer's clobber upload completes it
 if [ -f output-recorder/build-aarch64/live-output-recorder.so ]; then
   mkdir -p "$rel/output-recorder"
@@ -115,7 +99,8 @@ if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   bash scripts/pack-launcher.sh
   cp -r release/launcher "$rel/OXIE16Setup"
   # the same add-ins for an installation by hand
-  mkdir -p "$rel/mode-sync"; cp -r release/launcher/pkg/live-library release/launcher/pkg/live-web-server "$rel/mode-sync/"
+  mkdir -p "$rel/add-ins"; cp -r release/launcher/pkg/live-library release/launcher/pkg/live-web-server "$rel/add-ins/"
+  cp tools/addin-installer/QUICKSTART.md "$rel/add-ins/README.md"
   mkdir -p "$rel/web"; cp -r release/launcher/pkg/e16layout "$rel/web/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
   # and mixer and clips by hand: WebMixer/ for Devices; web/ has the pages for the add-ins folder

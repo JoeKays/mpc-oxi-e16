@@ -316,41 +316,23 @@ library (`tools/live-library`, see `HOST_INTERNALS.md`, "Q-Link mode and LEARN")
 Back from the MPC, a new mode sends the E16 to its page with CC 30 on
 channel 0, the same as the action `gotoPage`.
 
-The rest of this section is the way for an MPC OS the plugin does not know.
-There the E16 page switch delegates the switch to the Sidekick
-add-in (github.com/jhirn/mpc-sidekick, MIT): our script appends ONE
-line to the add-in's shared folder and the add-in, running inside the
-MPC app, injects the panel MIDI. On the wire nothing changes — the sync
-is a side channel, CC traffic stays exactly v3.
+On the wire nothing changes, the sync is a side channel:
 
-| E16 page | Mode (Sidekick tile) | Panel notes (add-in side, QEMU-verified) |
-| --- | --- | --- |
-| 11 PROJECT 1 | 4 | `0x3c` (Track anchor), then `0x3b` |
-| 12 PROJECT 2 | 12 | `0x3c`, `0x3b`, `0x3b` |
-| 15 TRACK | 5 | `0x3c` |
-| 16 QLNK | 15 (Screen) | `0x3f` |
+| E16 page | Mode |
+| --- | --- |
+| 11 PROJECT 1 | 4 |
+| 12 PROJECT 2 | 12 |
+| 15 TRACK | 5 |
+| 16 QLNK | 15 (Screen) |
 
-Command format in `/dev/shm/mpc-sidekick/panel-cmd` (tmpfs, shared with
-the add-in): one line `<seq> qlink mode <n>`, newest last, the add-in
-remembers the highest seq it served. Our side (`S.side`) reads
-the file, adds its line and replaces it in one go through the library, at
-most 32 lines. The `0x3b` note CYCLES
-Project 1 -> Project 2, hence the `0x3c` anchor in front of every
-Project target — the sequences are deterministic from any state.
-On the device the add-in presses its own button map (mode 4/12:
-`0x3b` once or twice, 5: `0x3c`, 15: `0x3f`; our script only sends the
-mode number), so the anchor sequences in the table are what the QEMU
-daemon presses; both paths were verified to land on the same mode.
+These numbers are the ones of the script (`QMODE`); `S.link` turns them into
+the names of the library.
 
 Degradation is deliberate and log-only: a missing library logs
 `mode sync: live-library.so is not installed, the mode stays manual`
-once, a failing append logs `mode sync: panel-cmd append failed
-(Sidekick add-in installed?), the mode stays manual` once, and a later
-success logs `mode sync: available again`. No page switch, turn, press
-or timer tick ever errors because of the sync; without the add-in the
-mixer behaves exactly like v1.4.9. In QEMU the stand-in daemon
-(tools/oxie16-mode-daemon.sh) reads the same panel-cmd file and presses
-the fifo notes; on the device the add-in does that job itself.
+once, an MPC OS the library does not know logs `Q-Links: no mode sync and no
+LEARN` once. No page switch, turn, press or timer tick ever errors because of
+the sync.
 
 ## Display model
 

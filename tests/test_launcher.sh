@@ -16,7 +16,7 @@ printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$T" > "$T/bin/systemctl";
 fake_so() {   # file text: an ELF header check_so accepts (aarch64, little endian), then the text
     printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\003\000\267\000%s' "$2" > "$1"
 }
-addin_files() { tr -d '\r' < "$REPO/tools/sidekick-addin/$1" > "$2/$1"; }
+addin_files() { tr -d '\r' < "$REPO/tools/addin-installer/$1" > "$2/$1"; }
 
 setup() {   # name
     W="$T/$1"; D="$W/root"; L="$W/OXIE16Setup"; A="$D/data/mpc-addins"
@@ -29,7 +29,7 @@ setup() {   # name
     fake_so "$L/pkg/track-recorder/JoeKays - VST - Track Rec/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
-    for a in sidekick:sidekick:panel.so:sidekick.conf output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so: oxi-e16:oxi-e16:oxi-e16.so:; do
+    for a in output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so: oxi-e16:oxi-e16:oxi-e16.so:; do
         IFS=: read -r dir id so conf <<< "$a"
         mkdir -p "$L/pkg/$dir"
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
@@ -52,11 +52,11 @@ status_ok() { grep -q "INSTALL OK" "$L/STATUS.txt"; }
 preloads() { grep -rhs "LD_PRELOAD=.*$1" "$D/etc" "$D/run" "$D/usr" | grep -q .; }
 restarted_once() { [ "$(grep -c '^restart acvs' "$T/systemctl.log")" = 1 ]; }
 
-echo "-- no Sidekick"
+echo "-- a new MPC"
 setup fresh; run
 check "fresh: install ok" status_ok
-check "fresh: our panel add-in is installed" cmp -s "$L/pkg/sidekick/panel.so" "$A/sidekick/panel.so"
-for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "fresh: $x registered" preloads "$x"; done
+check "fresh: nothing of somebody else" test ! -e "$A/sidekick"
+for x in live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "fresh: $x registered" preloads "$x"; done
 check "fresh: the web server is installed and may run" test -x "$A/live-web-server/live-web-server"
 check "fresh: the library is installed" cmp -s "$L/pkg/live-library/live-library.so" "$A/live-library/live-library.so"
 check "fresh: the script of mixer and clips" grep -qx mix "$D/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
@@ -66,22 +66,18 @@ check "fresh: the add-in has its uninstaller" test -f "$A/live-library/uninstall
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - Track Rec/VST/x.so"
 check "fresh: exactly one MPC restart" restarted_once
 
-echo "-- full Sidekick with user settings"
-setup full; mkdir -p "$A/sidekick"
+echo "-- an add-in of somebody else (Sidekick) with user settings"
+setup other; mkdir -p "$A/sidekick"
 for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$A/sidekick"; done
 printf 'ADDIN_ID=sidekick\nADDIN_NAME="MPC Sidekick"\nADDIN_SO=panel.so\nADDIN_CONF=sidekick.conf\nADDIN_FILES="sidekick relay.sh"\n' > "$A/sidekick/addin.manifest"
 fake_so "$A/sidekick/panel.so" upstream; fake_so "$A/sidekick/sidekick" relay
 printf '#!/bin/sh\n' > "$A/sidekick/relay.sh"; echo "bind=0.0.0.0 # mine" > "$A/sidekick/sidekick.conf"
+( cd "$A/sidekick" && ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" PATH="$T/bin:$PATH" sh install.sh -y -n -t "$A/sidekick" >/dev/null 2>&1 )
+check "other: it was loaded" preloads sidekick/panel.so
 before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
-check "full: install ok" status_ok
-check "full: every Sidekick file and setting unchanged" test "$before" = "$after"
-for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "full: $x registered" preloads "$x"; done
-
-echo "-- Sidekick without an installer"
-setup bare; mkdir -p "$A/sidekick"; fake_so "$A/sidekick/panel.so" upstream
-before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
-check "bare: our install still succeeds" status_ok
-check "bare: Sidekick unchanged" test "$before" = "$after"
+check "other: install ok" status_ok
+check "other: every file and setting unchanged" test "$before" = "$after"
+for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "other: $x registered" preloads "$x"; done
 
 old_addin() {   # library server conf: the add-in oxie16 as an older version left it, with the editor beside it
     mkdir -p "$A/oxie16"; cp "$L/pkg/live-library/"*.sh "$L/pkg/live-library/mpc-plugin.json" "$A/oxie16/"; fake_so "$A/oxie16/$1" old; fake_so "$A/oxie16/$2" old; echo x > "$A/oxie16/app.js"
@@ -102,7 +98,7 @@ for v in "bridge oxie16bridge.so oxie16web -" "test mpclib.so mpcweb mpcweb.conf
     check "$1: who may open the pages" grep -qx "bind=$want" "$A/live-web-server/live-web-server.conf"
     echo bind=192.168.1.5 > "$A/live-web-server/live-web-server.conf"; run
     check "$1: an update keeps the setting" grep -qx bind=192.168.1.5 "$A/live-web-server/live-web-server.conf"
-    for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "$1: $x registered" preloads "$x"; done
+    for x in live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "$1: $x registered" preloads "$x"; done
 done
 
 echo "-- Addin Restore listed the other library of the old add-in"

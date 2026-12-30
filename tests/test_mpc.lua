@@ -766,36 +766,32 @@ H.test("v1.4.9: pages 11, 12 and 15 are Q pages: binding, entry sweep, no softwa
   end
 end)
 
-H.test("v1.5.0: entering a Q page sends its Q-Link mode to the add-in, value pages send none", function()
+H.test("v1.5.0: entering a Q page sets the Q-Link mode of the MPC, value pages set none", function()
   local m = M.new{}
-  local calls = {}
-  local file = "7 qlink mode 1\n"
-  m.env.package = { loadlib = M.lib({ read = function() return file end, write = function(path, text)
-    file = text
-    calls[#calls + 1] = { path = path, line = text:match("([^\n]*)\n$") }
-    return true
+  local calls, mode = {}, 0              -- the MPC's own numbers: 0 Screen, 1 Project 1, 2 Project 2, 3 Track
+  m.env.package = { loadlib = M.lib({ call = function(cmd, a, b)
+    if cmd == 30 then return 1, mode, -1, 0, 0 end
+    if cmd == 32 and a == 0 then mode = b; calls[#calls + 1] = b return 1, 0, 0, 0, 0 end
+    return 0, 1, 0, 0, 0
   end }) }
   m.loadscript(LUA_MPC)
   m.onload()
   m.connect()
-  m.page(11)                             -- PROJECT 1
-  H.eq(#calls, 1, "one command on the first Q page")
-  H.eq(calls[1].path, "/dev/shm/mpc-sidekick/panel-cmd", "the add-in's file")
-  H.eq(calls[1].line, "8 qlink mode 4", "PROJECT 1 = mode 4")
-  m.page(12)                             -- PROJECT 2
-  H.eq(calls[2].line, "9 qlink mode 12", "PROJECT 2 = mode 12")
-  m.page(15)                             -- TRACK
-  H.eq(calls[3].line, "10 qlink mode 5", "TRACK = mode 5")
-  m.page(16)                             -- Q-LINK: back to the Screen context
-  H.eq(calls[4].line, "11 qlink mode 15", "the Q-LINK page = Screen mode 15")
-  m.page(13)                             -- VOL A: a value page
-  H.eq(#calls, 4, "value pages send no mode command")
-  m.page(11)                             -- re-entering re-asserts (the mode may have moved by hand)
-  H.eq(#calls, 5, "re-entering a Q page re-asserts its mode"); H.eq(select(2, file:gsub("\n", "")), 6, "the lines before stay")
-  H.eq(calls[5].line, "12 qlink mode 4", "the re-assertion states the same target")
+  m.page(11)                             -- PROJECT 1, before the MPC was asked for the first time
+  m.ticks(10)
+  H.eq(table.concat(calls, " "), "1", "PROJECT 1, sent as soon as it is possible")
+  local want = "1"
+  for _, p in ipairs({ { 12, 2, "PROJECT 2" }, { 15, 3, "TRACK" }, { 16, 0, "the Q-LINK page = Screen" } }) do
+    m.page(p[1]); m.ticks(3); want = want .. " " .. p[2]
+    H.eq(table.concat(calls, " "), want, p[3])
+  end
+  m.page(13); m.ticks(3)                 -- VOL A: a value page
+  H.eq(table.concat(calls, " "), want, "value pages send no mode")
+  m.page(11); m.ticks(3)
+  H.eq(table.concat(calls, " "), want .. " 1", "a Q page opened again sets its mode again, it may have been changed by hand")
 end)
 
-H.test("v1.5.0: a missing library or a failing append never breaks the mixer", function()
+H.test("v1.5.0: a missing library or an unknown MPC OS never breaks the mixer", function()
   local m = M.new{}                     -- no package override: loadlib finds no .so
   m.loadscript(LUA_MPC)
   m.onload()
@@ -809,18 +805,19 @@ H.test("v1.5.0: a missing library or a failing append never breaks the mixer", f
   H.eq(hinted, true, "the missing library logged its hint")
   H.eq(err, false, "no callback error")
   H.eq(#m.out > 0, true, "the Q-page state push still ran")
-  local f = M.new{}                     -- no folder of the add-in: the append fails
+  local f = M.new{}                     -- an MPC OS the library does not know
   f.env.package = { loadlib = M.lib({}) }
   f.loadscript(LUA_MPC)
   f.onload()
   f.connect()
   f.page(12)
+  f.ticks(20)
   local failed = false
   for _, l in ipairs(f.logs) do
-    if l:find("mode sync: panel-cmd append failed", 1, true) then failed = true end
+    if l:find("the library does not know this MPC OS", 1, true) then failed = true end
     if l:find("ERROR: HandleMIDICC failed", 1, true) then err = true end
   end
-  H.eq(failed, true, "the failing append logged its hint")
+  H.eq(failed, true, "the unknown MPC OS logged its hint")
   H.eq(err, false, "no callback error here either")
 end)
 

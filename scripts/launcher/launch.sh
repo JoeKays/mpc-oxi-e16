@@ -4,15 +4,13 @@
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
 #      and the one of the Live Web Mixer      -> /nvme/MPC Documents/Devices/WebMixer/
-#   2. the Sidekick panel add-in          -> /data/mpc-addins/sidekick/
-#      (only if no Sidekick is installed: an existing one is never overwritten)
-#   3. the Live Output Recorder            -> /data/mpc-addins/live-output-recorder/
-#   4. the Live Library and the Live Web Server
+#   2. the Live Output Recorder            -> /data/mpc-addins/live-output-recorder/
+#   3. the Live Library and the Live Web Server
 #                                          -> /data/mpc-addins/live-library/, live-web-server/
 #      and the pages of mixer and editor   -> /data/mpc-addins/webmixer/, e16layout/
-#   5. the Live Track Recorder VST2 insert       -> /nvme/VST2 Plugins/
-#   6. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
-#   7. one `systemctl restart acvs` at the very end
+#   4. the Live Track Recorder VST2 insert       -> /nvme/VST2 Plugins/
+#   5. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
+#   6. one `systemctl restart acvs` at the very end
 # The E16 scene (e16mixer.lua) can NOT be installed from here: the E16 is a
 # separate device -- copy script/e16mixer.lua by Disk Mode and reload the
 # launcher firmware (see docs/DEPLOY_TOOLCHAIN.md).
@@ -25,7 +23,7 @@ LOCK="$SRC/install.lock"
 PKG="$SRC/pkg"
 ROOT="${OXIE16_TEST_ROOT:-}"   # tests/test_launcher.sh only; empty on the device
 ADDINS="$ROOT/data/mpc-addins"
-STEPS=7
+STEPS=6
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 
@@ -143,31 +141,13 @@ unlist() {   # library...
 }
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "2/$STEPS Sidekick panel add-in -> $ADDINS/sidekick/"
-    SK="$ADDINS/sidekick"
-    if [ -f "$SK/panel.so" ]; then
-        # An installed Sidekick is the user's: its files and settings stay as
-        # they are. Only its OWN installer runs, to keep it registered in the
-        # LD_PRELOAD list next to our add-ins.
-        ok "Sidekick is already installed -- left untouched"
-        if [ -f "$SK/install.sh" ] && (cd "$SK" && sh install.sh -y -n -t "$SK" >> "$LOG" 2>&1); then
-            ok "existing Sidekick registered with its own installer"
-        else
-            log "WARN: the existing Sidekick could not be registered; if it does not load, run its installer again"
-        fi
-    else
-        addin sidekick sidekick "Sidekick panel add-in"
-    fi
-fi
-
-if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "3/$STEPS Live Output Recorder -> $ADDINS/live-output-recorder/"
+    step "2/$STEPS Live Output Recorder -> $ADDINS/live-output-recorder/"
     addin output-recorder live-output-recorder "Live Output Recorder"
     [ "$FAILED" = 1 ] || retire oxie16-meter meter.so "the meter add-in"      # its name up to v1.9.3
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "4/$STEPS library, web server and pages -> $ADDINS/"
+    step "3/$STEPS library, web server and pages -> $ADDINS/"
     OLD="$ADDINS/oxie16"
     BIND=$(sed -n 's/^[ ]*bind[ ]*=[ ]*\([0-9.]*\).*/\1/p' "$OLD/mpcweb.conf" 2>/dev/null | head -n 1)       # who may open the pages: a choice of the user
     retire oxie16 oxie16bridge.so "the bridge"            # up to v1.9.3
@@ -189,7 +169,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "5/$STEPS Live Track Recorder VST2 insert -> /nvme/VST2 Plugins/"
+    step "4/$STEPS Live Track Recorder VST2 insert -> /nvme/VST2 Plugins/"
     VSTPKG="$PKG/track-recorder/JoeKays - VST - Track Rec"
     VSTDST="$ROOT/nvme/VST2 Plugins"
     pver() { sed -n 's/.*"version"[ ]*:[ ]*"\([0-9.]*\)".*/\1/p' "$1/plugin.json" 2>/dev/null | head -n 1; }
@@ -214,7 +194,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "6/$STEPS addin-restore patch -> /nvme/MPC Documents/Devices/Addin Restore/"
+    step "5/$STEPS addin-restore patch -> /nvme/MPC Documents/Devices/Addin Restore/"
     if [ -f "$PKG/addin-restore-patch.sh" ]; then
         ARDIR="$ROOT/nvme/MPC Documents/Devices/Addin Restore"
         if [ -f "$ARDIR/addin_restore.lua" ] && [ -f "$ARDIR/addin_restore.so" ]; then
@@ -232,7 +212,7 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
 fi
 
 if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
-    step "7/$STEPS systemctl restart acvs (unsaved project data is lost!)"
+    step "6/$STEPS systemctl restart acvs (unsaved project data is lost!)"
     sync
     if systemctl restart acvs >> "$LOG" 2>&1; then
         ok "acvs restarted; watch journalctl -u acvs -f | grep OXIE16"

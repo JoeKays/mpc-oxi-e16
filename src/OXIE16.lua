@@ -1275,26 +1275,16 @@ end)()
 local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end end
 
 -- v1.5.0 MODE SYNC: switching the E16 page also switches the MPC's Q-Link
--- mode. The Lua API can neither read nor switch the mode (Sidekick's device
--- finding, ours too). S.link asks the MPC itself through the library
--- (tools/live-library). Only where that does not work (an MPC OS
--- the library does not know) the command travels as one line in the Sidekick
--- add-in's shared folder: "<seq> qlink mode <n>" appended to
--- /dev/shm/mpc-sidekick/panel-cmd (S.side). The add-in inside the MPC app
--- reads the file and injects the panel MIDI itself; without it the append
--- fails, we log once and the mode simply stays manual -- the mixer never
--- breaks. Mode numbers are the add-in's overlay tiles (Sidekick
--- API-CONTRACT): 4 Project 1, 5 Track, 12 Project 2, 15 Screen. The
--- "Project" panel note 0x3b CYCLES Project 1 -> Project 2 (QEMU
--- finding), so the add-in anchors its Project switch on the non-cycling
--- Track note first -- our side only states the target.
+-- mode. The Lua API can neither read nor switch the mode. S.link asks the MPC
+-- itself through the library (tools/live-library). Without the library, or on
+-- an MPC OS it does not know, we log once and the mode stays manual -- the
+-- mixer never breaks.
+-- Mode numbers: 4 Project 1, 5 Track, 12 Project 2, 15 Screen.
 local QMODE = { [11] = 4, [12] = 12, [15] = 5, [16] = 15 }
-local SYNC_DIR = "/dev/shm/mpc-sidekick"   -- the add-in's tmpfs folder (installed with Sidekick)
-local syncMiss = nil                       -- the last failure note
 do
   local K = { sel = -1, tries = 0, at = 0, ids = {} }      -- K.on = the MPC can be asked directly, K.off = it cannot, neither = not known yet
   S.link = K
-  -- the names of the library -> the numbers of QMODE and the add-in
+  -- the names of the library -> the numbers of QMODE
   local MODE = { screen = 15, project1 = 4, project2 = 12, track = 5, padScene = 6, padParameter = 14, trackFx = 13, midi = 7,
     volume = 1, pan = 9, send1 = 2, send2 = 10, send3 = 3, send4 = 11, stepSequencer = 8 }
   local NAME, WHAT = {}, { [""] = "setLearn", add = "setAdd", range = "setRange" }
@@ -1318,7 +1308,8 @@ do
     end
     return st
   end
-  function K.run(line)                                     -- the commands of the add-in; done one a tick, from the timer
+  function K.run(line)                                     -- a command, done one a tick from the timer; true = it will be
+    if not K.on then return false end
     local m = tonumber(line:match("^qlink mode (%d+)$"))
     if m then
       m = NAME[math.tointeger(m)]
@@ -1352,45 +1343,26 @@ do
     if r == -2 then return end                             -- it is still looking for the engine
     if l then
       K.on = true
-      log("Q-Links: mode and LEARN work without Sidekick, the MPC is in mode " .. tostring(l.mode))
+      log("Q-Links: mode sync and LEARN are ready, the MPC is in mode " .. tostring(l.mode))
       if K.pend then S.sendMode(K.pend) end
     else
       K.tries, K.at = K.tries + 1, tick + 500              -- the engine may not be ready yet
       K.off = not there or r == 0 and why == 2 or K.tries > 5
-      if K.off then log("Q-Links: only with the Sidekick add-in (" .. (no or "reason " .. r .. "/" .. why) .. ")") end
+      if K.off then log("Q-Links: no mode sync and no LEARN, the mode stays manual (" .. (no or "the library does not know this MPC OS, reason " .. r .. "/" .. why) .. ")") end
     end
-    K.pend = nil
   end
-end
-function S.side(line)                                -- one line for the add-in, true = written
-  if S.link.on then return line ~= nil and S.link.run(line) end
-  if not S.lib.open() or not line then return false end
-  -- <seq> <line>, the add-in runs what is above the highest number it had; it looks at 32 lines
-  local path, t, seq = SYNC_DIR .. "/panel-cmd", {}, 0
-  for l in (S.lib.read(path) or ""):gmatch("[^\n]+") do
-    t[#t + 1] = l
-    seq = math.max(seq, math.tointeger(tonumber(l:match("^%d+"))) or 0)
-  end
-  t[#t + 1] = seq + 1 .. " " .. line
-  return S.lib.write(path, table.concat(t, "\n", math.max(1, #t - 31)) .. "\n")
 end
 local function sendMode(m)
-  S.side()
-  S.link.pend = m                                          -- if it cannot be sent yet
-  if not S.link.on and not S.lib.open() then
-    if syncMiss ~= "lib" then syncMiss = "lib"; log("mode sync: " .. S.lib.why .. ", the mode stays manual") end
+  local K = S.link
+  K.pend = m                                               -- if it cannot be sent yet
+  if not K.on and not S.lib.open() then
+    if not K.said then K.said = true; log("mode sync: " .. S.lib.why .. ", the mode stays manual") end
     return
   end
-  local ok = S.side("qlink mode " .. m)
-  if ok then S.link.pend = nil end
+  local ok = K.run("qlink mode " .. m)
+  if ok then K.pend = nil end
   S.mp.qmode, S.mp.modeAt = m, tick
-  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, %s ok=%s)", tostring(m), cur, tick, S.link.on and "direct" or "Sidekick", tostring(ok)))
-  if ok then
-    if syncMiss ~= nil then log("mode sync: available again"); syncMiss = nil end
-  elseif syncMiss ~= "cmd" then
-    syncMiss = "cmd"
-    log("mode sync: panel-cmd append failed (Sidekick add-in installed?), the mode stays manual")
-  end
+  log(string.format("V143 diag: sendMode qlink mode %s (page %d, tick %d, ok=%s)", tostring(m), cur, tick, tostring(ok)))
 end
 S.sendMode = sendMode
 
@@ -3196,9 +3168,8 @@ do
     return p ~= nil and QNUM[p.qlinkMode or p.fallback and p.fallback.mode] == 0
   end
   function mp.seeMode()                                    -- the mode may have been changed on the MPC itself
-    if tick - (mp.modeAt or -1000) < (S.link.on and 10 or 100) then return end   -- our own command is still on its way
-    local t = not S.link.on and mp.read(SYNC_DIR .. "/panel.json")
-    local m = S.link.mode() or t and tonumber(t:match('"mode":(%d+)'))
+    if tick - (mp.modeAt or -1000) < 10 then return end           -- our own command is still on its way
+    local m = S.link.mode()
     if m and m ~= mp.qmode then mp.qmode = m; log("mode sync: the MPC is in qlink mode " .. m) end
     return m
   end
@@ -3212,7 +3183,7 @@ do
   -- The way back of the mode sync: another mode chosen on the MPC takes the E16 from a page of Q-Links to the one of that mode,
   -- built-in or mapped. Only a change counts: a mode the MPC refused must not send the E16 back.
   function mp.followMode()
-    if tick % (S.link.on and 10 or 25) ~= 0 or S.learn.k then return end
+    if tick % 10 ~= 0 or S.learn.k then return end
     local here = pageMode(cur)
     if not here then mp.saw, mp.go = nil, nil return end
     local m = mp.seeMode()
@@ -3564,7 +3535,6 @@ do
     end
     return S.lib.read(path, known)
   end
-  mp.read = read
   local function int(x, a, b)
     x = type(x) == "number" and math.tointeger(x)
     return x and x >= a and x <= b and x or nil
@@ -3687,8 +3657,8 @@ end
 
 -- ---------------------------------------------------------------- QUICK LEARN
 -- Hold an encoder that shows a Q-Link of Project 1, Project 2 or Track, move a control on the MPC, let go: the Q-Link
--- now moves that control. The MPC's own LEARN does the work, switched by S.link, or by the Sidekick add-in where that does
--- not work (the commands in tools/sidekick-addin/panel.c, its state in panel.json; an MPC OS neither knows = nothing happens).
+-- now moves that control. The MPC's own LEARN does the work, switched by S.link (an MPC OS the library
+-- does not know = nothing happens).
 -- With LEARN on and its Add box off, a touch of the Q-Link clears it at once, so a hold by accident would cost the
 -- assignment. So Add is on while learning, and the old assignment goes only after a new one has arrived. LEARN's
 -- boxes are put back afterwards. The E16 repeats CC 95 five times a second while the encoder is down: when it falls
@@ -3696,24 +3666,7 @@ end
 do
   local L = {}                                             -- L.k = the encoder that is learning, nil = none
   S.learn = L
-  local MODES, NONE = { [4] = true, [5] = true, [12] = true }, "2147483647"   -- the parameter id of an empty assignment
-  local function status()
-    if S.link.on then return S.link.status() end
-    local t = S.mp.read and S.mp.read(SYNC_DIR .. "/panel.json")
-    if not t then return nil end
-    local function flag(n) local v = t:match('"' .. n .. '":(%a+)'); if v == "true" then return true elseif v == "false" then return false end end
-    local st = { learn = flag("learn"), add = flag("learn_add"), range = flag("learn_range"), clear = flag("learn_clear"),
-      beh = t:match('"learn_behaviour":"(%a+)"'), mode = tonumber(t:match('"mode":(%d+)')), all = {}, n = 0 }
-    local qn, list = t:match('"assign":{"q":(%d+),"targets":%[(.-)%]}')
-    st.q = tonumber(qn)
-    for track, param, typ in (list or ""):gmatch('{"track":"(.-)","name":".-","param":(%-?%d+),"type":(%-?%d+)') do
-      st.all[#st.all + 1] = param ~= NONE and track .. "|" .. param .. "|" .. typ or false
-      if param ~= NONE then st.n = st.n + 1 end
-    end
-    st.sig = ""
-    for _, x in ipairs(st.all) do st.sig = st.sig .. (x or "-") .. "\n" end
-    return st
-  end
+  local MODES = { [4] = true, [5] = true, [12] = true }
   local function target(k)                                 -- -> the MPC Q-Link (0..15) behind encoder k and its mode
     local mode = isQ(cur) and QMODE[cur] or S.mp.hybMode()
     mode = mode and S.mp.seeMode() or mode                 -- the encoders show what the MPC is in, also when it was switched there
@@ -3737,15 +3690,15 @@ do
   local function tell(v) L.told, L.toldAt = v, tick; cc(15, 95, v) end
   local function restore()
     if not L.old then return end
-    if not L.old.add then S.side("qlink learn add off") end
-    if L.old.range then S.side("qlink learn range on") end
-    if L.old.beh and L.old.beh ~= "none" then S.side("qlink learn behaviour " .. L.old.beh) end
+    if not L.old.add then S.link.run("qlink learn add off") end
+    if L.old.range then S.link.run("qlink learn range on") end
+    if L.old.beh and L.old.beh ~= "none" then S.link.run("qlink learn behaviour " .. L.old.beh) end
     L.old = nil
   end
   local function close(why)
-    if L.on then S.side("qlink learn off") end
+    if L.on then S.link.run("qlink learn off") end
     restore()
-    S.side("qlink learn select 0")
+    S.link.run("qlink learn select 0")
     log(string.format("learn: encoder %d, Q-Link %d: %s", L.k + 1, L.i + 1, why))
     if L.told then tell(0) end
     if L.got then L.due = tick + 5 end
@@ -3769,7 +3722,7 @@ do
     L.no = k                                               -- once per hold
     if popupOpen() then return end
     local i, mode = target(k)
-    if not i or not S.side("qlink learn select " .. i + 1) then return end
+    if not i or not S.link.run("qlink learn select " .. i + 1) then return end
     L.k, L.i, L.mode, L.page, L.again, L.removed, L.due = k, i, mode, cur, nil, nil, nil
     go("select")
   end
@@ -3802,21 +3755,21 @@ do
     if not connected or tick - L.seen > 50 then L.fin = L.fin or "connection lost" end
     if cur ~= L.page then L.fin = "page changed" end
     if tick % 3 ~= 0 then return end
-    local st, age = status(), tick - L.at
+    local st, age = S.link.status(), tick - L.at
     if L.state == "select" then
       if L.fin then return close(L.fin) end
       if st and age >= 6 and st.q == L.i and st.mode == L.mode and st.learn == false and st.clear and st.add ~= nil and st.n < 7 then
         L.base, L.known = st.sig, {}
         for _, x in ipairs(st.all) do if x then L.known[x] = true end end
         L.old = { add = st.add, range = st.range, beh = st.beh }
-        if not st.add then S.side("qlink learn add on") end
-        if st.range then S.side("qlink learn range off") end
-        if st.beh and st.beh ~= "none" then S.side("qlink learn behaviour none") end
-        S.side("qlink learn on")
+        if not st.add then S.link.run("qlink learn add on") end
+        if st.range then S.link.run("qlink learn range off") end
+        if st.beh and st.beh ~= "none" then S.link.run("qlink learn behaviour none") end
+        S.link.run("qlink learn on")
         L.on = true
         go("arm")
       elseif age > 60 then
-        close(not st and "the MPC does not answer, and the Sidekick add-in is not running" or string.format("not possible (LEARN %s, mode %s instead of %d, Q-Link %s, %d assignments)",
+        close(not st and "the MPC does not answer" or string.format("not possible (LEARN %s, mode %s instead of %d, Q-Link %s, %d assignments)",
           tostring(st.learn), tostring(st.mode), L.mode, tostring(st.q), st.n))
       end
     elseif L.state == "arm" then
@@ -3843,7 +3796,7 @@ do
         end
       end
       L.last = nil
-      S.side("qlink learn off")
+      S.link.run("qlink learn off")
       go("tidy")
     elseif L.state == "tidy" then                          -- one Q-Link, one parameter: the newest stays
       if not st or st.learn ~= false then
@@ -3866,7 +3819,7 @@ do
       out = st.n > 1 and (out or first) or nil
       if not out then return close("learned " .. st.sig:gsub("\n", " ")) end
       L.removed, L.left = #st.all, st.sig
-      S.side(string.format("qlink learn remove %d %d", L.i + 1, out))
+      S.link.run(string.format("qlink learn remove %d %d", L.i + 1, out))
       go("tidy")
     end
   end
@@ -4217,12 +4170,11 @@ function S.HandleMIDICC(ch, ccnum, value)          -- verified signature: (chann
             end
             refresh()
             -- v1.5.0: the E16 page change also switches the Q-Link mode through
-            -- the Sidekick add-in (log-only on failure, the mode then stays manual).
+            -- the library (log-only on failure, the mode then stays manual).
             -- HARD RULE (V142): Q pages re-assert their mode UNCONDITIONALLY on every
             -- entry, so no mode left over from earlier (e.g. a VOL A mirror demand)
             -- can leak into a Q page. This handler is the ONLY place mode commands
             -- are ever sent.
-            -- the Sidekick add-in (log-only on failure, the mode then stays manual)
             if QMODE[page] and not pgd(page).map then
               -- V160b: entering the srcPage straight from VOL A does not need its mode
               -- either -- the mirror demand (or the immediate 12 -> 13 -> 12 round trip

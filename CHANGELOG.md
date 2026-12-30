@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **MPC Sidekick is not needed and not installed any more.** The Live Library switches the Q-Link mode and LEARN by itself on MPC OS 3.10 and 3.11, the copy of
+  the Sidekick add-in was only the fallback. An installed Sidekick stays as it is. If you do not use it yourself,
+  `sh /data/mpc-addins/sidekick/uninstall.sh -y` removes it (restarts MPC, save your project first).
+- The folder `mode-sync/` of the zip is now called `add-ins/`, with the library and the web server for an installation by hand.
+
 ## v2.1.0
 
 *(Released 30.12.2026)*

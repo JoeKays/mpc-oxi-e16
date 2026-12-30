@@ -114,10 +114,8 @@ everything from the MPC touchscreen — no SSH, no terminal:
 5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
    within ~320 ms.
 
-The launcher installs all [parts](#the-parts), Sidekick, and the addin-restore patch. Newer versions from the Open MPC catalog stay as they are.
-If you already use
-[MPC Sidekick](https://github.com/jhirn/mpc-sidekick), your installation and
-its settings are left untouched. After every power cycle the MPC **restarts once
+The launcher installs all [parts](#the-parts) and the addin-restore patch. Newer versions from the Open MPC catalog stay as they are.
+After every power cycle the MPC **restarts once
 automatically** (the display goes dark for a few seconds): the addin-restore
 patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.
@@ -163,8 +161,8 @@ Every GitHub **release** is a single archive,
 `oxie16-vX.Y.Z.zip`. Its root holds the three ready-to-install
 files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
 the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
-unpacked), an optional `mode-sync/` folder with the prebuilt device
-pieces for the Q-Link mode sync (Step 4 below), an optional `output-recorder/`
+unpacked), an `add-ins/` folder with the library and the web server
+(Step 4 below), an optional `output-recorder/`
 folder with the Live Output Recorder (Step 5 below), and the
 readable source
 and all documentation in a `docs/`
@@ -220,11 +218,10 @@ Switching the E16's PROJECT/TRACK/QLNK pages can also switch the MPC's
 Q-Link mode, so the MPC's own Q-Links always match what the E16 page
 controls, and the other way round. The MPC's Lua API cannot do this alone:
 the script asks the MPC through our library
-[Live Library](tools/live-library/README.md) (the installer puts it there). On an MPC OS
-it does not know, the vendored Sidekick panel add-in does it instead. Both ship prebuilt in the release zip's
-`mode-sync/` folder. More in
+[Live Library](tools/live-library/README.md) (the installer puts it there). It ships
+prebuilt in the release zip's `add-ins/` folder. More in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
-either the mixer works exactly as before; only the mode stays manual.
+it the mixer works exactly as before; only the mode stays manual.
 
 ### Step 5 — optional: VU metering (v1.4.0)
 

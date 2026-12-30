@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 D=${1:?usage: pack-e16.sh <folder>}
 rm -rf "$D/oxi-e16"; mkdir -p "$D/oxi-e16"
 cp addin/addin.manifest addin/remove.sh "$D/OXIE16.lua" "$D/OXIE16.ini" script/e16mixer.lua templates/default.json LICENSE "$D/oxi-e16/"
-cp tools/sidekick-addin/install.sh tools/sidekick-addin/uninstall.sh tools/sidekick-addin/addin-lib.sh "$D/oxi-e16/"
+cp tools/addin-installer/install.sh tools/addin-installer/uninstall.sh tools/addin-installer/addin-lib.sh "$D/oxi-e16/"
 echo '{"type": "bridge", "arch": "aarch64"}' > "$D/oxi-e16/mpc-plugin.json"
 sed -i 's/\r$//' "$D"/oxi-e16/*
 cp addin/build/arm64/oxi-e16.so "$D/oxi-e16/"

@@ -253,7 +253,7 @@ def check(e):
         same = same and bool(main) and all(int(c[i + k]) == w for k, w in words.items())
     same = same and bool(e.vtables("19QLinkModeController")) and bool(e.vtables("24ProjectControlAssignment"))
     good &= same
-    print("Q-Link mode and LEARN      at %s: %s" % ([hex(e.base + 4 * i) for i in mode + load + group], "as expected" if same else "DIFFERENT, they need the Sidekick add-in"))
+    print("Q-Link mode and LEARN      at %s: %s" % ([hex(e.base + 4 * i) for i in mode + load + group], "as expected" if same else "DIFFERENT, no mode sync and no quick learn"))
     main = [v for v, top in e.vtables("12MixableMeter") if top == 0]
     fn = e.pointer.get(main[0] + 0x10) if main else None
     i = (fn - e.base) // 4 if fn else 0

@@ -402,7 +402,7 @@ each a `ProjectControlAssignment`: its data (pointer at `+0x10`) has the paramet
 An installed Sidekick puts a jump over the first four words of the Add setter when the MPC starts. Calling it is fine, so the library takes that
 jump for the known beginning and checks the words behind it.
 
-`OXIE16.lua` uses this in `S.link` for the mode sync and quick learn. Where the functions are not found it takes the Sidekick add-in as before.
+`OXIE16.lua` uses this in `S.link` for the mode sync and quick learn. Where the functions are not found, both are off and the mode stays manual.
 
 ## Do it again
 

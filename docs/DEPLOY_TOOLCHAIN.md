@@ -86,36 +86,22 @@ Pitfalls we hit in the field:
 3. Verify on the E16: the title shows the page name (not `NO MPC`), and the
    slots fill within ~320 ms of a page entry (the drip sweep).
 
-## Deploying the mode-sync pieces (v1.5.0, optional, once per device)
+## Deploying the add-ins (once per device)
 
-The Q-Link mode sync needs two device pieces that the MPC script alone
-cannot provide. Both live in the repo as source and ship prebuilt in
-the release zip's `mode-sync/` folder.
+`OXIE16Setup` does all of this. By hand, from the release zip's `add-ins/` folder:
 
-1. **The add-ins `live-library` and `live-web-server`** (`scripts/pack-addin.sh`): the library `live-library.so`
+1. **`live-library` and `live-web-server`** (`scripts/pack-addin.sh`): the library `live-library.so`
    (`tools/live-library`), and the web server. Run `sh install.sh -y` in
    both folders. Without the library there are no mapped pages, no mode sync and no
    web page; the built-in pages work.
-2. **The vendored Sidekick panel add-in** (`tools/sidekick-addin/`:
-   their `panel.c`, MIT, byte-exact; only `addin.manifest` is trimmed —
-   no relay, no web server, no extra controller script) is installed
-   through the shared Open MPC installer, which registers the .so in
-   the acvs service's LD_PRELOAD drop-in and restarts MPC. Ship
-   `panel.so sidekick.conf addin.manifest mpc-plugin.json install.sh
-   uninstall.sh addin-lib.sh` to a temporary folder and run
-   `sh install.sh -y` there, but never over an installed Sidekick
-   (`/data/mpc-addins/sidekick/panel.so` exists: skip this step) (needs Developer Mode for root SSH; MPC's
-   live III root filesystem is read-only, so the drop-in lands in /run).
-3. **Reboot persistence:** install the community `addin-restore` patch
+2. **Reboot persistence:** install the community `addin-restore` patch
    (open-mpc/mpc-vst-plugins, Plugin Manager > patches, or its
    `addin-restore-patch.sh`): its device script rewrites the /run
    drop-in at every MPC start and restarts MPC once, so power cycles
    need no SSH. Without it, re-run `install.sh -y` once after each
    reboot.
-4. Verify: `/dev/shm/mpc-sidekick/panel.json` appears (add-in alive), the
-   E16 page switch logs `qlink mode N: pressed its mode button` in
-   `journalctl -u acvs`, and the MPC's mode tile matches the E16 page.
-   The QEMU stand-in for all of this is `tools/oxie16-mode-daemon.sh`.
+3. Verify: `journalctl -u acvs` shows `Q-Links: mode sync and LEARN are ready`, and
+   the MPC's mode tile follows the E16 page.
 
 ## Verification gates before every deploy
 
