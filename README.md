@@ -17,6 +17,7 @@ Two Lua scripts, one CC-only MIDI link, no host computer required at runtime.
 ## The parts
 
 Since v2.0.0 every part is a project of its own. Take only what you need, they find each other on the MPC.
+All are in the [Open MPC catalog](https://open-mpc.github.io/) too.
 
 | Project | What it does | Needs |
 | --- | --- | --- |

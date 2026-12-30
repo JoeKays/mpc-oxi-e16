@@ -10,6 +10,20 @@ clip matrix with its rows and settings, the Q-Link mode and LEARN, and files, wh
 > **With another firmware it will probably not work.** It is made for MPC OS 3.10 and 3.11. After an update of the MPC most functions may
 > do nothing until there is a new version of the library; only the ones for files do not depend on it.
 
+## Works together with
+
+This is one of seven projects for the MPC. Take only what you need, they find each other. All are in the [Open MPC catalog](https://open-mpc.github.io/).
+
+| Project | What it does | Needs |
+| --- | --- | --- |
+| [Live Track Recorder](https://github.com/JoeKays/mpc-live-track-recorder) | an insert that records tracks live, one file each | - |
+| [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) | records the outputs live, and gives mixer and E16 their meters | - |
+| [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) | mixer and clips of the MPC in a browser | Live Library, Live Web Server |
+| [OXI E16 for MPC](https://github.com/JoeKays/mpc-oxi-e16) | the OXI E16 as a controller for mixer and Q-Links | Live Library |
+| [Live Web E16](https://github.com/JoeKays/mpc-live-web-e16) | the layout editor for the OXI E16, in a browser | Live Web Server |
+| **Live Library** (this one) | what the script API of the MPC does not offer, for scripts | - |
+| [Live Web Server](https://github.com/JoeKays/mpc-live-web-server) | one web server for the pages of all of them | - |
+
 ## Use it
 
 Two files: `live-library.so`, installed once for all scripts, and `live-library.lua`, which goes into yours. The MPC loads one signed script and has no `require`, so
