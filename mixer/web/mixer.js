@@ -580,9 +580,10 @@
     $('mixer').classList.toggle('locked', x);
   }
   function note() {
+    if (document.hidden) return;
     const st = Live.status, mix = Live.data && Live.data.mix, old = st === 'on' && (!mix || view !== 'mixer' && !Clips.there()) && performance.now() - since > 4000;
     const text = st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
-      : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script WebMixer.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix ? '' : 'Reading the channels...';
+      : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script WebMixer.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix || strips.size && performance.now() - since < 2000 ? '' : 'Reading the channels...';
     if (failed && performance.now() - failedAt > 10000) failed = '';
     const say = text || failed;
     if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
@@ -624,6 +625,8 @@
   $('mx-exit').addEventListener('click', () => { location.href = '../e16layout/'; });
   Live.there('e16layout').then((yes) => { $('mx-exit').hidden = !yes; });
   Live.listen(update);
+  // A hidden page does not ask, so the MPC stops sending the channels. Back again: ask at once, and that break is no missing data
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && open) { since = performance.now(); if (Live.status === 'on') ask(); note(); } });
   start(wanted());
   Live.connect();
 })();
