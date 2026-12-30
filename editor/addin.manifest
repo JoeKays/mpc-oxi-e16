@@ -1,6 +1,6 @@
 ADDIN_ID=e16layout
 ADDIN_NAME="Live Web E16"
-ADDIN_VERSION=0.1.0
+ADDIN_VERSION=0.1.1
 ADDIN_SO=live-web-e16.so
 ADDIN_FILES="LICENSE-e16-launcher app.js core.js font.js index.html live.js qlinks.js style.css web.conf log.html build.txt remove.sh LICENSE"
 ADDIN_REMOVE=remove.sh

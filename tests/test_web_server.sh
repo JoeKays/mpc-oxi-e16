@@ -223,6 +223,7 @@ bind=0.0.0.0
 # end
 asked=1"
 [ -z "$IP" ] || check "the address to show" grep -qx "$IP" "$T/d3/address"
+check "and the name" is "$(tail -n 1 "$T/d3/address")" "$(hostname)"
 check "not this computer's own" is "$(grep -c '^127' "$T/d3/address")" 0
 check "nobody asks any more" is "$(ask -q)" 0
 printf 'bind=127.0.0.1\n' > "$CF"; check "no" is "$(ask -n)$(cat "$CF" | tr '\n' ' ')" "0bind=127.0.0.1 asked=1 "

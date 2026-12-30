@@ -3,7 +3,7 @@
 local H = dofile("tests/harness.lua")
 
 local function setup(first)
-  local w = { pop = "New Project", mode = "Main Mode", shown = {}, calls = {}, logs = {}, code = { ["-q"] = first or 10, ["-o"] = 0, ["-n"] = 0 }, ip = "192.168.1.5\n" }
+  local w = { pop = "New Project", mode = "Main Mode", shown = {}, calls = {}, logs = {}, code = { ["-q"] = first or 10, ["-o"] = 0, ["-n"] = 0 }, ip = "192.168.1.5\nmpc-live-iii\n" }
   local function prop(k) return setmetatable({}, { __index = function() return w[k] end }) end
   mpc = { engineMode = { CurrentPopup = prop("pop"), CurrentMode = prop("mode") }, ui = { popups = {
     ShowInfoPopup = function(a, b) w.shown[#w.shown + 1] = a .. ": " .. b; w.pop = "MPC Question" end,
@@ -31,7 +31,7 @@ H.test("OK opens the pages and shows the address", function()
   w.pop = "No Popup"; w.run(200); H.eq(w.did(), "-q", "one OK is not enough: MAIN looks the same"); H.eq(#w.shown, 2)
   assert(w.shown[2]:find("Press OK once more = yes", 1, true))
   w.pop = "No Popup"; w.run(20); H.eq(w.did(), "-q", "a moment to see what comes"); w.run(10); H.eq(w.did(), "-q -o")
-  w.run(60); H.eq(#w.shown, 3); assert(w.shown[3]:find("http://192.168.1.5:8616", 1, true))
+  w.run(60); H.eq(#w.shown, 3); assert(w.shown[3]:find("\nhttp://mpc-live-iii:8616\nor\nhttp://192.168.1.5:8616", 1, true))
   w.pop = "No Popup"; w.run(5000); H.eq(#w.shown, 3, "and that is it"); H.eq(w.did(), "-q -o")
 end)
 H.test("everything else is no yes", function()
@@ -53,7 +53,7 @@ H.test("no question", function()
 end)
 H.test("when it goes wrong", function()
   local w = asked(); w.code["-o"] = 1; w.pop = "No Popup"; w.run(200); w.pop = "No Popup"; w.run(100); assert(w.shown[3]:find("still closed", 1, true))
-  w = asked(); w.ip = ""; w.pop = "No Popup"; w.run(200); w.pop = "No Popup"; w.run(100); assert(w.shown[3]:find("<address of the MPC>", 1, true))
+  w = asked(); w.ip = "mpc-live-iii\n"; w.pop = "No Popup"; w.run(200); w.pop = "No Popup"; w.run(100); assert(w.shown[3]:find("<address of the MPC>", 1, true))
   w = setup(); mpc.ui.popups.ShowInfoPopup = nil; w.pop = "No Popup"; w.run(1000); H.eq(w.did(), "-q", "an MPC OS without windows for scripts")
   w = setup(); mpc.engineMode = nil; w.run(1000); H.eq(#w.shown, 0)
 end)

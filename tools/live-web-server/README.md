@@ -8,7 +8,7 @@ http://<address of the MPC>:8616/            the page of the only app, or a list
 http://<address of the MPC>:8616/<id>/       the page of one app, <id> is the name of its add-in folder
 ```
 
-> After the installation only the MPC itself can open the pages, until you [open them for your network](#who-can-open-the-pages). There is no
+> After the installation only the MPC itself can open the pages, until you [allow it on the MPC](#who-can-open-the-pages). There is no
 > password: everybody in the network can use them then.
 
 ## Who can open the pages

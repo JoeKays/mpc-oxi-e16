@@ -379,9 +379,11 @@ S.host = (function()
         local r = lib.start(p, "-o")
         log("web: the pages are open for the network, somebody pressed OK (" .. tostring(r) .. ")")
         if r ~= 0 then return W.say("Live Web Server", "That did not work (" .. tostring(r) .. "). The pages are still closed.") end
-        local a = {}
-        for ip in (lib.read((W.DIR:gsub("/[^/]*$", "/address"))) or ""):gmatch("[%d.]+") do a[#a + 1] = "http://" .. ip .. ":8616" end
-        local where = a[1] and table.concat(a, "\n", 1, math.min(#a, 3))
+        local a, name = {}, nil                              -- the name is easier to type, the numbers work in every network
+        for l in (lib.read((W.DIR:gsub("/[^/]*$", "/address"))) or ""):gmatch("[^\n]+") do
+          if not l:find("^[%d.]+$") then name = l elseif #a < 3 then a[#a + 1] = "http://" .. l .. ":8616" end
+        end
+        local where = a[1] and (name and "http://" .. name .. ":8616\nor\n" or "") .. table.concat(a, "\n")
           or "http://<address of the MPC>:8616\n\nConnect the MPC to your network first."
         W.say("Live Web Server", "The web pages are open now. In a browser:\n\n" .. where)
       end

@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.1.0
+
+*(Released 30.12.2026)*
+
+> **Updating:** run `OXIE16Setup` from the zip as before, or update the parts in the Plugin Manager. `e16mixer.lua` on the E16 is the same as in v2.0.0.
+
+- **The MPC asks on its screen whether your network may open the web pages,** and shows their address after that. No SSH is needed any more when the parts
+  come from the Open MPC catalog. Who has open pages already is not asked, and `OXIE16Setup` still opens them by itself.
+  ([More](https://github.com/JoeKays/mpc-live-web-server#who-can-open-the-pages))
+- **Fixed: the Live Output Recorder said "no sound was played yet"** when MPC Sidekick was not installed. It now finds the sound output of the MPC by itself.
+- When the Live Library is missing, the MPC says so on its screen. The Live Web Mixer does the same for the Live Web Server.
+
 ## v2.0.0
 
 *(Released 29.12.2026)*

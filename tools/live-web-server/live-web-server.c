@@ -856,8 +856,8 @@ static void replace(void) {                                  // ends the copy th
 		usleep(10000);
 	}
 }
-static void addresses(void) {                                // of the MPC in the network, one per line
-	char name[256], t[INET_ADDRSTRLEN];
+static void addresses(void) {                                // of the MPC in the network, one per line, and its name at the end
+	char name[256], t[INET_ADDRSTRLEN], host[65] = "";
 	struct ifaddrs *all;
 	mkdir(dir, 0755);
 	snprintf(name, sizeof name, "%s/address", dir);
@@ -869,6 +869,7 @@ static void addresses(void) {                                // of the MPC in th
 				fprintf(f, "%s\n", inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, t, sizeof t));
 		freeifaddrs(all);
 	}
+	if (!gethostname(host, sizeof host - 1) && host[0] && strncmp(host, "localhost", 9)) fprintf(f, "%s\n", host);
 	fclose(f);
 }
 
