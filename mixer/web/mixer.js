@@ -380,7 +380,7 @@
   const FULL_DRIVE = 'writing failed. Is the drive full?';
   const RECS = [                                              // the two recorders; fails = count of errors, a new one is said for a while
     { key: 'stems', go: 5, bit: 2, name: 'Tracks', what: 'Track recorder', fails: null, err: { 1: 'no channel with the insert Track Rec was found.', 2: 'the folder for recordings cannot be written.', 3: 'not enough memory.', 5: FULL_DRIVE, 6: 'the last recording is still being finished.', 8: 'no channel is switched on. Tap File on the channels to record.' } },
-    { key: 'master', go: 6, bit: 1, name: 'Outputs', what: 'Output recorder', fails: null, err: { 0: 'the Live Output Recorder is missing or too old.', 1: 'no sound was played yet.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
+    { key: 'master', go: 6, bit: 1, name: 'Outputs', what: 'Output recorder', fails: null, err: { 0: 'the Live Output Recorder is missing or too old.', 1: 'it hears no sound. After switching on, the MPC needs the patch Addin Restore for it.', 4: 'not enough memory.', 5: 'the folder for recordings cannot be written.', 7: FULL_DRIVE, 9: 'the audio output was closed.' } },
   ];
   // Only the newest value of a number goes to the MPC: stop and play share one, every other button has its own, else two quick taps on
   // different buttons are one. The recorders are told what to do, not to change over: a tap too many or too late does no harm.

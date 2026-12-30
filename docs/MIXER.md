@@ -77,7 +77,8 @@ were up to v1.9.3.
 - The insert `Track Rec` is only needed on channels you want to record with **Tracks**, on insert slot 4. If a firmware is different and the
   meters of the MPC cannot be read, a channel with the insert still has its meter from there.
 - Two channels of the same name have no meter, rename one of them.
-- The meters of the outputs need the Live Output Recorder.
+- The meters of the outputs need the Live Output Recorder. On the Live III it is loaded after switching on only with the patch *restore addins
+  after a reboot* of OpenMPC. Without the patch `Outputs` says that it hears no sound. Everything else here works without it.
 - While a window is open on the MPC, the mixer waits until it is closed. Only the window of a single effect does not stop it.
 - Changes made on the MPC show up right away for the channels on the screen, a moment later for the others.
 - Messages show in the line at the bottom. It is always there, so nothing on the page moves.

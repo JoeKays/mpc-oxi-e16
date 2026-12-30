@@ -119,6 +119,8 @@ After every power cycle the MPC **restarts once
 automatically** (the display goes dark for a few seconds): the addin-restore
 patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.
+Of our parts only the [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) needs the patch. Without it there is no second
+restart, and everything else works: the E16, the web pages, the mixer and Track Rec.
 
 Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
 

@@ -98,8 +98,10 @@ Pitfalls we hit in the field:
    (open-mpc/mpc-vst-plugins, Plugin Manager > patches, or its
    `addin-restore-patch.sh`): its device script rewrites the /run
    drop-in at every MPC start and restarts MPC once, so power cycles
-   need no SSH. Without it, re-run `install.sh -y` once after each
-   reboot.
+   need no SSH. Only the Live Output Recorder needs it: it must be there
+   when MPC starts. The scripts load the library and start the web server
+   themselves, and Track Rec is a plugin (tested on a Live III, 3.11).
+   `/etc` has no writable layer there, so nothing of ours can run before MPC.
 3. Verify: `journalctl -u acvs` shows `Q-Links: mode sync and LEARN are ready`, and
    the MPC's mode tile follows the E16 page.
 
