@@ -4,8 +4,8 @@
  * Two roles in one shared object, installed as an LD_PRELOAD add-in (open-mpc
  * addin pattern; install.sh/addin-lib.sh are the generic upstream ones):
  *
- *  1) LD_PRELOAD interposer: wraps open/open64/openat/openat64/close/ioctl,
- *     tracks the /dev/snd/pcm* playback stream by path, parses the final
+ *  1) LD_PRELOAD interposer: wraps ioctl and close, finds the
+ *     /dev/snd/pcm* playback stream when its format is set, parses the final
  *     SNDRV_PCM_IOCTL_HW_PARAMS (channels/rate/format) and computes
  *     per-channel peak and RMS for every SNDRV_PCM_IOCTL_WRITEI_FRAMES
  *     block. Works regardless of whether the app uses libasound (dynamic or
@@ -46,7 +46,7 @@
  * Constraints honored (project knowledge Runde 108 / Nachtraege 11-13):
  *  - zero Lua calls per audio block; all computation in C, atomics only
  *  - coexists with the sidekick add-in: it wraps read/write/poll/ppoll/
- *    epoll_ctl, we wrap ioctl; the open and close overlap chains via RTLD_NEXT
+ *    epoll_ctl, we wrap ioctl; the close overlap chains via RTLD_NEXT
  *
  * Path filter is overridable via OXIE16_PCM_PREFIX (for the host self-test).
  *
@@ -456,9 +456,6 @@ int oxie16_getSides(const void *L)
 
 /* ---- interposers --------------------------------------------------- */
 static int (*real_open)(const char *, int, ...);
-static int (*real_open64)(const char *, int, ...);
-static int (*real_openat)(int, const char *, int, ...);
-static int (*real_openat64)(int, const char *, int, ...);
 static int (*real_close)(int);
 static int (*real_ioctl)(int, unsigned long, ...);
 static int (*real_dup)(int);
@@ -468,10 +465,6 @@ static int (*real_dup3)(int, int, int);
 static void init_syms(void)
 {
     if (!real_open)     real_open     = dlsym(RTLD_NEXT, "open");
-    if (!real_open64)   real_open64   = dlsym(RTLD_NEXT, "open64");
-    if (!real_openat)   real_openat   = dlsym(RTLD_NEXT, "openat");
-    if (!real_openat64) real_openat64 = dlsym(RTLD_NEXT, "openat64");
-    if (!real_openat64) real_openat64 = real_openat;   /* sidekick-style fallback */
     if (!real_close)    real_close    = dlsym(RTLD_NEXT, "close");
     if (!real_ioctl)    real_ioctl    = dlsym(RTLD_NEXT, "ioctl");
     if (!real_dup)      real_dup      = dlsym(RTLD_NEXT, "dup");
@@ -508,48 +501,21 @@ static void dbg(const char *fmt, ...)
 #include "oxie16_rec.h"
 #include "oxie16_button.h"
 
-#define OPEN_COMMON(flags)                                            \
-    int mode = 0;                                                      \
-    if (flags & (O_CREAT | O_TMPFILE)) {                               \
-        va_list ap; va_start(ap, flags);                               \
-        mode = va_arg(ap, int);                                        \
-        va_end(ap);                                                    \
-    }
-
-int open(const char *path, int flags, ...)
+/* Which sound device is behind this fd? Asked when the format is set, which comes before any sound. We do not hook the
+ * opening: alsa-lib of the MPC uses __open_2, other builds something else, and one variant missed means no recording. */
+static Slot *slot_adopt(int fd)
 {
-    init_syms();
-    OPEN_COMMON(flags)
-    int fd = real_open(path, flags, mode);
-    if (fd >= 0 && is_pcm_path(path)) { slot_alloc(fd, path[strlen(path) - 1] == 'p'); dbg("open fd=%d %s\n", fd, path); }
-    return fd;
-}
-
-int open64(const char *path, int flags, ...)
-{
-    init_syms();
-    OPEN_COMMON(flags)
-    int fd = real_open64(path, flags, mode);
-    if (fd >= 0 && is_pcm_path(path)) { slot_alloc(fd, path[strlen(path) - 1] == 'p'); dbg("open fd=%d %s\n", fd, path); }
-    return fd;
-}
-
-int openat(int dirfd, const char *path, int flags, ...)
-{
-    init_syms();
-    OPEN_COMMON(flags)
-    int fd = real_openat(dirfd, path, flags, mode);
-    if (fd >= 0 && is_pcm_path(path)) { slot_alloc(fd, path[strlen(path) - 1] == 'p'); dbg("open fd=%d %s\n", fd, path); }
-    return fd;
-}
-
-int openat64(int dirfd, const char *path, int flags, ...)
-{
-    init_syms();
-    OPEN_COMMON(flags)
-    int fd = real_openat64(dirfd, path, flags, mode);
-    if (fd >= 0 && is_pcm_path(path)) { slot_alloc(fd, path[strlen(path) - 1] == 'p'); dbg("open fd=%d %s\n", fd, path); }
-    return fd;
+    char link[32], path[256];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, path, sizeof path - 1);
+    path[n > 0 ? n : 0] = 0;
+    if (!is_pcm_path(path)) { slot_free(fd); return NULL; }
+    const int playback = path[n - 1] == 'p';
+    Slot *s = slot_for_fd(fd);
+    if (s && s->playback != playback) { slot_free(fd); s = NULL; }
+    if (!s) s = slot_alloc(fd, playback);
+    dbg("fd=%d is %s\n", fd, path);
+    return s;
 }
 
 int close(int fd)
@@ -590,12 +556,13 @@ int ioctl(int fd, unsigned long req, ...)
     va_list ap; va_start(ap, req);
     arg = va_arg(ap, void *);
     va_end(ap);
-    Slot *s = (fd >= 0) ? slot_for_fd(fd) : NULL;
+    const int params = req == OX_PCM_IOCTL_HW_PARAMS || req == OX_PCM_IOCTL_HW_PARAMS_OLD;
+    Slot *s = fd < 0 ? NULL : params ? slot_adopt(fd) : slot_for_fd(fd);
     unsigned magic = (unsigned)((req >> 8) & 0xFF);
     if (magic >= 'A' && magic <= 'Z')
         dbg("ioctl fd=%d req=%08lx %s\n", fd, req, s ? "slot" : "noslot");
     if (s && arg) {
-        if (req == OX_PCM_IOCTL_HW_PARAMS || req == OX_PCM_IOCTL_HW_PARAMS_OLD)
+        if (params)
             on_hw_params(s, arg, fd);    /* offsets identical in both layouts */
         else if (req == OX_PCM_IOCTL_WRITEI_FRAMES)
             on_writei(s, arg, fd);

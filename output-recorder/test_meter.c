@@ -19,6 +19,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <dlfcn.h>
 #include "alsa_abi.h"
@@ -88,7 +89,7 @@ int main(void)
     snprintf(plain,  sizeof plain,  "%s/plain.txt", dir);
     setenv("OXIE16_PCM_PREFIX", dir, 1);
 
-    int fd = open(pcmpath, O_CREAT | O_RDWR, 0644);
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, pcmpath, O_CREAT | O_RDWR, 0644);     /* past every hook: the opening must not matter */
     CHECK(fd >= 0, "fake pcm file opened (path contains /pcm)");
     int fd2 = open(plain, O_CREAT | O_RDWR, 0644);
     CHECK(fd2 >= 0, "non-pcm file opened (must stay untracked)");

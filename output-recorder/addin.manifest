@@ -1,4 +1,4 @@
 ADDIN_ID=live-output-recorder
 ADDIN_NAME="Live Output Recorder"
-ADDIN_VERSION=0.4.1
+ADDIN_VERSION=0.4.2
 ADDIN_SO=live-output-recorder.so
