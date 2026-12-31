@@ -28,7 +28,7 @@
 -- and PAN B -- the first 4 master buses; the masters carry no sends, so
 -- only their SND B channels stay dark).
 -- Boot: P.13 (VOL A).
--- One turn (360 degrees, 36 steps)
+-- One turn (360 degrees, 36 steps, or 72 half steps on a launcher with fineTurns)
 -- = full range; push and hold + turn = fine (1/8).
 -- The ring is an arc of the value, the label shows the track name and the
 -- value for a second after a turn; overload flashes the ring red.
@@ -147,6 +147,9 @@ end
 -- (11, 12, 15) became the PROJECT 1/2 and TRACK Q pages, all 16 cells are live.
 local GAIN = 455           -- value units per encoder step: 36 steps (one turn, 360 degrees) = full range
 local FINE = 8             -- push and hold + turn: GAIN / FINE
+-- A launcher with fineTurns reports 72 half steps a turn instead of 36 steps: e.increment counts
+-- 1/DIV steps, so a turn covers the same range twice as finely. An older launcher: DIV = 1, as before.
+local DIV = launcher ~= nil and launcher.has("fineturns") and 2 or 1
 local OWN = 15             -- ticks (20 ms) a turned encoder ignores the MPC
 local SHOW = 50            -- ticks the dB text replaces the track name after a turn
 local RED = 60
@@ -159,6 +162,7 @@ for p = 1, NP do v[p] = {}; for i = 1, N do v[p][i] = 0 end end
 local nm, col, own, show, flash, held, dirty = {}, {}, {}, {}, {}, {}, {}
 local qcol = {}               -- per encoder: the MPC's THEMATIC Q-page colour (grouped by name word)
 local qn, qt, qd, qf, qpt = {}, {}, {}, {}, {}
+local rest = {}                               -- per encoder: what a half step left over, in 1/DIV units
 local holdK, holdN = nil, 0                   -- the encoder reported as held (CC 95), ticks since
 local lrn, lrnAt = nil, 0                     -- quick learn: what the MPC said last (CC 95) and when
 local pushAt = {}                             -- tick when each encoder was pressed (long press detection)
@@ -166,7 +170,7 @@ for i = 1, N do
   nm[i], own[i], show[i], flash[i], held[i], dirty[i] = "", 0, 0, 0, false, false
 
   col[i] = { DEFCOL[1], DEFCOL[2], DEFCOL[3] }
-  qn[i], qt[i], qd[i], qf[i] = "", "", 0, 0
+  qn[i], qt[i], qd[i], qf[i], rest[i] = "", "", 0, 0, 0
 end
 local tk, alive, title, shown = 0, 0, nil, nil   -- pg is declared ABOVE qc (V155 fix: qc closed over the global pg)
 
@@ -760,6 +764,13 @@ end
 
 -- ---------- controls ----------
 
+-- n = units * DIV -> whole units, the rest waits for the next half step
+local function whole(i, n)
+  n = n + rest[i]
+  rest[i] = n % DIV
+  return n // DIV
+end
+
 function controller.onEncoderTurn(e)
   local i, d = e.id, e.increment
   if d == 0 or i < 1 or i > N then return end
@@ -774,15 +785,17 @@ function controller.onEncoderTurn(e)
   if qc(i) then                                -- Q-Links (Q page or a VOL A hybrid cell, v1.5.1): one rotation = the whole 128-unit range
     lastq = i
     if held[i] then
-      qd[i] = qd[i] + d                              -- fine turn: 1 unit per detent, the finest resolution
+      qd[i] = qd[i] + whole(i, d)                    -- fine turn: 1 unit per detent, the finest resolution (the wire has whole units only)
     else
       -- one rotation = 36 detents (launcher-documented, field-confirmed) = 128 units,
       -- so each detent is 128/36 units. qf counts in 1/36 units and hands the whole
       -- units to qd, so the fractional remainder is never lost and a full rotation
       -- sweeps exactly 128 units even though 128/36 is not an integer
+      -- (half steps: 1/72 units)
+      local per = 36 * DIV
       qf[i] = qf[i] + d * 128
-      local whole = qf[i] // 36
-      if whole ~= 0 then qd[i] = qd[i] + whole; qf[i] = qf[i] - whole * 36 end
+      local n = qf[i] // per
+      if n ~= 0 then qd[i] = qd[i] + n; qf[i] = qf[i] - n * per end
     end
     -- no local ring ramp: the E16 cannot know the parameter's positions per
     -- detent (TC strength moves ~2.8 positions per detent, not 1), so the ramp
@@ -799,7 +812,7 @@ function controller.onEncoderTurn(e)
     if line and line.i == i then line.at = tk end
   end
   if pg == P_VOL then lastq = nil end   -- v1.5.1: a volume turn drops a stale hybrid title
-  local x = v[pg][i] + d * (held[i] and GAIN // FINE or GAIN)
+  local x = v[pg][i] + whole(i, d * (held[i] and GAIN // FINE or GAIN))
   v[pg][i] = x < 0 and 0 or x > FULL and FULL or x
   own[i], show[i], dirty[i] = OWN, SHOW, true
   draw(i)
@@ -1013,6 +1026,7 @@ function page.onInit()
   if page.setTitleAlign then pcall(page.setTitleAlign, "left") end
   for id = 1, N do controller.set(id, { manual = true, v = 8192 }) end
   system.setUpdateRate(20)
+  if DIV == 2 then launcher.fineTurns(true) end
   -- v1.4.7: the launcher always boots/reset_state to g_page = 1 (no
   -- callback), and page 1 is a LIVE page now (SND B1), so the scene boots
   -- VOLUME A itself instead of inheriting the launcher's boot page.

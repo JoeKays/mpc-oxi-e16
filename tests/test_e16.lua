@@ -345,6 +345,50 @@ H.test("turns drip out one value pair per encoder per tick", function()
   H.eq(m.slots[13], "-44", "the dB label for 910")
 end)
 
+local function fineLauncher(f) return f == "ring" or f == "fineturns" end
+
+H.test("fine turns: only asked for on a launcher that has them", function()
+  H.eq(fresh({ has = fineLauncher }).fine, true, "switched on")
+  H.eq(fresh().fine, nil, "an older launcher is not asked")
+end)
+
+H.test("fine turns: a half step is half a step, one turn of 72 the same range as 36", function()
+  local m = fresh({ has = fineLauncher })
+  m.turn(13, 1, 13); m.ticks(1)
+  H.eq(m.value(0), 227, "half of GAIN 455, rounded down")
+  m.turn(13, 1, 13); m.ticks(1)
+  H.eq(m.value(0), 455, "two half steps are exactly one step")
+  m.turn(13, -1, 13); m.turn(13, -1, 13); m.ticks(1)
+  H.eq(m.value(0), 0, "and back to exactly 0")
+  for _ = 1, 72 do m.turn(13, 1, 13); m.ticks(1) end
+  H.eq(m.value(0), 36 * 455, "one turn")
+  m.press(29)
+  m.turn(13, -1, 13); m.ticks(1)
+  H.eq(m.value(0), 36 * 455 - 28, "held: half of GAIN // FINE")
+end)
+
+H.test("fine turns: the Q page still sweeps 128 units a turn, held 1 unit a full step", function()
+  local m = fresh({ has = fineLauncher })
+  m.page(16)
+  local function sweep(n, d)
+    local sum = 0
+    for _ = 1, n do
+      local before = m.cccount(11, 0)
+      m.turn(13, d, 16); m.ticks(1)
+      if m.cccount(11, 0) > before then
+        local u = m.value(0) - 8192
+        H.eq(u * d > 0 and u * d <= 2, true, "1 or 2 units a half step")
+        sum = sum + u
+      end
+    end
+    return sum
+  end
+  H.eq(sweep(72, 1), 128, "one turn")
+  H.eq(sweep(72, -1), -128, "and back")
+  m.press(29)
+  H.eq(sweep(72, 1), 36, "held: 36 units a turn, as before")
+end)
+
 H.test("OWN window: the value pages ignore the echo for 15 ticks", function()
   local m = fresh()
   m.page(9)

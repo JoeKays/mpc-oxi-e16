@@ -34,6 +34,9 @@ function M.new(cfg)
   local has = cfg.has or function(f) return f == "ring" end
 
   env.launcher = { version = "1.3.0", has = has }
+  if has("fineturns") then
+    env.launcher.fineTurns = function(on) if on ~= nil then m.fine = on end; return m.fine == true end
+  end
   env.midi = {
     sendCC = function(port, ch, cc, val)
       m.sendccs[#m.sendccs + 1] = { port = port, ch = ch, cc = cc, val = val }

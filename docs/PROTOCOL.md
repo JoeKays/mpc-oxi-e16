@@ -54,6 +54,7 @@ Both sides run **20 ms tick loops**.
 | Mechanism | Value |
 | --- | --- |
 | E16 detents | 36 per revolution; on the Q page one revolution = the whole 128-unit range (`128/36` units per detent, remainder-free accumulator) |
+| Half steps | a launcher with `launcher.fineTurns` reports 72 half steps per revolution; the scene switches them on and halves the step, so one revolution covers the same range (227.5 value units or `128/72` Q units per half step, remainder kept). Without it: 36, as above |
 | Fine mode | press+hold+turn = 1 native unit per detent (of the 128-unit range) |
 | Value gain | `GAIN = 455` value units per detent (36 × 455 ≈ 16380 ≈ FULL) |
 | Own-echo window | `OWN = 15` ticks: a turned encoder ignores MPC ring values (mixer read-back echo; on the Q page ring values are always accepted) |
