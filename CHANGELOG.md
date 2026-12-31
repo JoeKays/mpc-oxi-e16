@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **New: `OXIE16Uninstall` removes everything from the MPC with one tap,** any version, also the parts from the Open MPC catalog. Your mapping, layouts and
+  track templates stay. It is a file of its own, `OXIE16Uninstall.zip`, also on the page of v2.1.1. ([How](https://github.com/JoeKays/mpc-oxi-e16#uninstall))
+- Mixer: when `Outputs` hears no sound, the message says that the MPC needs the patch Addin Restore for it.
+
 ## v2.1.1
 
 *(Released 30.12.2026)*

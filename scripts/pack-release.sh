@@ -21,6 +21,7 @@
 #                             quickstart
 #   OXIE16Setup/              the one-tap MPC 3.11 Launcher installer (v1.6.0,
 #                             assembled by scripts/pack-launcher.sh)
+#   OXIE16Uninstall/          the same way to remove everything, any version
 #   editor/                   the mapping editor to open on a computer (v1.7.0)
 #   templates/                default.json, the mapping in use without a file
 #   SHA256SUMS.txt            checksums over every packed file but itself
@@ -109,6 +110,9 @@ if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
 else
   echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
 fi
+# the way out, for every version. Upload release/OXIE16Uninstall.zip to every release too, the README sends people to the latest one
+bash scripts/pack-uninstaller.sh release
+cp -r release/OXIE16Uninstall "$rel/"
 # the working tree can carry CRLF line endings (Windows checkout); strip
 # a trailing CR before matching so the tag compare and the section guard
 # work either way (a CRLF tree used to yield an EMPTY notes file)

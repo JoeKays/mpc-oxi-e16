@@ -149,6 +149,19 @@ Then run the setup of v1.9.3. Your mapping and your layouts stay.
 **Updating from an older version?** Always do both, the `OXIE16Setup` tile and
 the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
+### Uninstall
+
+`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog. For a newer version
+you do not need it, `OXIE16Setup` removes the old parts by itself.
+
+1. Remove the insert `Track Rec` (up to v1.9.3: `OXIE16 Meter`) from your projects, if you used it.
+2. Download `OXIE16Uninstall.zip` from the [latest release](https://github.com/JoeKays/mpc-oxi-e16/releases/latest), unpack it and copy the folder `OXIE16Uninstall` to `Launchers/OXIE16Uninstall/` on a USB drive or the internal drive.
+3. **Save your project,** then press **OXI E16 Uninstall** in the mode menu. It starts right away and restarts the MPC.
+4. Delete `OXIE16Uninstall` and `OXIE16Setup` from `Launchers`, and `e16mixer.lua` from `/scripts` on the E16.
+
+Your mapping, layouts, track templates and recordings stay, and so do MPC Sidekick, Addin Restore and all other add-ins.
+[Details, and how to do it without the Launchers](scripts/uninstaller/README.md)
+
 ### Your own mapping (optional)
 
 Open `http://<address of the MPC>:8616/e16layout/` in a browser in the same network, change

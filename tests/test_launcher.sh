@@ -165,5 +165,46 @@ check "update: the new library is in place" cmp -s "$L/pkg/output-recorder/live-
 check "update: a library in use keeps its content (renamed, not rewritten)" test "$old" = "$(sha256sum <&9)"
 exec 9<&-
 
+# ---- scripts/uninstaller/launch.sh
+uninstall() {
+    U="$W/OXIE16Uninstall"; mkdir -p "$U"; tr -d '\r' < scripts/uninstaller/launch.sh > "$U/launch.sh"; addin_files addin-lib.sh "$U"
+    : > "$T/systemctl.log"
+    ( cd "$U" && PATH="$T/bin:$PATH" OXIE16_TEST_ROOT="$D" AZ0X_SCRIPT_SRCDIR="$U" ADDIN_INSTALL_TEST=1 \
+      SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" $SH launch.sh )
+    grep -q "UNINSTALL OK" "$U/STATUS.txt" || sed 's/^/      | /' "$U/uninstall.log"
+}
+removed() { grep -q "UNINSTALL OK" "$U/STATUS.txt"; }
+nothing_left() {   # no file of ours, and nothing of ours in the list of MPC
+    [ -z "$(ls "$A" | grep -v -x -E 'sidekick|other')" ] && ! ls -d "$D"/*/"VST2 Plugins"/JoeKays* "$D"/media/*/"VST2 Plugins"/JoeKays* 2>/dev/null | grep -q . &&
+    [ -z "$(find "$D" -name 'OXIE16*.lua' -o -name 'OXIE16*.ini' -o -name 'WebMixer.*')" ] &&
+    ! grep -rhs LD_PRELOAD= "$D/etc" "$D/run" | grep -q -E 'oxi|webmixer|e16layout|/live-'
+}
+
+echo "-- uninstall: this version"
+setup gone; run; V="$D/nvme/MPC Documents/Devices"; uninstall
+check "gone: ok" removed
+check "gone: nothing is left" nothing_left
+check "gone: the empty folders too" test ! -e "$V/OXIE16" -a ! -e "$V/WebMixer"
+check "gone: Addin Restore stays" test -f "$V/Addin Restore/addin_restore.lua"
+check "gone: exactly one MPC restart" restarted_once
+uninstall; check "gone: a second time does no harm" removed
+
+echo "-- uninstall: up to v1.9.3, with files of the user, somebody else's add-in and a plugin on a drive"
+setup gone_old; V="$D/nvme/MPC Documents/Devices"; old_addin oxie16bridge.so mpclib.so ""
+F=$(grep -rls LD_PRELOAD= "$D/etc" "$D/run" | head -n 1); sed -i 's#\(LD_PRELOAD=.*\)$#\1:/data/mpc-addins/other/other.so#' "$F"
+mkdir -p "$A/other" "$A/oxie16-meter" "$V/OXIE16" "$V/Mine" "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST" "$D/nvme/VST2 Plugins/Other" "$D/media/my stick/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST"
+echo x > "$A/other/other.so"; echo x > "$A/oxie16-meter/meter.so"          # copied by hand, without an uninstaller
+echo x > "$V/OXIE16/OXIE16.lua"; echo x > "$V/OXIE16/OXIE16.ini"; echo mine > "$V/OXIE16/mapping.json"; echo x > "$V/Mine/a.lua"; uninstall
+check "gone_old: ok" removed
+check "gone_old: nothing is left" nothing_left
+check "gone_old: the mapping stays, and it says where" sh -c "grep -qx mine '$V/OXIE16/mapping.json' && grep -q 'Devices/OXIE16' '$U/STATUS.txt'"
+check "gone_old: what is not ours stays" test -f "$A/other/other.so" -a -f "$V/Mine/a.lua" -a -d "$D/nvme/VST2 Plugins/Other"
+check "gone_old: also in the list of MPC" preloads /data/mpc-addins/other/other.so
+check "gone_old: exactly one MPC restart" restarted_once
+
+echo "-- uninstall: an add-in whose own uninstaller fails"
+setup gone_bad; run; echo 'exit 1' > "$A/live-library/uninstall.sh"; uninstall
+check "gone_bad: it is gone all the same" nothing_left
+
 echo "$pass passed, $bad failed"
 [ "$bad" = 0 ]

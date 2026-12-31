@@ -81,6 +81,7 @@ pack() {
     tr -d '\r' < scripts/stamp-build.sh > "$T/stamp.sh"; bash "$T/stamp.sh" $P
     tr -d '\r' < scripts/launcher/launch.sh > $D/OXIE16Setup/launch.sh; sh -n $D/OXIE16Setup/launch.sh
     cp scripts/launcher/README.md $D/OXIE16Setup/README.md
+    bash scripts/pack-uninstaller.sh $D
 }
 job pack pack; report || exit 1
 head -n 1 $P/e16layout/build.txt
