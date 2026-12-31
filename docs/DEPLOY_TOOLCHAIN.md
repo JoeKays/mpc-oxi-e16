@@ -46,11 +46,15 @@ USB-storage mode.** The output port is bound at service start
 The E16 side runs on the community
 [e16-launcher](https://github.com/charlesvestal/e16-sdk-examples) firmware,
 in the version of the fork [JoeKays/e16-sdk-examples](https://github.com/JoeKays/e16-sdk-examples)
-(16 scene pages, `controller.setPage`, `page.setPageName`)
+(16 scene pages, `controller.setPage`, `page.setPageName`, `launcher.fineTurns`)
 (Lua 5.4 embedded, plus the `ring.*` per-LED API the renderer uses).
 
+> **Build it yourself.** The fork has no ready-made firmware. The web installer
+> linked in its README and the releases there belong to the original and install
+> the firmware **without** these changes: the mixer does not work with it.
+
 1. **Build the firmware** from the fork with the E16 SDK:
-   `git submodule update --init --recursive`, then
+   `git clone --recursive https://github.com/JoeKays/e16-sdk-examples`, then in that folder
    `cmake -S . -B build && cmake --build build` produces `build/launcher.bin`
    (`.hex` and `.syx` next to it). Cross-compiler setup: the launcher repo's
    Quick start.
