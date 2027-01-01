@@ -53,8 +53,7 @@ end
   Only install scripts that you trust.
 - A status is 1 = done, 0 = not in this MPC OS, -1 = wrong thread, -2 = no such thing.
 
-All functions with their values are described in [`live-library.lua`](live-library.lua). How it works inside:
-[`docs/HOST_INTERNALS.md`](../../docs/HOST_INTERNALS.md).
+All functions with their values are described in [`live-library.lua`](live-library.lua).
 
 ## Install
 
@@ -69,5 +68,10 @@ scripts use. For a web page there is the [Live Web Server](../live-web-server/RE
 ```
 python tools/live-library/build.py      # build/live-library.so for the MPC, with zig from the mpc-plugin-builder-sdk next to this repository
 sh tools/live-library/test.sh           # Linux: stand-ins with the class names and offsets of the MPC, and the files with a real Lua
-python3 tools/re/mpcre.py check   # does it fit this MPC program? ($MPC_BIN)
 ```
+
+## Not from Akai
+
+No software or firmware of Akai Professional or inMusic comes with it. The library only holds short patterns of instructions, to recognize a function
+of the MPC before it calls it. This project is not connected with Akai Professional or inMusic and not
+endorsed by them. Akai Professional and MPC are trademarks of inMusic Brands, Inc.

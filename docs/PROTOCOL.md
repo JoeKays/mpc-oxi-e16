@@ -312,7 +312,7 @@ itself: the launcher always boots on g_page 1, which is a LIVE page now
 The Lua API can neither read nor switch the Q-Link mode (verified: the
 API dump has no mode property, and QEMU panel probing found the notes
 below). `S.link` in `OXIE16.lua` therefore asks the MPC itself through the
-library (`tools/live-library`, see `HOST_INTERNALS.md`, "Q-Link mode and LEARN").
+library (`tools/live-library`).
 Back from the MPC, a new mode sends the E16 to its page with CC 30 on
 channel 0, the same as the action `gotoPage`.
 

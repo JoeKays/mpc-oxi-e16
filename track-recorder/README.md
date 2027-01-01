@@ -90,8 +90,8 @@ proven `out_nums(...) ? 16 : 0`):
 
 The standard VST2 API passes no track context to an insert, so the bridge
 follows the host's own objects (read-only): track -> program -> insert list ->
-this plugin. The offsets are listed in `src/oxie16_trackmap.h`
-  and explained in `docs/HOST_INTERNALS.md`. The Lua
+this plugin. The offsets are listed in `src/oxie16_trackmap.h`.
+The Lua
 controller matches the returned track name against the current normal-track,
 submix and return names and stores the slot with
 `oxie16_meter_assign(id, slot, 0)`.

@@ -133,7 +133,7 @@ void Program::setParameter(uint32_t component, uint32_t parameter, float value)
     const int x = (int)value;
     if (parameter == 0x48a) { static_cast<AudioProgram*>(this)->input = (uint32_t)x; ++g_sets; return; }
     if (component != 0x101 || parameter != 0x145) { printf("wrong parameter\n"); _exit(1); }
-    const int pairs = outputs->pairs, one = x - 9 - pairs;   // like 0x2a7d8c0 of the MPC
+    const int pairs = outputs->pairs, one = x - 9 - pairs;
     dest = x < 9 ? 1 : 2; sub = x < 9 ? x - 1 : one < 0 ? x - 9 : one / 2; bits = x < 9 || one < 0 ? 3 : 1 + one % 2; ++g_sets;
 }
 

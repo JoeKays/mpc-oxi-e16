@@ -246,7 +246,7 @@
 - **Audio outputs and inputs in the mixer:** every strip shows where it goes, for example `Sub 1`, `Out 1/2` or only `Out 1`,
   and changes it. Audio tracks show and change their input too (MPC Live III).
 - **Audio monitor and Send To in the mixer:** the monitor of audio tracks, and the track that also gets the MIDI of another
-  one. How it works: [docs/HOST_INTERNALS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/HOST_INTERNALS.md)
+  one.
 - **Rename or delete a track in the mixer:** right click or a long press on its head.
 
 ### Changed

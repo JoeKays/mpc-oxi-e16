@@ -1,7 +1,7 @@
 // live-library.h - what the script API of the MPC does not offer: outputs and inputs, insert effects, meters, the clip matrix with its
 // rows and settings, the Q-Link mode and LEARN. It follows the objects of the MPC software by their class and calls its own functions,
-// each only after its code was compared. What does not match reports "not in this firmware". How it was found, and how to check a new
-// MPC OS: docs/HOST_INTERNALS.md, tools/re/mpcre.py. Seen in 3.10.0.49, 3.10.1.12 and 3.11.0.12, tested on an MPC Live III.
+// each only after its code was compared. What does not match reports "not in this firmware".
+// Made for 3.10.0.49, 3.10.1.12 and 3.11.0.12, tested on an MPC Live III.
 // A script does not call this directly but through live-library.lua, which has a function for each of these commands.
 //
 // Lua: live_library_call(0, 0, 0, 0, 0) -> (1, version of this interface, 0, 0, 0)
@@ -145,10 +145,7 @@ inline bool isAudioProgram(uint64_t prog)
 constexpr uint64_t kAudioProgramInput = 0x3f0c;
 
 // ---- the monitor of audio tracks ----------------------------------------------------------------------
-// A property of the AudioProgram that is no mixer parameter. The screen of the MPC sets it directly, on the main thread,
-// with Property::set(this, value). That function is not virtual and exists many times with the same code, so the place
-// where the screen calls it is searched: mov x2, #0x3d78; add x0, x0, x2; b set. It has to be there exactly once, and
-// the function has to look as expected. If the offset moves the place is not found, and the monitor stays hidden.
+// Set as the screen of the MPC does it, on the main thread. If the function is not found the monitor stays hidden.
 constexpr uint64_t kAudioMonitor = 0x3d78, kPropertyValue = 0x50;
 constexpr uint32_t kMonitorSetter[68] = {
     0xd503233f, 0xd101c3ff, 0xd002fce2, 0xf9467842, 0xa9027bfd, 0x910083fd, 0xa90353f3, 0xaa0003f4,
@@ -222,9 +219,7 @@ inline bool readMonitor(uint64_t prog, uint32_t& x)
 }
 
 // ---- Send To -------------------------------------------------------------------------------------------
-// The track a track sends its MIDI to: a property of the track that holds a pointer to the other one, and to the very base
-// we know a track by. The command of the MPC for it (SetTrackMidiSendCommand) looks both tracks up by name and calls
-// Property::set(this, pointer) on the main thread. We take the function from there; its code has the offsets in it, too.
+// The track a track sends its MIDI to. Set as the MPC does it, on the main thread.
 constexpr uint64_t kSendProperty = 0x38, kSendValue = 0x18;     // before our base: Track +0x7e0 and +0x800, the base is at +0x818
 constexpr uint64_t kTrackType = 0x3f8;                  // 0-5 drum, keygroup, plugin, MIDI ..., 6 audio, then submixes and more
 constexpr uint64_t kCommandDo = 0x40;                   // the place in the vtable of the command
@@ -293,9 +288,8 @@ inline bool canSend(const RouteTrack& r)
 }
 
 // ---- settings ------------------------------------------------------------------------------------------
-// engine.SetUserSetting(key, value) puts one value into the store and then loads all settings from it (vtable +0x38 of
-// MpcEngine). The store has what the MPC saved last, so everything changed since jumps back: record launch, metronome...
-// The function next to it (+0x40) saves them all. Called right before, nothing is lost. Both have only `this`.
+// engine.SetUserSetting loads all settings from the store, so what was changed since the last save jumps back. Saving them right before
+// avoids that.
 constexpr uint64_t kEngineSave = 0x40;
 constexpr uint64_t kRecorderHead = 0x778, kRecorderSettings = 0x130;     // the settings are not in the recorder itself
 // where things are in the engine; a firmware moves them, all behind them stayed the same so far
@@ -321,8 +315,7 @@ constexpr uint32_t kSaveSettingsMask[32] = {
 inline uint64_t scannedEngine = 0, g_engine = 0, g_save = 0;    // g_save: the function that was checked
 inline int64_t scannedEngines = 0, g_engines = 0;       // how many were found, for the log
 
-// Launch quantization: a property of the Project, the same type as the monitor of audio tracks, so its setter has the
-// same code. We take it from the command that sets the quantization of one clip: that one calls it at word 35.
+// Launch quantization, set with the function of the MPC
 constexpr uint64_t kQuantise = 0xb20;
 constexpr int kQuantiseCall = 35;
 inline uint64_t scannedQuantise = 0, g_quantise = 0;    // Property::set, 0 = not found
@@ -421,7 +414,7 @@ inline bool checked(uint64_t fn, uint64_t& known, const uint32_t* want, const ui
 #endif
 }
 
-// How far a player is, 0-250. The same sum as the MPC (0x243d840); without a loop it runs from 0 to the end of the clip.
+// How far a player is, 0-250. Without a loop it runs from 0 to the end of the clip.
 inline int progressOf(uint64_t player)
 {
     unsigned char b[488];
@@ -600,11 +593,8 @@ inline void collectRoutes(std::vector<RouteTrack>& rows)
 }
 
 // ---- setting an output --------------------------------------------------------------------------------
-// The output is mixer parameter 0x145 of a Program, like the volume (7) and pan (10): 1-8 submix, 9-24 output pair.
-// Program::setParameter(component, parameter, value) hands it to the audio thread through a queue with a lock, the
-// audio thread sets it and tells the screen. (The value at +0x610 is only the copy for the screen: never write that.)
-// It is a virtual function, so the object itself says where it is. Before the first call its code has to look as
-// expected; offsets in calls and page addresses are masked out. Seen in MPC 3.10.0.49 at 0x2c7a804.
+// 1-8 submix, 9-24 output pair. The MPC hands the value to its audio thread and tells the screen. Before the first call the code has to
+// look as expected.
 constexpr uint64_t kSetParameterSlot = 0x50;
 constexpr uint32_t kMixer = 0x101, kAudioRoute = 0x145, kAudioInput = 0x48a;       // the input: audio tracks only
 constexpr uint32_t kSetter[96] = {
@@ -645,8 +635,7 @@ inline bool isSetter(const uint32_t* v)
 
 inline uint64_t g_setter = 0;                           // the one that was checked; script thread only
 
-// The single outputs follow the pairs in the list of the MPC, so their numbers depend on how many pairs there are. The MPC
-// takes that from here when it turns a route into its number (0x2b73030): an object at +0x770 of the program, int at +0x1c.
+// The single outputs follow the pairs in the list of the MPC, so their numbers depend on how many pairs there are.
 constexpr uint64_t kOutputs = 0x770, kOutputPairs = 0x1c;
 
 inline int64_t outputPairs(uint64_t prog)
@@ -843,9 +832,7 @@ inline void writeSend(int page, int64_t code, int64_t h1, int64_t h2, int64_t* v
 }
 
 // ---- meters ------------------------------------------------------------------------------------------
-// The meters of the mixer of the MPC. Every Mixable has four of the class MixableMeter: at the input, before and after the inserts, and
-// after the fader. Every Track has two more for its notes, fed with their velocity, before and after the volume. The MPC lets
-// them fall by itself. They only measure while something shows them: MixableMeter::enable(bool), virtual, sets one atomic byte.
+// The meters of the mixer of the MPC, after the fader, and those for the notes of a track. They only measure while something shows them.
 // We switch on what we read and never off, the MPC does that when it leaves its mixer.
 constexpr uint64_t kProgramMeter = 0x570;               // Mixable at +0x78, its fourth meter at +0x4f8
 constexpr uint64_t kTrackNotes[2] = { 0x250, 0x1f8 };   // before our base of the Track: +0x5c8 and +0x620
@@ -944,9 +931,7 @@ inline void readInsert(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* 
 }
 
 // ---- the window of one effect --------------------------------------------------------------------------
-// Effects::open(Mixable&, slot, EngineMode&): what a tap on an insert in the mixer of the MPC calls (3.11.0.12: 0x2e5b54c, 3.10.1.12:
-// 0x2dc8e8c, 3.10.0.49: 0x2d80fec). It is not virtual, so it is searched by its code, which has to be there exactly once.
-// Both objects hang in the engine and are recognised by their class, wherever a firmware puts them.
+// What a tap on an insert in the mixer of the MPC does. The function has to be there exactly once.
 constexpr uint64_t kMixable = 0x78;                     // this base of a Program is what the function wants
 constexpr uint32_t kOpenEffect[46] = {
     0xd503233f, 0xd10243ff, 0x90029244, 0xf9442c84, 0xa9057bfd, 0x910143fd, 0x3941e005, 0xa90653f3,
@@ -1025,10 +1010,7 @@ inline void openEffect(int page, int64_t slot, int64_t h1, int64_t h2, int64_t* 
 }
 
 // ---- one clip, one row, the arrangement ------------------------------------------------------------------
-// cmd 24-28. Reading: MpcClipLanes hands out the clip itself (+0x30) and what a row has. The values are properties of the clip,
-// at the same places in 3.10.0.49, 3.10.1.12 and 3.11.0.12. Setting: the functions the screen of the MPC calls, so Undo knows
-// them. Those of a clip are not virtual. They are searched by their code (three look the same, two others too); which is which
-// says the command each of them makes.
+// cmd 24-28. Set with the functions the screen of the MPC uses, so Undo knows the changes.
 constexpr uint64_t kLanesClip = 0x30, kRowColour = 0x160, kRowName = 0x168, kFollowGet = 0x178, kFollowSet = 0x180;
 constexpr uint64_t kSnapTake = 0x188, kSnapClear = 0x190, kTempoClear = 0x1a8, kSnapHas = 0x1b0, kTempoGet = 0x1b8;
 constexpr uint64_t kLanesRows = 0x90, kLanesFactory = 0x2f0, kLanesSequences = 0x300, kSequenceNow = 0x1c8, kLanesKeys = 0x178;
@@ -1099,10 +1081,8 @@ enum { kSetMode, kSetQuantise, kSetColour, kSetLegato, kSetLoop, kSetLoopStart, 
 inline uint64_t g_lanes = 0, g_trackKey = 0;            // the vtable and the function that were checked
 
 // ---- Q-Link mode and LEARN ------------------------------------------------------------------------------
-// cmd 30-32. The engine holds an object that has the QLinkModeController at +0x158 and the ControlAssignmentProperties (LEARN with its
-// boxes) at +0x08. The same places in 3.10.0.49, 3.10.1.12 and 3.11.0.12, only that object moves in the engine, so it is looked up by
-// class. The functions are searched by their code, each is there once. What the settings of LEARN mean and how an assignment is
-// laid out: found by the authors of MPC Sidekick (https://github.com/jhirn/mpc-sidekick, MIT).
+// cmd 30-32. What the settings of LEARN mean and how an assignment is laid out: found by the authors of MPC Sidekick
+// (https://github.com/jhirn/mpc-sidekick, MIT).
 constexpr uint64_t kOwnerController = 0x158, kOwnerLearn = 0x08, kModeNow = 0xb8;
 constexpr uint64_t kLearnOn = 0x38, kLearnAdd = 0x58, kLearnRange = 0x78, kLearnBehaviour = 0x98, kFlagValue = 0x1b, kIntValue = 0x1c;
 constexpr uint64_t kGroupTargets = 0x138, kGroupControl = 0xe8, kGroupRemove = 0x1b0, kControlTargets = 0x3b8;
@@ -1413,7 +1393,7 @@ inline bool lanesKnown(uint64_t vt)
         const uint64_t fn = peek(vt + k.slot);
         if (!fn || (fn & 3) || !vstPeek(v, (const void*)(uintptr_t)fn, sizeof v) || v[k.word] != k.is) return false;
     }
-    // five that only hand on to the object with the snapshots: ldr x0, [x0, #784]; ldr x2, [x0]; ldr x2, [x2, #its slot]; br
+    // five that only hand on to the object with the snapshots
     for (const uint64_t slot : { kSnapTake, kSnapClear, kTempoClear, kSnapHas })
     {
         const uint32_t want[6] = { 0xd503245f, 0xf9418800, 0xf9400002, (uint32_t)(0xf9400042 | ((slot - kSnapTake + 16) / 8) << 10), 0xaa0203f0, 0xd61f0200 };

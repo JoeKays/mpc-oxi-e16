@@ -28,7 +28,7 @@ Every channel shows everything at once: mute, solo, automation, record arm, moni
   Right after a start it can take some seconds until the outputs are in the list.
   `-` and `+` step through it. It needs the [library](../tools/live-library/README.md), which the installer brings along. MPC scripts have no
   function for this, so the library uses the one behind the screen of the MPC. If a firmware is different, the line only
-  shows the output, or nothing. Details: [HOST_INTERNALS.md](HOST_INTERNALS.md)
+  shows the output, or nothing.
 - **Insert effects** are next to the meter, slot 1 on top. As on the MPC, a tap selects the track and opens that
   effect on the MPC, a long press or right click switches it on or off. Blue is on, dashed and struck through is off, dark is empty.
   `FX` below them (or a tap on an empty slot) opens the list of all inserts of the track. On submixes and returns only the long press

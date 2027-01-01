@@ -345,9 +345,6 @@ oxie16/
 - [`docs/PANEL_RESEARCH.md`](docs/PANEL_RESEARCH.md) — the MPC panel
   research: the emulated XL panel-note map, the external-MIDI gating result on
   a stock Live III, stock MIDI-Learn routes, and injection perspectives.
-- [`docs/HOST_INTERNALS.md`](docs/HOST_INTERNALS.md) — how the mixer reads and sets
-  audio inputs, outputs and monitors and Send To, how that was found, and what to check after a
-  firmware update (with `tools/re/mpcre.py`).
 - [`docs/TESTS.md`](docs/TESTS.md) — the offline test suite: block balance,
   static contract checks (the bare-`q` crash class), and behaviour tests
   against mocked MPC and e16-launcher APIs; CI runs all of it on every push.
@@ -380,3 +377,6 @@ pending evidence (tracked in LIMITATIONS with `[p?]` tags).
 
 MIT — see `LICENSE`. Custom firmware and device scripting are entirely at your
 own risk; nothing here is affiliated with Akai or OXI.
+
+No software or firmware of Akai Professional or inMusic comes with it. The library only holds short patterns of instructions, to recognize a function
+of the MPC before it calls it. Akai Professional and MPC are trademarks of inMusic Brands, Inc.

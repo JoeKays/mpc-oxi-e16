@@ -146,3 +146,8 @@ sh build.sh              # for this computer, with "arm64" for the MPC (docker)
 bash test_starter.sh     # after build.sh, in its repository there is test_server.sh too
 build/live-web-server -f -a <folder with app folders> -d /tmp/live-web-server        # try a page on a Linux computer
 ```
+
+## Not from Akai
+
+No software or firmware of Akai Professional or inMusic is in this repository. This project is not connected with Akai Professional or inMusic and not
+endorsed by them. Akai Professional and MPC are trademarks of inMusic Brands, Inc.

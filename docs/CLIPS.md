@@ -93,8 +93,7 @@ arrangement in clip matrix, metronome and count-in. The page always shows what t
 
 All but metronome and count-in, and the launch quantization on top, need the [library](../tools/live-library/README.md) of the same version. MPC scripts
 can set these values, but not read them, and setting one of them makes the MPC load all of them again as they were saved last. Record
-launch, record arm or the metronome would jump back. So the library tells the MPC to save them first. Details:
-[HOST_INTERNALS.md](HOST_INTERNALS.md#settings)
+launch, record arm or the metronome would jump back. So the library tells the MPC to save them first.
 
 ## Good to know
 

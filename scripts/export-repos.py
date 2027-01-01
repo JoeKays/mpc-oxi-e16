@@ -40,12 +40,10 @@ L, W = "tools/live-library/", "tools/live-web-server/"
 for f in ("live-library.lua", "addin.manifest", "build.py", "exports.map", "test.sh", "src/live-library.cpp", "src/live-library.h", "src/mpc_files.h", "src/mpc_memory.h", "tests/test_files.lua", "tests/test_live_library.cpp", "README.md"):
     put(L + f, LIBRARY / f, *(
         ("python tools/live-library/build.py", "python build.py"), ("sh tools/live-library/test.sh", "sh test.sh"), ("tools/live-library/", ""),
-        ("../../docs/HOST_INTERNALS.md", "docs/HOST_INTERNALS.md"), ("../live-web-server/README.md", HUB + "mpc-live-web-server"),
+        ("../live-web-server/README.md", HUB + "mpc-live-web-server"),
         ("(here `tools/embed-libs.py` does it)", "([`embed-libs.py`](" + HUB + "mpc-oxi-e16/blob/main/tools/embed-libs.py) is an example of a script that does it)"),
         ("or have tools/embed-libs.py do it", "or have a script do it"), ("docs/PROTOCOL.md", "docs/PROTOCOL.md of mpc-oxi-e16"),
         ("the Live Track Recorder plugin (../../../track-recorder)", "the Live Track Recorder plugin (JoeKays/mpc-live-track-recorder)")), loose=True)
-put("tools/re/mpcre.py", LIBRARY / "tools/re/mpcre.py", ('"tools", "live-library", "src"', '"src"'))
-put("docs/HOST_INTERNALS.md", LIBRARY / "docs/HOST_INTERNALS.md", ("[`tools/live-library`](../tools/live-library/README.md)", "[this repository](../README.md)"))
 for f in ("live-web-server.c", "starter.c", "live-web-server.lua", "live-web-server.conf", "addin.manifest", "build.sh", "test_starter.sh", "page/log.html", "README.md"):
     put(W + f, SERVER / f, *([("../live-library/README.md", HUB + "mpc-live-library")] if f == "README.md" else []))
 MIXER = HERE.parent / "mpc-live-web-mixer"
@@ -66,7 +64,7 @@ put("tests/test_mixer.lua", MIXER / "tests/test_mixer.lua", ("modular_track_name
 for f in ("MIXER.md", "CLIPS.md"):
     put("docs/" + f, MIXER / "docs" / f, ("../tools/live-library/README.md", HUB + "mpc-live-library"), ("../tools/live-web-server/README.md", HUB + "mpc-live-web-server"),
         ("../track-recorder/README.md", HUB + "mpc-live-track-recorder"), ("../output-recorder/README.md", HUB + "mpc-live-output-recorder"),
-        ("(HOST_INTERNALS.md", "(" + HUB + "mpc-live-library/blob/main/docs/HOST_INTERNALS.md"), ("EDITOR.md#who-can-open-the-page", HUB + "mpc-live-web-server#who-can-open-the-pages"),
+        ("EDITOR.md#who-can-open-the-page", HUB + "mpc-live-web-server#who-can-open-the-pages"),
         ("which the installer brings along", "see [Install](../README.md#install)"), loose=True)
 t = (MIXER / "docs/MIXER.md").read_text(encoding="utf-8")
 a, b = t.index("## What belongs to it"), t.index("## Good to know")
