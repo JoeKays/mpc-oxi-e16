@@ -39,26 +39,26 @@ if [ "$WHAT" = all ]; then
     docker run --privileged --rm tonistiigi/binfmt --install arm64 > /dev/null 2>&1
     job arm-output-recorder arm output-recorder output-recorder/build-aarch64 make -C output-recorder aarch64
     job arm-server arm tools/live-web-server tools/live-web-server/build/arm64 sh tools/live-web-server/build.sh arm64
-    for n in mixer editor addin; do job arm-$n arm $n $n/build/arm64 sh $n/build.sh arm64; done
+    for n in editor addin; do job arm-$n arm $n $n/build/arm64 sh $n/build.sh arm64; done
 fi
 
 # ---- the tests
 git ls-files -co --exclude-standard -z | tar --null -T - --ignore-failed-read -cf - 2> /dev/null | tar -xf - -C "$C"
 lint() {   # luacheck, in an image of its own that is made once
     docker image inspect oxie16-luacheck > /dev/null 2>&1 || printf 'FROM debian:bookworm\nRUN apt-get update && apt-get install -y lua-check\n' | docker build -q -t oxie16-luacheck - || return 1
-    docker run --rm -v "$C":/w:ro -w /w oxie16-luacheck luacheck src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+    docker run --rm -v "$C":/w:ro -w /w oxie16-luacheck luacheck src/OXIE16.lua script/e16mixer.lua
 }
 plugin() { ( cd "$C/track-recorder/tests" && g++ -std=c++17 -O1 -I"$SDK/framework" -I"$SDK/framework/vst2" -I../src "$1.cpp" -o "$T/$1" -ldl -lpthread && timeout 100 "$T/$1" ); }
 here() { ( cd "$C" && "$@" ); }
-web() { here bash tests/test_web_server.sh && here bash tools/live-web-server/test_starter.sh && here bash mixer/test_starter.sh && here bash editor/test_starter.sh && here bash addin/test_starter.sh; }   # one port: one after the other
+web() { here bash tests/test_web_server.sh && here bash tools/live-web-server/test_starter.sh && here bash editor/test_starter.sh && here bash addin/test_starter.sh; }   # one port: one after the other
 job lint lint
 job web web
 job launcher here bash tests/test_launcher.sh
 job library here sh tools/live-library/test.sh
 for t in trackmap stem switches solo; do job "plugin-$t" plugin "test_$t"; done
-for t in mpc e16 mapped mixer ask mapping; do job "lua-$t" here lua5.4 "tests/test_$t.lua"; done
-job static here python3 tests/static_check.py src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
-job balance here bash scripts/check-balance.sh src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+for t in mpc e16 mapped ask mapping; do job "lua-$t" here lua5.4 "tests/test_$t.lua"; done
+job static here python3 tests/static_check.py src/OXIE16.lua script/e16mixer.lua
+job balance here bash scripts/check-balance.sh src/OXIE16.lua script/e16mixer.lua
 job embedded here python3 tools/embed-libs.py --check
 report; BAD=$?
 [ "$WHAT" = all ] || { echo "$(($(date +%s) - BEGIN)) s"; exit $BAD; }
@@ -71,7 +71,7 @@ pack() {
     sh tools/minify-lua.sh src/OXIE16.lua > $P/OXIE16.lua; cp src/OXIE16.ini.in $P/OXIE16.ini
     python3 tools/sign_script.py ./MPC-from-image $P/OXIE16.lua $P/OXIE16.ini > /dev/null
     bash tools/check-ini.sh $P/OXIE16.ini artifact
-    MPC_BIN=$REPO/MPC-from-image bash scripts/pack-mixer.sh $P
+    rm -rf $P/webmixer $P/WebMixer.lua $P/WebMixer.ini        # up to v2.1.1
     cp script/e16mixer.lua $D/
     rm -rf $P/output-recorder $P/track-recorder; mkdir -p $P/output-recorder $P/track-recorder
     for f in build-aarch64/live-output-recorder.so addin.manifest mpc-plugin.json install.sh uninstall.sh addin-lib.sh; do cp output-recorder/$f $P/output-recorder/; done
@@ -85,8 +85,7 @@ pack() {
 }
 job pack pack; report || exit 1
 head -n 1 $P/e16layout/build.txt
-cp $P/OXIE16.lua "$C/src/OXIE16.lua"; cp $P/WebMixer.lua "$C/mixer/WebMixer.lua"        # the packed ones, made smaller, have to work as well
+cp $P/OXIE16.lua "$C/src/OXIE16.lua"        # the packed one, made smaller, has to work as well
 job packed-mapped here lua5.4 tests/test_mapped.lua
-job packed-mixer here lua5.4 tests/test_mixer.lua
 report; BAD=$?
 echo "$(($(date +%s) - BEGIN)) s"; exit $BAD

@@ -15,21 +15,21 @@ jobs:
       - name: Install Lua 5.4 and luacheck
         run: sudo apt-get update && sudo apt-get install -y lua5.4 lua-check
       - name: Syntax-block balance gate
-        run: bash scripts/check-balance.sh src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+        run: bash scripts/check-balance.sh src/OXIE16.lua script/e16mixer.lua
       - name: Offline test suite (mocked MPC and E16 APIs)
-        run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua && lua5.4 tests/test_mixer.lua && lua5.4 tests/test_ask.lua
+        run: lua5.4 tests/test_mpc.lua && lua5.4 tests/test_e16.lua && lua5.4 tests/test_mapped.lua && lua5.4 tests/test_ask.lua
       - name: Web server with the page, started through the library
-        run: bash tests/test_web_server.sh && bash tools/live-web-server/test_starter.sh && bash mixer/test_starter.sh && bash editor/test_starter.sh && bash addin/test_starter.sh
+        run: bash tests/test_web_server.sh && bash tools/live-web-server/test_starter.sh && bash editor/test_starter.sh && bash addin/test_starter.sh
       - name: The library for the MPC, against stand-ins
         run: sh tools/live-library/test.sh
       - name: Launcher installer (scratch root, other add-ins stay untouched)
         run: bash tests/test_launcher.sh
       - name: Mapping editor core, its Lua twin and the real scene
-        run: python3 tools/embed-libs.py --check && node tests/test_web_core.js --lua lua5.4 && node tests/test_qlinks.js --lua lua5.4 && node tests/test_link.js && lua5.4 modular_track_name_matching/test_qmatch.lua && lua5.4 tests/test_mapping.lua
+        run: python3 tools/embed-libs.py --check && node tests/test_web_core.js --lua lua5.4 && node tests/test_qlinks.js --lua lua5.4 && lua5.4 modular_track_name_matching/test_qmatch.lua && lua5.4 tests/test_mapping.lua
       - name: Static contract checks
-        run: python3 tests/static_check.py src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+        run: python3 tests/static_check.py src/OXIE16.lua script/e16mixer.lua
       - name: luacheck (unexpected globals are the bare-q class)
-        run: luacheck src/OXIE16.lua mixer/WebMixer.lua script/e16mixer.lua
+        run: luacheck src/OXIE16.lua script/e16mixer.lua
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: tests

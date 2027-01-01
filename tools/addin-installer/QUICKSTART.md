@@ -3,7 +3,7 @@
 `OXIE16Setup` installs all of this by itself. This folder is for those who want to do it by hand.
 
 - `live-library`: names and meters, mapped pages, Q-Link mode sync and quick learn need it. The built-in pages work without it
-- `live-web-server`: only for the pages of the layout editor and the mixer, which are in the folder `web/` of the zip
+- `live-web-server`: only for the page of the layout editor, which is in the folder `web/` of the zip
 
 You need an MPC with 64-bit software (Gen2). Save your project first, the last line restarts MPC.
 

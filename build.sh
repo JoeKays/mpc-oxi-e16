@@ -18,6 +18,5 @@ cp src/OXIE16.ini.in build/OXIE16.ini
 python3 ./tools/sign_script.py "$MPC_BIN" build/OXIE16.lua build/OXIE16.ini >/dev/null
 ./tools/check-ini.sh src/OXIE16.ini.in template
 ./tools/check-ini.sh build/OXIE16.ini artifact
-MPC_BIN=$(realpath "$MPC_BIN") bash scripts/pack-mixer.sh build
 wc -c build/OXIE16.lua src/OXIE16.lua | sed '$d'
 grep '^checksum=' build/OXIE16.ini

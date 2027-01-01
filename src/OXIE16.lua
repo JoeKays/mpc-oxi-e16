@@ -4931,7 +4931,7 @@ end
 
 -- ---------------------------------------------------------------- PLUGGED IN AGAIN
 -- The MPC loads this script when the port of the E16 appears. When that goes it calls OnUnload, but the script stays the same one with
--- all its state, only its timer stands still. The number in BEAT tells other scripts (mixer/WebMixer.lua) that this one runs.
+-- all its state, only its timer stands still. The number in BEAT tells other scripts (the Live Web Mixer) that this one runs.
 do
   local BEAT = "/dev/shm/oxie16-script"
   local step, begin, stop, midi = S.HandleTimer, S.OnLoad, S.OnUnload, S.HandleMIDICC

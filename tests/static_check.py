@@ -442,8 +442,6 @@ def check_file(path, kind):
         res.append(qpal_check(path, src))
         res.append(mpc_constants(path, src))
         res.append(locals_check(path, chunk_locals))
-    elif kind == "mixer":                       # nothing to do with the wire of the E16
-        res.append(locals_check(path, chunk_locals))
     else:
         res.append(e16_constants(path, src))
     res.append(no_io(path, stripped))
@@ -459,7 +457,7 @@ def main():
     for f in args.files:
         base = f.rsplit("/", 1)[-1]
         # OXIE16.lua = MPC script; OXIE16-launcher.lua = E16 script
-        kind = "mixer" if base == "WebMixer.lua" else "MPC" if "OXIE16" in base and "launcher" not in base else "E16"
+        kind = "MPC" if "OXIE16" in base and "launcher" not in base else "E16"
         print("-- %s (%s)" % (f, kind))
         good = check_file(f, kind) and good
         print()

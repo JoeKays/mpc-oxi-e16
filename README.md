@@ -29,7 +29,7 @@ All are in the [Open MPC catalog](https://open-mpc.github.io/) too.
 | [Live Library](https://github.com/JoeKays/mpc-live-library) | what the script API of the MPC does not offer, for scripts | - |
 | [Live Web Server](https://github.com/JoeKays/mpc-live-web-server) | one web server for the pages of all of them | - |
 
-`OXIE16Setup` in the release zip installs all of them at once, see [Installation](#installation).
+`OXIE16Setup` in the release zip installs all of them at once, except the Live Web Mixer, which has its own installation. See [Installation](#installation).
 
 ## Highlights
 
@@ -37,15 +37,6 @@ All are in the [Open MPC catalog](https://open-mpc.github.io/) too.
   `http://<address of the MPC>:8616/e16layout/`: any channel, parameter or Q-Link on any
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
   mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
-- **Mixer in the browser** - since v1.8.0 at
-  `http://<address of the MPC>:8616/webmixer/`, made for tablets: faders, stereo
-  meters, pan, sends, insert effects, MIDI routing, transport and the recorders
-  for all channels. Works without an E16 too. Guide: [`docs/MIXER.md`](docs/MIXER.md)
-- **Clip matrix in the browser** - since v1.9.0: `#clips`, or `#both` with the mixer below:
-  launch, record and edit clips and rows, with the launch and record settings
-  of the MPC. Since v1.9.1 with a panel for loop, launch settings and color of a
-  clip, follow actions, snapshots and tempo of a row, loop and punch of the
-  arrangement. Guide: [`docs/CLIPS.md`](docs/CLIPS.md)
 - **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
   MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 
@@ -114,13 +105,13 @@ everything from the MPC touchscreen — no SSH, no terminal:
 5. Verify: the E16 title shows the page name (not `NO MPC`), slots fill
    within ~320 ms.
 
-The launcher installs all [parts](#the-parts) and the addin-restore patch. Newer versions from the Open MPC catalog stay as they are.
+The launcher installs all [parts](#the-parts) except the Live Web Mixer, and the addin-restore patch. A mixer that is already on the MPC stays as it is. Newer versions from the Open MPC catalog stay as they are.
 After every power cycle the MPC **restarts once
 automatically** (the display goes dark for a few seconds): the addin-restore
 patch detects missing LD_PRELOAD registrations and rewrites them. This is
 expected and unavoidable on the MPC Live III's read-only root filesystem.
 Of our parts only the [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) needs the patch. Without it there is no second
-restart, and everything else works: the E16, the web pages, the mixer and Track Rec.
+restart, and everything else works: the E16, the web pages and Track Rec.
 
 Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
 
@@ -151,7 +142,7 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
 ### Uninstall
 
-`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog. For a newer version
+`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog and the Live Web Mixer. For a newer version
 you do not need it, `OXIE16Setup` removes the old parts by itself.
 
 1. Remove the insert `Track Rec` (up to v1.9.3: `OXIE16 Meter`) from your projects, if you used it.
@@ -304,10 +295,9 @@ oxie16/
 ├── CONTRIBUTING.md               ← build, sign, verify, test workflow
 ├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
 ├── editor/                        the layout editor, a page for the web server
-├── mixer/                         Live Web Mixer with clips: WebMixer.lua and its page
 ├── track-recorder/                Live Track Recorder, a VST2 insert
 ├── output-recorder/               Live Output Recorder, an add-in
-├── shared/                        closures both MPC scripts use (tools/embed-libs.py)
+├── shared/                        closures of the MPC script (tools/embed-libs.py)
 ├── src/
 │   └── OXIE16.lua                ← MPC-side device script
 ├── script/

@@ -1,6 +1,6 @@
 # Live Web E16, the layout editor
 
-Looking for the faders on a tablet? See [MIXER.md](MIXER.md).
+Looking for the faders on a tablet? See the [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer).
 
 The editor decides what every encoder of the E16 does: which channel, which parameter, what a press and a hold do,
 the label and the color. It runs in the browser, on a computer or a tablet. You do not need it to use the mixer: without
@@ -19,7 +19,7 @@ The editor loads the mapping that is on the MPC, if there is one.
 
 By hand: run `install.sh` in `web/e16layout/` of the zip on the MPC. It also needs the [library](../tools/live-library/README.md) and the
 [web server](../tools/live-web-server/README.md), which starts with the MPC. If it does not run, a script starts it: `OXIE16.lua` does while an E16 is connected, the
-[mixer](MIXER.md) always.
+[Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) always.
 
 **Without the MPC.** Unpack the release zip and open `editor/index.html`. `Save for MPC` gives you a `mapping.json`. Copy
 it to `MPC Documents/Devices/OXIE16/` on the MPC. This editor cannot connect to the MPC.
@@ -30,7 +30,7 @@ it to `MPC Documents/Devices/OXIE16/` on the MPC. This editor cannot connect to 
 
 ## Who can open the page
 
-This is about the whole web page: editor, mixer, clips and log. The E16 itself works the same in all three cases.
+This is about all pages of the web server: the editor, its log, and the Live Web Mixer if you have it. The E16 itself works the same in all three cases.
 
 | | Open it at | Password |
 | --- | --- | --- |

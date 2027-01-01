@@ -102,18 +102,18 @@ cat > "$T/h.cpp" <<'EOF'
 int main(int, char **a) { printf("%d", (int)std::hash<std::string>()(a[1])); }
 EOF
 g++ -o "$T/h" "$T/h.cpp"
-mkdir "$A/webmixer"; cp mixer/web/* tools/live-web-server/page/* "$A/webmixer/"; sed "s#/nvme/MPC Documents/Devices/WebMixer#$M#" mixer/web/web.conf > "$A/webmixer/web.conf"
+mkdir "$A/second"; echo "<!DOCTYPE html><title>Second</title>" > "$A/second/index.html"; printf 'name = Second\ndir templates = %s | track-template.\n' "$M" > "$A/second/web.conf"
 touch "$M/track-template.xtp" "$M/track-template.xtd" "$M/other.xtd"
 "$T/live-web-server" -f -p 8627 -d "$T/s" -a "$A" -s "$T/seq" 2>/dev/null & SP=$!; sleep 0.3
-PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/webmixer/api/dir/templates); kill $SP; wait $SP 2>/dev/null
+PORTS=$(curl -s http://127.0.0.1:8627/api/ports); TPLS=$(curl -s http://127.0.0.1:8627/second/api/dir/templates); kill $SP; wait $SP 2>/dev/null
 check "the track templates" is "$TPLS" '["track-template.xtd","track-template.xtp"]'; rm "$M"/*
-for f in mixer/web/*.html mixer/web/*.js mixer/web/*.css; do check "same $f" cmp -s "$f" <(curl -s "$H/webmixer/$(basename "$f")"); done
-check "two apps: the first page lists them" is "$(curl -s -L $H/ | grep -o "href='/[a-z0-9]*/'" | sort | tr '\n' ' ')" "href='/e16layout/' href='/webmixer/' "
+check "the page of the second app" cmp -s "$A/second/index.html" <(curl -s "$H/second/index.html")
+check "two apps: the first page lists them" is "$(curl -s -L $H/ | grep -o "href='/[a-z0-9]*/'" | sort | tr '\n' ' ')" "href='/e16layout/' href='/second/' "
 mkdir "$A/old"; echo "moved = e16layout" > "$A/old/web.conf"
 check "an app that moved: old links lead there" is "$(loc $H/old/) $(loc $H/old) $(loc $H/old/log.html)" "302 $U/ 302 $U/ 302 $U/log.html"
 check "nothing else" is "$(code -X POST --data-binary '+t1 1' $H/old/api/do)" 404
 check "and it is in no list" is "$(curl -s $H/ | grep -c /old/)$(curl -s $H/api/info | grep -c '"old"')" 00
-rm -r "$A/webmixer" "$A/old"
+rm -r "$A/second" "$A/old"
 w() { printf '"%s":"%s"' "$("$T/h" "$1$2")" "${3:-$1}"; }
 D1="MPC LIVE III DIN-A"; E1="E16 Launcher MIDI 1"; B1="Boutons Pistes"; U1="USB MIDI Port 1"; U2="USB MIDI Port 2"; J="JUCE Virtual MIDI"
 check "the MIDI ports, by the MPC's names and numbers" is "$PORTS" "{\"in\":{$(w "$D1" Input "MPC 1"),$(w "$U1" Input),$(w "$U2" Input),$(w "$E1" Input),$(w Keys Input),$(w "$J Input 2" Input Remote),$(w "$B1" Input)},\"out\":{$(w "$D1" Output "MPC A"),$(w "$U1" Output),$(w "$U2" Output),$(w "$E1" Output),$(w "$J Output 2" Output Remote),$(w "$B1" Output)}}"

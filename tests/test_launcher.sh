@@ -24,18 +24,18 @@ setup() {   # name
              "$D/usr/lib/systemd/system" "$D/run/systemd/system" "$A"
     printf '[Service]\nExecStart=/bin/true\n' > "$D/usr/lib/systemd/system/acvs.service"
     tr -d '\r' < scripts/launcher/launch.sh > "$L/launch.sh"
-    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"; echo mix > "$L/pkg/WebMixer.lua"; echo checksum=2 > "$L/pkg/WebMixer.ini"
-    mkdir "$L/pkg/webmixer" "$L/pkg/e16layout" "$L/pkg/oxie16"; echo moved > "$L/pkg/oxie16/web.conf"; echo page > "$L/pkg/webmixer/web.conf"; echo editor > "$L/pkg/e16layout/web.conf"
+    echo lua > "$L/pkg/OXIE16.lua"; echo checksum=1 > "$L/pkg/OXIE16.ini"
+    mkdir "$L/pkg/e16layout" "$L/pkg/oxie16"; echo moved > "$L/pkg/oxie16/web.conf"; echo editor > "$L/pkg/e16layout/web.conf"
     fake_so "$L/pkg/track-recorder/JoeKays - VST - Track Rec/VST/x.so" vst
     touch "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.lua" "$D/nvme/MPC Documents/Devices/Addin Restore/addin_restore.so"
     local a
-    for a in output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: webmixer:webmixer:live-web-mixer.so: e16layout:e16layout:live-web-e16.so: oxi-e16:oxi-e16:oxi-e16.so:; do
+    for a in output-recorder:live-output-recorder:live-output-recorder.so: live-library:live-library:live-library.so: live-web-server:live-web-server:live-web-server.so: e16layout:e16layout:live-web-e16.so: oxi-e16:oxi-e16:oxi-e16.so:; do
         IFS=: read -r dir id so conf <<< "$a"
         mkdir -p "$L/pkg/$dir"
         for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$L/pkg/$dir"; done
         printf 'ADDIN_ID=%s\nADDIN_NAME="%s"\nADDIN_SO=%s\nADDIN_CONF=%s\n' "$id" "$id" "$so" "$conf" > "$L/pkg/$dir/addin.manifest"
         echo ADDIN_VERSION=1.10.0 >> "$L/pkg/$dir/addin.manifest"
-        [ $dir != webmixer -a $dir != e16layout ] || echo 'ADDIN_FILES="web.conf"' >> "$L/pkg/$dir/addin.manifest"
+        [ $dir != e16layout ] || echo 'ADDIN_FILES="web.conf"' >> "$L/pkg/$dir/addin.manifest"
         fake_so "$L/pkg/$dir/$so" "new-$id"
         [ $dir != live-web-server ] || { fake_so "$L/pkg/$dir/live-web-server" web; echo bind=127.0.0.1 > "$L/pkg/$dir/live-web-server.conf"; printf 'ADDIN_CONF=live-web-server.conf\nADDIN_FILES="live-web-server"\n' >> "$L/pkg/$dir/addin.manifest"; }
         [ -z "$conf" ] || echo "bind=127.0.0.1" > "$L/pkg/$dir/$conf"
@@ -59,8 +59,7 @@ check "fresh: nothing of somebody else" test ! -e "$A/sidekick"
 for x in live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "fresh: $x registered" preloads "$x"; done
 check "fresh: the web server is installed and may run" test -x "$A/live-web-server/live-web-server"
 check "fresh: the library is installed" cmp -s "$L/pkg/live-library/live-library.so" "$A/live-library/live-library.so"
-check "fresh: the script of mixer and clips" grep -qx mix "$D/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"
-check "fresh: and its page" grep -qx page "$A/webmixer/web.conf"
+check "fresh: no mixer, that is a project of its own" test ! -e "$A/webmixer" -a ! -e "$D/nvme/MPC Documents/Devices/WebMixer"
 check "fresh: the layout editor" grep -qx editor "$A/e16layout/web.conf"
 check "fresh: the add-in has its uninstaller" test -f "$A/live-library/uninstall.sh" -a -f "$A/live-web-server/uninstall.sh"
 check "fresh: VST plugin copied" test -f "$D/nvme/VST2 Plugins/JoeKays - VST - Track Rec/VST/x.so"
@@ -78,6 +77,19 @@ before=$(sums "$A/sidekick"); run; after=$(sums "$A/sidekick")
 check "other: install ok" status_ok
 check "other: every file and setting unchanged" test "$before" = "$after"
 for x in sidekick/panel.so live-output-recorder/live-output-recorder.so live-library/live-library.so live-web-server/live-web-server.so; do check "other: $x registered" preloads "$x"; done
+
+mixer() {   # the Live Web Mixer, from its own package or from a setup up to v2.1.1
+    mkdir -p "$A/webmixer" "$D/nvme/MPC Documents/Devices/WebMixer"; echo mix > "$D/nvme/MPC Documents/Devices/WebMixer/WebMixer.lua"; echo page > "$A/webmixer/web.conf"
+    for f in install.sh uninstall.sh addin-lib.sh mpc-plugin.json; do addin_files $f "$A/webmixer"; done; fake_so "$A/webmixer/live-web-mixer.so" mixer
+    printf 'ADDIN_ID=webmixer\nADDIN_NAME="Live Web Mixer"\nADDIN_SO=live-web-mixer.so\nADDIN_CONF=\nADDIN_FILES="web.conf"\nADDIN_VERSION=0.2.1\n' > "$A/webmixer/addin.manifest"
+    ( cd "$A/webmixer" && ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" PATH="$T/bin:$PATH" sh install.sh -y -n -t "$A/webmixer" >/dev/null 2>&1 )
+}
+echo "-- the Live Web Mixer is there already"
+setup mixer; mixer; check "mixer: it was loaded" preloads webmixer/live-web-mixer.so
+before=$(sums "$A/webmixer"; sums "$D/nvme/MPC Documents/Devices/WebMixer"); run; after=$(sums "$A/webmixer"; sums "$D/nvme/MPC Documents/Devices/WebMixer")
+check "mixer: install ok" status_ok
+check "mixer: every file unchanged" test "$before" = "$after"
+for x in webmixer/live-web-mixer.so live-library/live-library.so live-web-server/live-web-server.so; do check "mixer: $x registered" preloads "$x"; done
 
 old_addin() {   # library server conf: the add-in oxie16 as an older version left it, with the editor beside it
     mkdir -p "$A/oxie16"; cp "$L/pkg/live-library/"*.sh "$L/pkg/live-library/mpc-plugin.json" "$A/oxie16/"; fake_so "$A/oxie16/$1" old; fake_so "$A/oxie16/$2" old; echo x > "$A/oxie16/app.js"
@@ -120,30 +132,24 @@ echo "-- newer versions from the catalog"
 setup newer; run
 V="$D/nvme/VST2 Plugins/JoeKays - VST - Track Rec"
 have() { sed -i "s/^ADDIN_VERSION=.*/ADDIN_VERSION=$2/" "$A/$1/addin.manifest"; fake_so "$A/$1/$3" "other-$1"; cp "$A/$1/$3" "$W/$1.so"; }
-have live-output-recorder 1.11.0 live-output-recorder.so; have live-library 1.9.0 live-library.so; have webmixer 2.0.0 live-web-mixer.so
+have live-output-recorder 1.11.0 live-output-recorder.so; have live-library 1.9.0 live-library.so
 echo '{ "version": "1.11.0" }' > "$V/plugin.json"; echo '{ "version": "1.10.0" }' > "$L/pkg/track-recorder/JoeKays - VST - Track Rec/plugin.json"; echo mine > "$V/mine"
 run; check "newer: install ok" status_ok
 check "newer: the recorder stays" cmp -s "$W/live-output-recorder.so" "$A/live-output-recorder/live-output-recorder.so"
-check "newer: the mixer stays" cmp -s "$W/webmixer.so" "$A/webmixer/live-web-mixer.so"
 check "newer: the same version of the editor is installed" preloads e16layout/live-web-e16.so
 check "newer: the plugin stays" test -f "$V/mine"
 check "newer: 1.9 is older than 1.10" cmp -s "$L/pkg/live-library/live-library.so" "$A/live-library/live-library.so"
-for x in live-output-recorder/live-output-recorder.so webmixer/live-web-mixer.so live-library/live-library.so; do check "newer: $x registered" preloads "$x"; done
+for x in live-output-recorder/live-output-recorder.so live-library/live-library.so; do check "newer: $x registered" preloads "$x"; done
 echo '{ "version": "1.9.0" }' > "$V/plugin.json"; run; check "newer: an older plugin is replaced" test ! -e "$V/mine"
 
-echo "-- mixer and clips were a part of OXIE16"
-setup moved; V="$D/nvme/MPC Documents/Devices"; mkdir -p "$V/OXIE16" "$V/OXIE16Web" "$V/WebMixer" "$A/webmixer"
-echo old > "$V/OXIE16/track-template.xtd"; echo old > "$V/OXIE16/track-template.xtp"; echo mine > "$V/WebMixer/track-template.xtp"
-S="track-template_[TrackData]"; mkdir -p "$V/OXIE16/$S/more" "$V/WebMixer/$S"; echo old > "$V/OXIE16/$S/Kick 1.wav"; echo old > "$V/OXIE16/$S/more/b.wav"; echo old > "$V/OXIE16/$S/c.wav"; echo mine > "$V/WebMixer/$S/c.wav"
-echo x > "$V/OXIE16Web/OXIE16Web.lua"; echo x > "$V/OXIE16Web/OXIE16Web.ini"; echo x > "$A/webmixer/gone.js"; mkdir "$A/oxie16"; echo x > "$A/oxie16/app.js"; run
+echo "-- pages and scripts of older versions"
+setup moved; V="$D/nvme/MPC Documents/Devices"; mkdir -p "$V/OXIE16" "$V/OXIE16Web" "$A/webmixer" "$A/oxie16"
+echo mine > "$V/OXIE16/track-template.xtd"; echo x > "$V/OXIE16Web/OXIE16Web.lua"; echo x > "$V/OXIE16Web/OXIE16Web.ini"; echo x > "$A/webmixer/gone.js"; echo x > "$A/oxie16/app.js"; run
 check "moved: install ok" status_ok
-check "moved: the templates come along" grep -qx old "$V/WebMixer/track-template.xtd"
-check "moved: over no newer one" grep -qx mine "$V/WebMixer/track-template.xtp"
-check "moved: with their samples" test "$(cat "$V/WebMixer/$S/Kick 1.wav" "$V/WebMixer/$S/more/b.wav" "$V/WebMixer/$S/c.wav" | tr "\n" " ")" = "old old mine "
-check "moved: and stay where they were" test -f "$V/OXIE16/track-template.xtd"
-check "moved: the script it replaces is gone" test ! -e "$V/OXIE16Web"
-check "moved: nor in the folder where the editor was" test ! -e "$A/oxie16/app.js" -a -f "$A/oxie16/web.conf"
-check "moved: no old files in the page" test ! -e "$A/webmixer/gone.js" -a ! -e "$A/webmixer.new"
+check "moved: the templates stay" grep -qx mine "$V/OXIE16/track-template.xtd"
+check "moved: the script of a test version is gone" test ! -e "$V/OXIE16Web"
+check "moved: the editor is not where it was" test ! -e "$A/oxie16/app.js" -a -f "$A/oxie16/web.conf"
+check "moved: a mixer that was only a page is gone" test ! -e "$A/webmixer"
 
 echo "-- the recorders had other names"
 setup names; O="$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter"; mkdir -p "$O/VST" "$O/../JoeKays - VST - Live Track Recorder" "$A/oxie16-meter"; echo old > "$O/VST/x.so"
@@ -181,7 +187,7 @@ nothing_left() {   # no file of ours, and nothing of ours in the list of MPC
 }
 
 echo "-- uninstall: this version"
-setup gone; run; V="$D/nvme/MPC Documents/Devices"; uninstall
+setup gone; mixer; run; V="$D/nvme/MPC Documents/Devices"; uninstall
 check "gone: ok" removed
 check "gone: nothing is left" nothing_left
 check "gone: the empty folders too" test ! -e "$V/OXIE16" -a ! -e "$V/WebMixer"

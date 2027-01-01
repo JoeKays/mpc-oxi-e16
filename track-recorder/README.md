@@ -5,7 +5,7 @@ and returns, before the fader. The files are in `MPC Documents/Recordings`. This
 
 Its page says how many inserts there are and how many will record (`5/6 tracks armed`; an insert that is switched off or on a
 channel the MPC does not run does not count). Two switches: **Arm Track** (on for new inserts) and **Record Tracks**, which starts and stops all armed ones. It needs
-nothing else. The [Live Web Mixer](../docs/MIXER.md) and OXIE16 with an E16 have buttons for it too; with one of them installed the file names
+nothing else. The [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) and OXIE16 with an E16 have buttons for it too; with one of them installed the file names
 also have the number of the track (`trk03_Bass` instead of `Bass`). If the switch goes back to off by itself, nothing is armed or the disk cannot be written.
 
 Up to v1.9.3 it was called OXIE16 Meter. The ID is the same, so projects should find it under the new name.

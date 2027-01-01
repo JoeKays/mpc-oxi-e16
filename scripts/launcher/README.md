@@ -11,10 +11,9 @@ mode menu (page after the last mode page).
 | --- | --- | --- |
 | 1 | Signed controller pair `OXIE16.lua` + `OXIE16.ini` | `/nvme/MPC Documents/Devices/OXIE16/` |
 | 2 | Live Output Recorder (VU rings, dBFS, clip flash) | `/data/mpc-addins/live-output-recorder/` (LD_PRELOAD drop-in) |
-| 1 | Live Web Mixer: `WebMixer.lua` + `WebMixer.ini` | `/nvme/MPC Documents/Devices/WebMixer/` |
 | 3 | Live Library and Live Web Server | `/data/mpc-addins/live-library/`, `/data/mpc-addins/live-web-server/` (LD_PRELOAD drop-in) |
 | 3 | The add-in OXI E16 for MPC, which keeps the controller script in its place | `/data/mpc-addins/oxi-e16/` |
-| 3 | The add-ins Live Web E16 (layout editor) and Live Web Mixer | `/data/mpc-addins/e16layout/`, `/data/mpc-addins/webmixer/` |
+| 3 | The add-in Live Web E16 (layout editor) | `/data/mpc-addins/e16layout/` |
 | 4 | Live Track Recorder VST2 insert plugin | `/nvme/VST2 Plugins/JoeKays - VST - Track Rec/` |
 | 5 | Addin Restore patch (reboot persistence) | `/nvme/MPC Documents/Devices/Addin Restore/` |
 | 6 | `systemctl restart acvs` (once, at the end) | -- |
@@ -26,9 +25,11 @@ the MPC service (or press this tile again).
 
 ## The web pages
 
-After the install the MPC serves the layout editor and the Live Web Mixer at `http://<address of the MPC>:8616`, for
-browsers in the same network. There is no password. See `docs/EDITOR.md` and `docs/MIXER.md` in the
-release zip.
+After the install the MPC serves the layout editor at `http://<address of the MPC>:8616`, for browsers in the
+same network. There is no password. See `docs/EDITOR.md` in the release zip.
+
+The [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) is a project of its own and not in here. One that is
+on the MPC already stays as it is.
 
 ## After a reboot
 

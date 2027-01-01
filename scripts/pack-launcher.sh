@@ -5,7 +5,6 @@
 #
 # Populates release/launcher/pkg/ with everything launch.sh installs:
 #   pkg/OXIE16.lua + OXIE16.ini          signed controller pair
-#   pkg/WebMixer.lua + .ini, webmixer/     mixer and clips: signed script and page
 #   pkg/output-recorder/                         Live Output Recorder
 #   pkg/live-library/, live-web-server/   library and web server (scripts/pack-addin.sh)
 #   pkg/oxie16/                           the old address of the editor
@@ -40,11 +39,7 @@ if grep -qi "checksum=PLACEHOLDER" build/trackmap/OXIE16.ini 2>/dev/null; then
     echo "pack-launcher: OXIE16.ini is unsigned (checksum=PLACEHOLDER)" >&2; err=1
 fi
 
-# --- mixer and clips
-need build/trackmap/WebMixer.lua          # MPC_BIN=... bash scripts/pack-mixer.sh build/trackmap
-need build/trackmap/WebMixer.ini
-need build/trackmap/webmixer/web.conf
-need mixer/build/arm64/live-web-mixer.so      # sh mixer/build.sh arm64, before pack-mixer.sh
+# --- the add-ins of the editor and of the E16 script
 need editor/build/arm64/live-web-e16.so       # sh editor/build.sh arm64
 need addin/build/arm64/oxi-e16.so             # sh addin/build.sh arm64
 
@@ -66,8 +61,7 @@ need tools/addin-installer/addin-restore-patch.sh
 [ "$err" = 0 ] || { echo "pack-launcher: aborting — fix the missing files above" >&2; exit 1; }
 
 # 1. signed controller pair
-cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini build/trackmap/WebMixer.lua build/trackmap/WebMixer.ini "$PKG/"
-cp -r build/trackmap/webmixer "$PKG/"
+cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini "$PKG/"
 
 # 2. metering ALSA add-in
 mkdir -p "$PKG/output-recorder"

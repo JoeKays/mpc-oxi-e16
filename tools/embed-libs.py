@@ -11,10 +11,9 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOTH = {"S.lib": "tools/live-library/live-library.lua", "S.host": "tools/live-web-server/live-web-server.lua", "S.newtrack": "shared/newtrack.lua", "S.levels": "shared/levels.lua"}
-LIBS = {"src/OXIE16.lua": {**BOTH, "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
-                           "S.qm": "modular_track_name_matching/qmatch.lua"},
-        "mixer/WebMixer.lua": BOTH}
+LIBS = {"src/OXIE16.lua": {"S.lib": "tools/live-library/live-library.lua", "S.host": "tools/live-web-server/live-web-server.lua",
+                           "S.newtrack": "shared/newtrack.lua", "S.levels": "shared/levels.lua", "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
+                           "S.qm": "modular_track_name_matching/qmatch.lua"}}
 
 
 def read(path):

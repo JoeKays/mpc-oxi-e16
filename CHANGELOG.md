@@ -2,15 +2,12 @@
 
 ## Unreleased
 
+- **The Live Web Mixer is no longer in here.** It lives only in [its own project](https://github.com/JoeKays/mpc-live-web-mixer) now, and `OXIE16Setup` does not install it any more. A mixer that is
+  on your MPC already stays and keeps working; updates come from its own project.
 - **New: `OXIE16Uninstall` removes everything from the MPC with one tap,** any version, also the parts from the Open MPC catalog. Your mapping, layouts and
   track templates stay. It is a file of its own, `OXIE16Uninstall.zip`, also on the page of v2.1.1. ([How](https://github.com/JoeKays/mpc-oxi-e16#uninstall))
 - E16: twice as fine turns, 72 steps per revolution instead of 36, on a launcher with `launcher.fineTurns`. One revolution covers the same range as before.
   On an older launcher nothing changes. Needs the new `e16mixer.lua` on the E16.
-- Mixer: the meters need much less computing power in the browser.
-- Mixer: faders, pan and sends keep the finger until it is lifted. A clear swipe across them scrolls.
-- Mixer: messages stay long enough to be read, and the line at the top only breaks into two when its buttons do not fit.
-- Mixer: a layout of its own for a browser that runs on the MPC itself.
-- Mixer: when `Outputs` hears no sound, the message says that the MPC needs the patch Addin Restore for it.
 
 ## v2.1.1
 
@@ -74,7 +71,7 @@
 - Files are read and written by the library, `oxie16bridge.so` is gone. The installer removes it.
 - **Mixer and clips are now the Live Web Mixer,** a script and a page of its own, and need no E16: `http://<address of the MPC>:8616/webmixer/`. Until now the MPC did not even
   load the script when no E16 was connected at its start. Old links and bookmarks lead to the new page, and your view settings stay. The installer brings
-  both and copies the track templates to `Devices/WebMixer/`. [What belongs to it](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md#what-belongs-to-it)
+  both and copies the track templates to `Devices/WebMixer/`. [What belongs to it](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/MIXER.md#what-belongs-to-it)
 - **The recorders have names that say what they do.** The insert OXIE16 Meter is now the **Live Track Recorder**, on the MPC it is called `Track Rec`, the add-in is **Live Output Recorder**.
   In the mixer their buttons are `Tracks` and `Outputs` (before: `Stems` and `Master`) and `Live` on a channel (before: `Stem`), as stems are something
   else on the MPC. The installer removes the old ones. If the old plugin is on a USB drive or SD card too, delete it there.
@@ -125,7 +122,7 @@
 *(Released 29.12.2026)*
 
 **Meters for every channel without an insert, and the notes of each track in the mixer.** Guide:
-[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/MIXER.md)
 
 > **Updating from v1.9.1, v1.9.0 or v1.8.0:** only the MPC side changed, the E16 keeps its scene.
 >
@@ -152,7 +149,7 @@
 *(Released 29.12.2026)*
 
 **The clip panel:** the settings of a clip, its row and the arrangement beside the clip matrix. Guide:
-[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md#the-clip-panel)
+[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/CLIPS.md#the-clip-panel)
 
 > **Updating from v1.9.0 or v1.8.0:** only the MPC side changed, the E16 keeps its scene.
 >
@@ -183,8 +180,8 @@
 *(Released 28.12.2026)*
 
 **The clip matrix in the browser**, alone or on one page with the mixer, and the insert effects in the mixer. Guides:
-[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/CLIPS.md),
-[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+[docs/CLIPS.md](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/CLIPS.md),
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/MIXER.md)
 
 > **Updating from v1.8.0:** only the MPC side changed, the E16 keeps its scene.
 >
@@ -226,7 +223,7 @@
 > please download and install it again.
 
 **The mixer in the browser.** All channels of the MPC on a tablet, with faders, stereo meters and the recorders. Guide:
-[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/main/docs/MIXER.md)
+[docs/MIXER.md](https://github.com/JoeKays/mpc-oxi-e16/blob/v2.1.1/docs/MIXER.md)
 
 > **Updating from v1.7.0:** only the MPC side changed, the E16 keeps its scene.
 >

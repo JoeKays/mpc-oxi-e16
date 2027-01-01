@@ -3,11 +3,10 @@
 # Started from the mode menu; MPC runs it with /bin/sh (BusyBox ash), cwd and
 # AZ0X_SCRIPT_SRCDIR set to this folder. Installs, in one go:
 #   1. the signed controller script pair  -> /nvme/MPC Documents/Devices/OXIE16/
-#      and the one of the Live Web Mixer      -> /nvme/MPC Documents/Devices/WebMixer/
 #   2. the Live Output Recorder            -> /data/mpc-addins/live-output-recorder/
 #   3. the Live Library and the Live Web Server
 #                                          -> /data/mpc-addins/live-library/, live-web-server/
-#      and the pages of mixer and editor   -> /data/mpc-addins/webmixer/, e16layout/
+#      and the page of the editor          -> /data/mpc-addins/e16layout/
 #   4. the Live Track Recorder VST2 insert       -> /nvme/VST2 Plugins/
 #   5. the addin-restore patch            -> /nvme/MPC Documents/Devices/Addin Restore/
 #   6. one `systemctl restart acvs` at the very end
@@ -64,25 +63,10 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
     else
         fail "could not copy the controller script to $DEVDIR"
     fi
-    MIXDIR="$ROOT/nvme/MPC Documents/Devices/WebMixer"        # it names no port, so the MPC loads it without an E16 too
-    if mkdir -p "$MIXDIR" && cp "$PKG/WebMixer.lua" "$PKG/WebMixer.ini" "$MIXDIR/"; then
-        ok "script of the Live Web Mixer copied to $MIXDIR"
-        for f in "$DEVDIR"/track-template.*; do               # up to v1.9.3 they were there; the old ones stay
-            [ ! -f "$f" ] || [ -f "$MIXDIR/${f##*/}" ] || cp "$f" "$MIXDIR/" || log "WARN: could not copy $f"
-        done
-        T="track-template_[TrackData]"                        # their samples; without them the MPC asks where they are
-        if [ -d "$DEVDIR/$T" ]; then
-            (cd "$DEVDIR/$T" && find . -type f) | while IFS= read -r f; do
-                [ -f "$MIXDIR/$T/$f" ] || { mkdir -p "$(dirname "$MIXDIR/$T/$f")" && cp "$DEVDIR/$T/$f" "$MIXDIR/$T/$f"; } || log "WARN: could not copy $T/$f"
-            done
-        fi
-        # its place in test versions between v1.9.3 and this one; with both, two scripts would do the same work
-        OLDWEB="$ROOT/nvme/MPC Documents/Devices/OXIE16Web"
-        rm -f "$OLDWEB/OXIE16Web.lua" "$OLDWEB/OXIE16Web.ini"
-        [ ! -d "$OLDWEB" ] || rmdir "$OLDWEB" 2>/dev/null || log "WARN: $OLDWEB is not empty, left there"
-    else
-        fail "could not copy the script of the Live Web Mixer to $MIXDIR"
-    fi
+    # a script of test versions between v1.9.3 and v2.0.0
+    OLDWEB="$ROOT/nvme/MPC Documents/Devices/OXIE16Web"
+    rm -f "$OLDWEB/OXIE16Web.lua" "$OLDWEB/OXIE16Web.ini"
+    [ ! -d "$OLDWEB" ] || rmdir "$OLDWEB" 2>/dev/null || log "WARN: $OLDWEB is not empty, left there"
 fi
 
 # Add-ins are installed straight from pkg/: install.sh stages every file and
@@ -160,9 +144,8 @@ if [ "$ABORT" = 0 ] && [ "$FAILED" = 0 ]; then
         for f in app.js clips.js core.js font.js index.html live.js log.html mixer.js panel.js qlinks.js style.css LICENSE-e16-launcher build.txt mpcweb mpcweb.conf oxie16web; do rm -f "$OLD/$f"; done
     fi
     page oxie16 "the old address of the editor"
-    [ -f "$ADDINS/webmixer/live-web-mixer.so" ] || rm -rf "${ADDINS:?}/webmixer"        # they were only pages in older versions
+    [ -f "$ADDINS/webmixer/live-web-mixer.so" ] || rm -rf "${ADDINS:?}/webmixer"        # they were only pages in older versions. The add-in Live Web Mixer is not ours, it stays
     [ -f "$ADDINS/e16layout/live-web-e16.so" ] || rm -rf "${ADDINS:?}/e16layout"
-    addin webmixer webmixer "Live Web Mixer"
     addin e16layout e16layout "Live Web E16"
     addin oxi-e16 oxi-e16 "OXI E16 for MPC"                   # keeps the script of step 1 in its place, updates come from the catalog
     unlist oxie16/oxie16bridge.so oxie16/mpclib.so oxie16-meter/meter.so

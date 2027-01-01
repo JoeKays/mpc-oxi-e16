@@ -104,9 +104,6 @@ if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   cp tools/addin-installer/QUICKSTART.md "$rel/add-ins/README.md"
   mkdir -p "$rel/web"; cp -r release/launcher/pkg/e16layout "$rel/web/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
-  # and mixer and clips by hand: WebMixer/ for Devices; web/ has the pages for the add-ins folder
-  mkdir -p "$rel/mixer/WebMixer"; cp build/trackmap/WebMixer.lua build/trackmap/WebMixer.ini "$rel/mixer/WebMixer/"
-  cp -r release/launcher/pkg/webmixer "$rel/web/"
 else
   echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
 fi
