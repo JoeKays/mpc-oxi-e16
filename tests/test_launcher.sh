@@ -205,9 +205,20 @@ for x in webmixer/live-web-mixer.so live-library/live-library.so live-web-server
 check "gone_mixer: all else is gone" test "$(ls "$A" | tr '\n' ' ')" = "live-library live-web-server webmixer "
 check "gone_mixer: also from the list" sh -c "! grep -rhs LD_PRELOAD= '$D/etc' '$D/run' | grep -q -E 'oxi|e16layout|live-output'"
 check "gone_mixer: script and plugin of the E16 too" test ! -e "$V/OXIE16" -a ! -e "$D/nvme/VST2 Plugins/JoeKays - VST - Track Rec"
-check "gone_mixer: it says so" grep -q "Live Web Mixer stays" "$U/STATUS.txt"
+check "gone_mixer: it says so" grep -qx "Still installed: Live Web Mixer. The Live Library and the Live Web Server stay for that." "$U/STATUS.txt"
 ( cd "$A/webmixer" && ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" PATH="$T/bin:$PATH" sh uninstall.sh -y -n -t "$A/webmixer" >/dev/null 2>&1 )
 uninstall; check "gone_mixer: without the mixer the rest goes too" nothing_left
+
+echo "-- uninstall: others need library or server"
+for v in "page web.conf" "script Other.lua"; do
+    set -- $v; setup gone_$1; run; mkdir -p "$A/webplugins" "$A/webmixer"; echo page > "$A/webmixer/web.conf"; printf 'ADDIN_NAME="Live Web Plugins"\r\n' > "$A/webplugins/addin.manifest"
+    echo 'PATHS = { "/data/mpc-addins/live-library/live-library.so" }' > "$A/webplugins/$2"; uninstall
+    check "gone_$1: ok" removed
+    check "gone_$1: library and server stay, the old page of the mixer goes" test "$(ls "$A" | tr '\n' ' ')" = "live-library live-web-server webplugins "
+    for x in live-library/live-library.so live-web-server/live-web-server.so; do check "gone_$1: $x registered" preloads "$x"; done
+    check "gone_$1: it says for whom" grep -q "Still installed: Live Web Plugins\." "$U/STATUS.txt"
+    rm -r "$A/webplugins"; uninstall; check "gone_$1: then they go too" nothing_left
+done
 
 echo "-- uninstall: up to v1.9.3, with files of the user, somebody else's add-in and a plugin on a drive"
 setup gone_old; V="$D/nvme/MPC Documents/Devices"; old_addin oxie16bridge.so mpclib.so ""

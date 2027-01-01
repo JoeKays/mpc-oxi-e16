@@ -5,7 +5,8 @@
 #   2. the controller script      -> MPC Documents/Devices/OXIE16/
 #   3. the recorder plugin        -> VST2 Plugins/, all its names, also on USB drives and SD cards that are plugged in
 #   4. one `systemctl restart acvs` at the very end
-# The Live Web Mixer is a project of its own: if it is installed, it stays, and so do the Live Library and the Live Web Server, which it needs.
+# The Live Web Mixer and the Live Web Plugins are projects of their own: they stay, and with them, or any other add-in that needs them, the Live Library
+# and the Live Web Server.
 # Stays: mapping, Q-Link layouts, track templates and recordings (yours), MPC Sidekick, Addin Restore and all other add-ins.
 # e16mixer.lua on the E16 cannot be removed from here.
 # Everything is logged next to this script (uninstall.log). POSIX sh only, LF line endings.
@@ -32,8 +33,19 @@ KEPT=""
 # ---- 1. add-ins. Each has its own uninstall.sh; one that was copied by hand has none, or it can fail: the folder goes either way,
 # and the list of libraries is cleaned below. The one that puts the script back at the start of MPC comes first.
 IDS="oxi-e16 e16layout live-output-recorder oxie16 oxie16-meter"; MIXER=1
-if [ ! -f "$ADDINS/webmixer/live-web-mixer.so" ]; then MIXER=0; IDS="$IDS webmixer live-web-server live-library"; fi      # without the library it is only an old page
-[ $MIXER = 0 ] || log "note: the Live Web Mixer is installed. It stays, with the Live Library and the Live Web Server"
+[ -f "$ADDINS/webmixer/live-web-mixer.so" ] || { MIXER=0; IDS="$IDS webmixer"; }      # without the library it is only an old page
+# Who else needs the Live Library or the Live Web Server? An add-in with a page for the server, or with a script that loads the library
+USERS=""
+for d in "$ADDINS"/*/; do
+    id=$(basename "$d")
+    case " $IDS live-library live-web-server " in *" $id "*) continue ;; esac
+    if [ -f "$d/web.conf" ] || grep -qs 'mpc-addins/live-library/' "$d"*.lua; then
+        name=$(sed -n 's/^ADDIN_NAME="*\([^"]*\).*/\1/p' "$d/addin.manifest" 2>/dev/null | tr -d '\r' | head -n 1)
+        USERS="$USERS${USERS:+, }${name:-$id}"
+    fi
+done
+[ -n "$USERS" ] || IDS="$IDS live-web-server live-library"
+[ -z "$USERS" ] || log "note: the Live Library and the Live Web Server stay, because others need them: $USERS"
 for id in $IDS; do
     d="$ADDINS/$id"
     [ -d "$d" ] || continue
@@ -51,7 +63,8 @@ done
     . ./addin-lib.sh
     DIR="$ADDINS/live-library"; SVC=$(mpc_service); resolve_dropin_root "$SVC"; check_lib "$SVC"
     GONE="oxi-e16/oxi-e16.so e16layout/live-web-e16.so live-output-recorder/live-output-recorder.so oxie16/oxie16bridge.so oxie16/mpclib.so oxie16-meter/meter.so"
-    [ $MIXER = 1 ] || GONE="$GONE webmixer/live-web-mixer.so live-web-server/live-web-server.so live-library/live-library.so"
+    [ $MIXER = 1 ] || GONE="$GONE webmixer/live-web-mixer.so"
+    [ -n "$USERS" ] || GONE="$GONE live-web-server/live-web-server.so live-library/live-library.so"
     for so in $GONE; do
         preload_remove "$SVC" "$ADDINS/$so"
     done
@@ -91,7 +104,7 @@ sync
 # The result is written before the restart: this script is a child of MPC and may end with it.
 if [ "$FAILED" = 0 ]; then log "=== DONE, restarting MPC ==="; echo "UNINSTALL OK $(date)" > "$SRC/STATUS.txt"
 else log "=== FINISHED WITH FAILURES (see FAIL lines above), restarting MPC ==="; echo "UNINSTALL FAILED $(date) -- see uninstall.log" > "$SRC/STATUS.txt"; fi
-[ $MIXER = 0 ] || echo "The Live Web Mixer stays, with the Live Library and the Live Web Server." >> "$SRC/STATUS.txt"
+[ -z "$USERS" ] || echo "Still installed: $USERS. The Live Library and the Live Web Server stay for that." >> "$SRC/STATUS.txt"
 [ -z "$KEPT" ] || echo "Your own files are still in:$KEPT" >> "$SRC/STATUS.txt"
 rm -f "$LOCK"
 sync

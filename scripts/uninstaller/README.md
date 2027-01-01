@@ -19,14 +19,15 @@ Without the Launchers of MPC 3.11: copy the folder to the MPC and run `sh launch
 ## What it removes
 
 - the add-ins OXI E16 for MPC, Live Web E16 and Live Output Recorder, and the older OXIE16 Meter and Mode Bridge
-- the add-ins Live Web Server and Live Library, if the Live Web Mixer is not installed
+- the add-ins Live Web Server and Live Library, if no other add-in needs them
 - the controller script `OXIE16`
 - the plugin Track Rec, also with its old names and on drives that are plugged in
 
 ## What stays
 
-- **The Live Web Mixer,** if it is installed, with the Live Web Server and the Live Library, which it needs. It is a project of its own. You do not want
-  it either? Run `sh /data/mpc-addins/webmixer/uninstall.sh` first, then press **OXI E16 Uninstall**.
+- **The Live Web Mixer and the Live Web Plugins,** if they are installed. They are projects of their own. With them, or any other add-in that needs them,
+  the Live Web Server and the Live Library stay too. `STATUS.txt` says for whom. You do not want them either? Run
+  `sh /data/mpc-addins/webmixer/uninstall.sh` or `sh /data/mpc-addins/webplugins/uninstall.sh` first, then press **OXI E16 Uninstall**.
 - **Your files:** mapping, Q-Link layouts and track templates in `MPC Documents/Devices/OXIE16`, and your recordings. Delete the folder if you do not
   need them.
 - **MPC Sidekick.** The setup of v1.6.0 to v2.0.0 installed it, but you may use it yourself. `sh /data/mpc-addins/sidekick/uninstall.sh` removes it.

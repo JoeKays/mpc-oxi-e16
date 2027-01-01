@@ -142,8 +142,8 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
 ### Uninstall
 
-`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog. If the [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) is
-installed, it stays, with the Live Library and the Live Web Server, which it needs. For a newer version
+`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog. The [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) and the
+[Live Web Plugins](https://github.com/JoeKays/mpc-live-web-plugins) stay, and with them the Live Library and the Live Web Server, which they need. For a newer version
 you do not need it, `OXIE16Setup` removes the old parts by itself.
 
 1. Remove the insert `Track Rec` (up to v1.9.3: `OXIE16 Meter`) from your projects, if you used it.

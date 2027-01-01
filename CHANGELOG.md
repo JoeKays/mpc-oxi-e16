@@ -12,7 +12,7 @@
   `OXIE16Setup` still installs them, unchanged from their own releases: Live Library 0.3.3, Live Web Server 0.3.0, Live Web E16 0.1.1, Live Track Recorder 0.3.1,
   Live Output Recorder 0.4.2. In the release zip they are in `add-ins/`; the folders `editor/`, `web/`, `output-recorder/` and `track-recorder/` are gone.
 - The script needs **Live Library 0.3.3** or newer. `OXIE16Setup` brings it; with single add-ins update Live Library first.
-- **`OXIE16Uninstall` leaves the Live Web Mixer alone** if it is installed, and with it the Live Library and the Live Web Server, which it needs.
+- **`OXIE16Uninstall` leaves the Live Web Mixer and the Live Web Plugins alone.** The Live Library and the Live Web Server stay as long as any other add-in needs them.
 - **New: `OXIE16Uninstall` removes everything from the MPC with one tap,** any version, also the parts from the Open MPC catalog. Your mapping, layouts and
   track templates stay. It is a file of its own, `OXIE16Uninstall.zip`, also on the page of v2.1.1. ([How](https://github.com/JoeKays/mpc-oxi-e16#uninstall))
 - E16: twice as fine turns, 72 steps per revolution instead of 36, on a launcher with `launcher.fineTurns`. One revolution covers the same range as before.
