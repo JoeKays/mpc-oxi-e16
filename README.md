@@ -313,6 +313,7 @@ oxie16/
 ├── tools/                        ← build/sign chain (minify, sign, verify, ini gate)
 └── scripts/
     ├── check-balance.sh          ← syntax-block balance gate (CI)
+    ├── get-parts.py              ← fetches the parts from their own repositories, in fixed versions
     └── pack-release.sh           ← packs the release zip (CI creates it, the maintainer completes it)
 ```
 
