@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v2.2.0
+
+*(Not released yet)*
+
+> **Updating:** run `OXIE16Setup` from the zip as before **and** copy the new `e16mixer.lua` to `/scripts` on the E16. With single add-ins: Live Library first, then this one.
 
 - **The Live Web Mixer is no longer in here.** It lives only in [its own project](https://github.com/JoeKays/mpc-live-web-mixer) now, and `OXIE16Setup` does not install it any more. A mixer that is
   on your MPC already stays and keeps working; updates come from its own project.
