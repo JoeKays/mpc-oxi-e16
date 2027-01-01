@@ -2,7 +2,7 @@
 
 ## v2.2.0
 
-*(Not released yet)*
+*(Released 01.01.2027)*
 
 > **Updating:** run `OXIE16Setup` from the zip as before **and** copy the new `e16mixer.lua` to `/scripts` on the E16. With single add-ins: Live Library first, then this one.
 
