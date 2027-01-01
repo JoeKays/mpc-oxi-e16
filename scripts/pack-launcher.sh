@@ -4,20 +4,12 @@
 # Usage:  scripts/pack-launcher.sh
 #
 # Populates release/launcher/pkg/ with everything launch.sh installs:
-#   pkg/OXIE16.lua + OXIE16.ini          signed controller pair
-#   pkg/output-recorder/                         Live Output Recorder
-#   pkg/live-library/, live-web-server/   library and web server (scripts/pack-addin.sh)
-#   pkg/oxie16/                           the old address of the editor
-#   pkg/oxi-e16/                          the E16 script as an add-in (scripts/pack-e16.sh)
-#   pkg/e16layout/                        layout editor (scripts/pack-editor.sh)
-#   pkg/track-recorder/                     Live Track Recorder VST2 insert plugin
-#   pkg/addin-restore-patch.sh            reboot persistence patch
-#
-# Prerequisites:
-#   - build/trackmap/OXIE16.lua + .ini    (run: python scripts/build-track-recorder.py && tools/sign_script.py)
-#   - output-recorder/build-aarch64/live-output-recorder.so
-#   - track-recorder/build/JoeKays - VST - Track Rec/
-#   - tools/addin-installer/addin-restore-patch.sh
+#   pkg/OXIE16.lua + OXIE16.ini     signed controller pair, from build/trackmap/ (tools/sign_script.py)
+#   pkg/oxi-e16/                    the E16 script as an add-in (scripts/pack-e16.sh, needs sh addin/build.sh arm64)
+#   pkg/live-library/, live-web-server/, e16layout/, output-recorder/, track-recorder/
+#                                   projects of their own, as their releases have them (scripts/pack-parts.sh)
+#   pkg/oxie16/                     the old address of the editor
+#   pkg/addin-restore-patch.sh      reboot persistence patch
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 
@@ -30,60 +22,17 @@ PKG="$LAUNCHER/pkg"
 cp scripts/launcher/launch.sh scripts/launcher/launcher.json scripts/launcher/README.md "$LAUNCHER/"
 
 err=0
-need() { [ -f "$1" ] || { echo "pack-launcher: MISSING $1" >&2; err=1; }; }
-
-# --- signed controller pair
-need build/trackmap/OXIE16.lua
-need build/trackmap/OXIE16.ini
+for f in build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini addin/build/arm64/oxi-e16.so; do
+    [ -f "$f" ] || { echo "pack-launcher: MISSING $f" >&2; err=1; }
+done
 if grep -qi "checksum=PLACEHOLDER" build/trackmap/OXIE16.ini 2>/dev/null; then
     echo "pack-launcher: OXIE16.ini is unsigned (checksum=PLACEHOLDER)" >&2; err=1
 fi
+[ "$err" = 0 ] || { echo "pack-launcher: aborting - fix the files above" >&2; exit 1; }
 
-# --- the add-ins of the editor and of the E16 script
-need editor/build/arm64/live-web-e16.so       # sh editor/build.sh arm64
-need addin/build/arm64/oxi-e16.so             # sh addin/build.sh arm64
-
-# --- metering ALSA add-in
-need output-recorder/build-aarch64/live-output-recorder.so
-need output-recorder/install.sh
-
-# --- library and web server
-need tools/live-web-server/build/arm64/live-web-server      # sh tools/live-web-server/build.sh arm64
-need tools/live-library/build/live-library.so             # python tools/live-library/build.py
-
-# --- VST2 meter insert
-VSTDIR="track-recorder/build/JoeKays - VST - Track Rec"
-need "$VSTDIR/VST/live-track-recorder-arm64.so"
-
-# --- addin-restore
-need tools/addin-installer/addin-restore-patch.sh
-
-[ "$err" = 0 ] || { echo "pack-launcher: aborting — fix the missing files above" >&2; exit 1; }
-
-# 1. signed controller pair
-cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini "$PKG/"
-
-# 2. metering ALSA add-in
-mkdir -p "$PKG/output-recorder"
-cp output-recorder/build-aarch64/live-output-recorder.so \
-   output-recorder/addin.manifest \
-   output-recorder/mpc-plugin.json \
-   output-recorder/install.sh \
-   output-recorder/uninstall.sh \
-   output-recorder/addin-lib.sh \
-   "$PKG/output-recorder/"
-
-# 3. library and web server, layout editor
-bash scripts/pack-addin.sh "$PKG"
-bash scripts/pack-editor.sh "$PKG"
+cp build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini tools/addin-installer/addin-restore-patch.sh "$PKG/"
+bash scripts/pack-parts.sh "$PKG"
 bash scripts/pack-e16.sh "$PKG"
-
-# 4. VST2 meter insert plugin
-mkdir -p "$PKG/track-recorder"
-cp -r "$VSTDIR" "$PKG/track-recorder/"
-
-# 5. addin-restore patch
-cp tools/addin-installer/addin-restore-patch.sh "$PKG/"
 
 # BusyBox ash chokes on CRLF: a Windows checkout must not leak into the package
 find "$LAUNCHER" -type f \( -name '*.sh' -o -name '*.manifest' -o -name '*.conf' -o -name '*.json' \) \
@@ -91,8 +40,4 @@ find "$LAUNCHER" -type f \( -name '*.sh' -o -name '*.manifest' -o -name '*.conf'
 bash scripts/stamp-build.sh "$PKG"
 
 echo "pack-launcher: pkg/ assembled at $PKG"
-echo "  controller pair:  $(sha256sum "$PKG/OXIE16.lua" | cut -c1-16)…"
-echo "  metering:         $(sha256sum "$PKG/output-recorder/live-output-recorder.so" | cut -c1-16)…"
-echo "  library, server:  $(sha256sum "$PKG/live-library/live-library.so" | cut -c1-16) $(sha256sum "$PKG/live-web-server/live-web-server" | cut -c1-16)"
-echo "  track-recorder:     $(sha256sum "$PKG/track-recorder/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so" | cut -c1-16)…"
-echo "  addin-restore:    present"
+sed -n "1,99p" "$PKG/e16layout/build.txt"

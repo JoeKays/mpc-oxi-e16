@@ -6,7 +6,7 @@ P=${1:?usage: stamp-build.sh <pkg folder>}
 V="JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so"
 sum() { printf '%s %s\n' "$(sha256sum "$1" | cut -d' ' -f1)" "$2"; }
 {
-    echo "$(git describe --tags --always 2>/dev/null || echo unknown)$(git diff --quiet --ignore-cr-at-eol HEAD -- src shared editor tools scripts 2>/dev/null || echo ' + changes'), built $(date '+%Y-%m-%d %H:%M')"
+    echo "$(git describe --tags --always 2>/dev/null || echo unknown)$(git diff --quiet --ignore-cr-at-eol HEAD -- src shared tools scripts 2>/dev/null || echo ' + changes'), built $(date '+%Y-%m-%d %H:%M')"
     sum "$P/OXIE16.lua" "/nvme/MPC Documents/Devices/OXIE16/OXIE16.lua"
     sum "$P/track-recorder/$V" "/nvme/VST2 Plugins/$V"
     for f in "$P"/live-library/* "$P"/live-web-server/* "$P"/e16layout/* "$P"/oxi-e16/*; do

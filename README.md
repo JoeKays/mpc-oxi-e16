@@ -29,14 +29,14 @@ All are in the [Open MPC catalog](https://open-mpc.github.io/) too.
 | [Live Library](https://github.com/JoeKays/mpc-live-library) | what the script API of the MPC does not offer, for scripts | - |
 | [Live Web Server](https://github.com/JoeKays/mpc-live-web-server) | one web server for the pages of all of them | - |
 
-`OXIE16Setup` in the release zip installs all of them at once, except the Live Web Mixer, which has its own installation. See [Installation](#installation).
+This repository holds only the E16 part. `OXIE16Setup` in the release zip installs the others with it, in the versions of their own releases, except the Live Web Mixer, which has its own installation. See [Installation](#installation).
 
 ## Highlights
 
 - **Mapping editor** - since v1.7.0 the MPC serves an editor for the browser at
   `http://<address of the MPC>:8616/e16layout/`: any channel, parameter or Q-Link on any
   encoder, with a picture of the E16, live view and `Save to MPC`. Without a
-  mapping the default pages are in use. Guide: [`docs/EDITOR.md`](docs/EDITOR.md)
+  mapping the default pages are in use. [Guide](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md)
 - **Quick learn** - since v1.7.0: hold a Q-Link encoder, move a control on the
   MPC, let go. The Q-Link now moves that control (MPC OS 3.11).
 
@@ -71,8 +71,8 @@ All are in the [Open MPC catalog](https://open-mpc.github.io/) too.
 - **VU metering** — since v1.4.0 the four VOL B output cells (Out 1/2…7/8)
   double as peak meters: per-cell dBFS ring segments in the familiar
   green/yellow/red bands, a solid red clip flash at 0 dBFS, and instant
-  attack with a smooth decay. Needs the optional `output-recorder/` add-in from the
-  release zip (Step 5 below); without it the mixer works exactly as before
+  attack with a smooth decay. Needs the optional
+  [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder) (Step 5 below); without it the mixer works exactly as before
   and the cells keep their value arcs.
 - **Evidence-driven core** — every parameter-class decision (Twist vs.
   SetPosition vs. SetValue) is based on device field logs, never on generalised
@@ -115,7 +115,7 @@ restart, and everything else works: the E16, the web pages and Track Rec.
 
 Check `STATUS.txt` / `install.log` next to `launch.sh` for the outcome.
 
-The setup opens the pages of the web server for your network, without a password. [How to close them](docs/EDITOR.md#who-can-open-the-page)
+The setup opens the pages of the web server for your network, without a password. [How to close them](https://github.com/JoeKays/mpc-live-web-server#who-can-open-the-pages)
 
 ### Only the E16, as an add-in
 
@@ -142,7 +142,8 @@ the new `e16mixer.lua` on the E16. The two sides must be from the same version.
 
 ### Uninstall
 
-`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog and the Live Web Mixer. For a newer version
+`OXIE16Uninstall` removes everything of this project from the MPC with one tap, **any version**, also the parts from the Open MPC catalog. If the [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) is
+installed, it stays, with the Live Library and the Live Web Server, which it needs. For a newer version
 you do not need it, `OXIE16Setup` removes the old parts by itself.
 
 1. Remove the insert `Track Rec` (up to v1.9.3: `OXIE16 Meter`) from your projects, if you used it.
@@ -156,10 +157,10 @@ Your mapping, layouts, track templates and recordings stay, and so do MPC Sideki
 ### Your own mapping (optional)
 
 Open `http://<address of the MPC>:8616/e16layout/` in a browser in the same network, change
-what you like and press `Save to MPC`. [`docs/EDITOR.md`](docs/EDITOR.md) explains
+what you like and press `Save to MPC`. [The guide](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md) explains
 it step by step. There is no password: everybody in the same network can open the
 editor and save, so use it only in a network you trust, or
-[close the page or give it a password](docs/EDITOR.md#who-can-open-the-page).
+[close the page or give it a password](https://github.com/JoeKays/mpc-live-web-server#who-can-open-the-pages).
 
 ### Manual install (all firmware versions)
 
@@ -167,10 +168,8 @@ Every GitHub **release** is a single archive,
 `oxie16-vX.Y.Z.zip`. Its root holds the three ready-to-install
 files — `OXIE16.lua` and `OXIE16.ini` for the MPC, and `e16mixer.lua` for
 the E16 — plus a `SHA256SUMS.txt` (run `sha256sum -c` right where you
-unpacked), an `add-ins/` folder with the library and the web server
-(Step 4 below), an optional `output-recorder/`
-folder with the Live Output Recorder (Step 5 below), and the
-readable source
+unpacked), an `add-ins/` folder with the other [parts](#the-parts), unchanged from their own
+releases and with an `INSTALL.md` in each (Steps 4 and 5 below), and the readable source
 and all documentation in a `docs/`
 subfolder. You need a
 computer only to copy files, and on the MPC a way to run two shell commands
@@ -224,7 +223,7 @@ Switching the E16's PROJECT/TRACK/QLNK pages can also switch the MPC's
 Q-Link mode, so the MPC's own Q-Links always match what the E16 page
 controls, and the other way round. The MPC's Lua API cannot do this alone:
 the script asks the MPC through our library
-[Live Library](tools/live-library/README.md) (the installer puts it there). It ships
+[Live Library](https://github.com/JoeKays/mpc-live-library) (the installer puts it there). It ships
 prebuilt in the release zip's `add-ins/` folder. More in
 [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md) (Q-Link mode sync). Without
 it the mixer works exactly as before; only the mode stays manual.
@@ -233,12 +232,12 @@ it the mixer works exactly as before; only the mode stays manual.
 
 The VOL B output cells can show live peak levels of the MPC's output pairs
 (Out 1/2 = MAIN, 3/4, 5/6, 7/8). The MPC's Lua API cannot see the audio
-stream, so this ships as a small prebuilt add-in (`live-output-recorder.so`, an
-LD_PRELOAD tap on the MPC's ALSA playback device) in the release zip's
-`output-recorder/` folder. Install it once over SSH (MPC Developer Mode):
+stream, so this needs the [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder), a small add-in
+(an LD_PRELOAD tap on the MPC's ALSA playback device). It is in the release zip's
+`add-ins/output-recorder/` folder. Install it once over SSH (MPC Developer Mode):
 
-1. Copy the whole `output-recorder/` folder to the MPC, e.g.
-   `scp -r output-recorder root@<mpc>:/data/tmp/live-output-recorder/`.
+1. Copy this folder to the MPC, e.g.
+   `scp -r add-ins/output-recorder root@<mpc>:/data/tmp/live-output-recorder/`.
 2. On the MPC, run `sh /data/tmp/live-output-recorder/install.sh -y` (as root).
    It installs to `/data/mpc-addins/live-output-recorder/`, extends the MPC's
    LD_PRELOAD (never replaces other add-ins), and restarts the MPC.
@@ -246,7 +245,7 @@ LD_PRELOAD tap on the MPC's ALSA playback device) in the release zip's
    `meter: getPairs loaded` line — then play something and switch the E16
    to VOL B.
 
-Everything is in [`output-recorder/README.md`](output-recorder/QUICKSTART.md) inside
+Everything is in `add-ins/output-recorder/INSTALL.md` of
 the zip. Without the add-in the mixer works exactly as before; the VOL B
 cells keep their value arcs and one `loadlib FAILED` line appears in the
 journal. Note: the tap is post-mute, so muted outputs show silence, and
@@ -294,9 +293,6 @@ oxie16/
 ├── CHANGELOG.md                  ← one entry per release tag (vX.Y.Z)
 ├── CONTRIBUTING.md               ← build, sign, verify, test workflow
 ├── build.sh                      ← minified artifact + signed .ini (needs MPC_BIN)
-├── editor/                        the layout editor, a page for the web server
-├── track-recorder/                Live Track Recorder, a VST2 insert
-├── output-recorder/               Live Output Recorder, an add-in
 ├── shared/                        closures of the MPC script (tools/embed-libs.py)
 ├── src/
 │   └── OXIE16.lua                ← MPC-side device script
@@ -305,7 +301,6 @@ oxie16/
 ├── docs/
 │   ├── PROTOCOL.md               ← full CC map, timing, rate limits
 │   ├── LIMITATIONS.md            ← platform limits, evidence tags, workarounds
-│   ├── EDITOR.md                 ← the mapping editor, step by step
 │   ├── USER_MANUAL.md            ← operation, ring semantics, troubleshooting
 │   ├── DEPLOY_TOOLCHAIN.md       ← signing, services, release pipeline, CI
 │   ├── PANEL_RESEARCH.md         ← MPC panel-note research: XL note map, gating result, learn routes
@@ -323,7 +318,7 @@ oxie16/
 
 ## Documentation
 
-- [`docs/EDITOR.md`](docs/EDITOR.md) — the mapping editor, step by step.
+- [The mapping editor, step by step](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md), in its own repository.
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — every CC number, the 14-bit value
   space, the drip sweep, the display pacing ceilings.
 - [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — what the MPC Lua API, the
@@ -339,9 +334,9 @@ oxie16/
   static contract checks (the bare-`q` crash class), and behaviour tests
   against mocked MPC and e16-launcher APIs; CI runs all of it on every push.
 
-- [`tools/live-library/README.md`](tools/live-library/README.md) - the library that asks the MPC
+- [Live Library](https://github.com/JoeKays/mpc-live-library) - the library that asks the MPC
   what its script API does not offer, for scripts of your own too.
-- [`tools/live-web-server/README.md`](tools/live-web-server/README.md) - the web server: a page for your
+- [Live Web Server](https://github.com/JoeKays/mpc-live-web-server) - the web server: a page for your
   own script or add-in.
 
 ## References & credits

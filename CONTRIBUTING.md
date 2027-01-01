@@ -72,9 +72,20 @@ in the `.ini`. If you change the accepted `scriptVersion` list, verify on
 hardware first (install, reboot, check the journal for `<device>: loaded`)
 and update this file in the same commit.
 
+## The parts from other repositories
+
+Live Library, Live Web Server, the layout editor and both recorders are projects of their own. Change them there. This repository takes their
+releases in fixed versions: the list is in `scripts/get-parts.py`, which also fetches them into `build/parts/`. For a newer release change its line
+there, then
+
+    python3 scripts/get-parts.py && python3 tools/embed-libs.py
+    bash scripts/build-all.sh
+
+`build-all.sh` runs all tests, packs `build/INSTALL`, installs that in a scratch folder and removes it again.
+
 ## Checks before every push
 
-    tests/run_tests.sh
+    python3 scripts/get-parts.py && tests/run_tests.sh
 
 runs all three offline layers: the block-balance gate, static contract
 checks, and the behaviour tests against mocked MPC and e16-launcher APIs.

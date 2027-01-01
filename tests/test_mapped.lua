@@ -385,7 +385,7 @@ end)
 H.test("the E16 shows the level of a track without the meter insert", function()
   local asked = 0
   local function lib(_, sym)
-    if sym == "live_library_call" then return function(cmd, page, b) if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if sym == "live_library_call" then return function(cmd, page, b) if cmd == 0 then return 1, 8, 0, 0, 0 end
       if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
       if cmd == 11 then
         local a, c = 2166136261, 5381
@@ -554,7 +554,7 @@ local function learner(o)
   local ENUM, MODES = { [15] = 0, [4] = 1, [12] = 2, [5] = 3 }, { [0] = 15, 4, 12, 5 }
   local BEH = { none = 0, toggle = 1, trigger = 2, [0] = "none", "toggle", "trigger" }
   local function vst(cmd, a, b, c, e)
-    if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if cmd == 0 then return 1, 8, 0, 0, 0 end
     if cmd == 30 then
       d.asked = (d.asked or 0) + 1
       if d.asked < 4 then return -2, 0, 0, 0, 0 end

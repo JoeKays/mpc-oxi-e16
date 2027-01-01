@@ -11,9 +11,20 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-LIBS = {"src/OXIE16.lua": {"S.lib": "tools/live-library/live-library.lua", "S.host": "tools/live-web-server/live-web-server.lua",
+PARTS = ROOT / "build/parts"                            # scripts/get-parts.py fetches them: fixed versions of projects of their own
+LIBS = {"src/OXIE16.lua": {"S.lib": "mpc-live-library/live-library.lua", "S.host": "mpc-live-web-server/live-web-server.lua",
                            "S.newtrack": "shared/newtrack.lua", "S.levels": "shared/levels.lua", "S.map": "src/mapping.lua", "S.qjson": "modular_track_name_matching/qjson.lua",
                            "S.qm": "modular_track_name_matching/qmatch.lua"}}
+
+
+def where(src):
+    if not src.startswith("mpc-live-"):
+        return ROOT / src
+    repo, name = src.split("/", 1)
+    path = PARTS / repo[4:] / "source" / name
+    if not path.is_file():
+        sys.exit("embed-libs: %s is not there, run python scripts/get-parts.py first" % path.relative_to(ROOT))
+    return path
 
 
 def read(path):
@@ -27,7 +38,7 @@ def main():
         text, crlf = read(target)
         new = text
         for name, src in libs.items():
-            body = read(ROOT / src)[0]
+            body = read(where(src))[0]
             body = body[body.index("\nreturn (function()") + len("\nreturn "):].rstrip("\n")
             pattern = re.compile(r"(-- BEGIN %s[^\n]*\n).*?(-- END %s\n)" % (re.escape(src), re.escape(src)), re.S)
             new, n = pattern.subn(lambda m: "%s%s = %s\n%s" % (m.group(1), name, body, m.group(2)), new)

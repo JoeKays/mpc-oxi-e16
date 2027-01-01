@@ -1,1 +1,0 @@
-{ global: live_library_call; live_library_file; local: *; };

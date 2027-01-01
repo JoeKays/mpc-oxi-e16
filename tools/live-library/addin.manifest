@@ -1,5 +1,0 @@
-ADDIN_ID=live-library
-ADDIN_NAME="Live Library"
-ADDIN_VERSION=0.1.0
-ADDIN_SO=live-library.so
-ADDIN_FILES="LICENSE"

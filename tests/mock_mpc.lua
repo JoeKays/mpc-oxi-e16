@@ -438,7 +438,7 @@ end
 function M.lib(o)
   local copy, sig
   local function call(cmd, ...)
-    if cmd == 0 then return 1, 3, 0, 0, 0 end
+    if cmd == 0 then return 1, 8, 0, 0, 0 end
     if o.call then return o.call(cmd, ...) end
     return 0, 2, 0, 0, 0
   end

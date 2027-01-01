@@ -94,8 +94,8 @@ Pitfalls we hit in the field:
 
 `OXIE16Setup` does all of this. By hand, from the release zip's `add-ins/` folder:
 
-1. **`live-library` and `live-web-server`** (`scripts/pack-addin.sh`): the library `live-library.so`
-   (`tools/live-library`), and the web server. Run `sh install.sh -y` in
+1. **`live-library` and `live-web-server`**: the library `live-library.so` and the web server. They are
+   projects of their own; `scripts/get-parts.py` names the versions that go into the zip. Run `sh install.sh -y` in
    both folders. Without the library there are no mapped pages, no mode sync and no
    web page; the built-in pages work.
 2. **Reboot persistence:** install the community `addin-restore` patch

@@ -70,7 +70,7 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   holding does nothing, `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
 - **Your own pages** - the editor at `http://<address of the MPC>:8616` changes what
-  every encoder does, see [`EDITOR.md`](EDITOR.md).
+  every encoder does, see [the guide of the editor](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md).
 - **Default mapping** - without a `mapping.json` the pages above are in use, and a
   page your mapping leaves out stays the one above. `templates/default.json` holds
   exactly these pages, to start your own from (editor: Mapping tab, `Load
@@ -231,8 +231,8 @@ What each cell group meters:
   path), 3/4, 5/6 and 7/8, metered after the output-strip mutes by
   the metering add-in (`live-output-recorder.so`, an LD_PRELOAD tap on the MPC's
   ALSA playback device — the MPC's Lua API cannot see the audio
-  stream itself), shipped prebuilt in the release zip's `output-recorder/`
-  folder (see the README and the zip's `output-recorder/README.md` for the
+  stream itself), shipped prebuilt in the release zip's `add-ins/output-recorder/`
+  folder (see the README and the zip's `add-ins/output-recorder/INSTALL.md` for the
   two-command install). Without it these cells keep their value arcs
   and the journal logs one `loadlib FAILED` hint.
 
@@ -247,7 +247,7 @@ output-strip mutes):
 ### The Live Output Recorder
 
 The same add-in records the outputs, one FLAC file for every stereo pair that plays, also while the MPC is stopped. Hold Shift and press Rec to Arrange on the MPC to start and to stop, its
-light blinks meanwhile, bright while Rec to Arrange is on, dimmed while it is off. The E16 and the Live Web Mixer show that recording too and can stop it. More: `output-recorder/README.md`.
+light blinks meanwhile, bright while Rec to Arrange is on, dimmed while it is off. The E16 and the Live Web Mixer show that recording too and can stop it. More: [Live Output Recorder](https://github.com/JoeKays/mpc-live-output-recorder).
 
 ### The Live Track Recorder
 
@@ -259,7 +259,7 @@ Its page has two switches. **Arm Track** (on for new inserts): switched off, the
 browser mixer has buttons for both.
 
 The Live Track Recorder is a small VST2 insert plugin, called `Track Rec` on the MPC,
-shipped prebuilt in the release zip's `track-recorder/` folder (its
+shipped prebuilt in the release zip's `add-ins/track-recorder/` folder (its
 README covers the two install ways). The plugin is a pass-through:
 no sound of its own. It writes files only while it records. It sits pre-fader and
 pre-mute, so the display folds the insert peak with the track's
@@ -305,7 +305,7 @@ journal logs one `track meter: registry unavailable` hint.
 | Ring red, whole circle, briefly | Overload flash | Lower the track level |
 | Ring lags 1–2 detents during fast turns | Position reads lag behind | Cosmetic; it snaps on settle |
 | A ring theme colour is pure red | That group was assigned the red palette slot | By design; red is also the flash colour |
-| The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `output-recorder/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
+| The last four VOL B cells (output pairs) show value arcs, no meter bars | The metering add-in is not installed (journal: `loadlib FAILED`) | Optional: install the zip's `add-ins/output-recorder/` folder, see README Step 5; verify with `journalctl -u acvs \| grep -i meter` → `meter: getPairs loaded` and the 2.5 s `VU main=…` status line |
 | VOL A cells and the first 12 VOL B cells show value arcs, no meter bars | The library is missing or has another version (log: `no meters of the MPC`) | Run OXI E16 Setup again, or `sh install.sh -y` in the zip's `mode-sync/live-library/` folder |
 | The web page works, the E16 shows NO MPC | The MPC did not find the E16 again after it was unplugged | Wait ten seconds. If it stays, restart the MPC with the E16 connected |
 | The web page does not open, the E16 works | The page is closed for the network, because the question on the MPC was not answered with OK twice (`bind=127.0.0.1` in `/data/mpc-addins/live-web-server/live-web-server.conf`, [how to change it](EDITOR.md#who-can-open-the-page)), or the web server is missing (journal: `web:`) | [Who can open the page](EDITOR.md#who-can-open-the-page), or run OXI E16 Setup again |

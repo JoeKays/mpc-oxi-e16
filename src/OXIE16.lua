@@ -160,9 +160,9 @@ local dupSig = nil                                   -- the L17 corruption warni
                                                     -- log says "suspected", never "is"
 
 -- the libraries, copied in by tools/embed-libs.py: edit the source files, not this
--- BEGIN tools/live-library/live-library.lua (do not edit here: tools/embed-libs.py)
+-- BEGIN mpc-live-library/live-library.lua (do not edit here: tools/embed-libs.py)
 S.lib = (function()
-  local M = { INTERFACE = 3, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
+  local M = { INTERFACE = 8, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
   local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
@@ -298,6 +298,150 @@ S.lib = (function()
   -- The MPC opens the window of the effect. -> status, and three numbers that say what was found
   function M.openInsert(row, slot, key) return table.unpack(raw(23, row, slot, halves(key)), 1, 4) end
 
+  -- ---------- plugins and their parameters: instruments and insert effects, those of Akai and AIR as well as VSTs
+  -- place 0 = the instrument of a plugin track, 1-4 = insert effect -> { name, count, id, ... } for the functions below; nil, status (-2 = there is none).
+  -- Parameters are numbers from 0, their values 0 to 1. Status -3 = there is another plugin now (ask M.plugin again), or no such parameter.
+  function M.plugin(row, key, place)
+    local a, b = halves(key)
+    local r = raw(33, row, place, a, b)
+    if r[1] & 0xFF ~= 1 or r[1] < 0 then return nil, r[1] end
+    local p = { row = row, key = key, place = place, name = text(r), count = r[1] >> 8 & 0xFFFF, id = r[1] >> 32, page = row | r[1] >> 32 << 32, a = a, b = b }
+    if #p.name > 28 then p.name = M.paramText(p, 0, "plugin") or p.name end
+    return p
+  end
+  function M.paramValues(p, from, to)                      -- -> { [n] = value } for n = from to `to`, or nil, status
+    local out = {}
+    for n = from, math.min(to, p.count - 1), 8 do
+      local r = raw(34, p.page, p.place | n << 8, p.a, p.b)
+      if r[1] ~= 1 then return nil, r[1] end
+      local v = { string.unpack("<ffffffff", string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5])) }
+      for i = 0, math.min(7, to - n, p.count - 1 - n) do out[n + i] = v[i + 1] end
+    end
+    return out
+  end
+  local TEXT = { name = 0, value = 1, unit = 2, plugin = 3 }
+  function M.paramText(p, n, what)                         -- "name", "value" (as the MPC shows it) or "unit" -> text, or nil, status
+    local s = ""
+    for part = 0, 3 do
+      local r = raw(35, p.page, p.place | n << 8 | TEXT[what] << 20 | part << 24, p.a, p.b)
+      if r[1] ~= 1 then return nil, r[1] end
+      local piece = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+      s = s .. piece
+      if #piece < 32 then return s end
+    end
+    return (s:gsub("[\xC0-\xFF][\x80-\xBF]*$", ""))
+  end
+  -- The text the parameter would have with this value, nothing is set -> text, or nil, status (0 = this plugin cannot tell, as VSTs). With
+  -- M.paramInfo that makes the list of a menu: value = i / (steps - 1)
+  function M.paramTextAt(p, n, value)
+    local s, at = "", string.unpack("<I4", string.pack("<f", math.max(0, math.min(1, value)))) << 32
+    for part = 0, 3 do
+      local r = raw(43, p.page, p.place | n << 8 | part << 24 | at, p.a, p.b)
+      if r[1] ~= 1 then return nil, r[1] end
+      local piece = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+      s = s .. piece
+      if #piece < 32 then return s end
+    end
+    return (s:gsub("[\xC0-\xFF][\x80-\xBF]*$", ""))
+  end
+  function M.paramInfo(p, n)                               -- -> { steps, list (a switch or a list, no knob), default }, or nil, status
+    local r = raw(37, p.page, p.place | n << 8, p.a, p.b)
+    if r[1] ~= 1 then return nil, r[1] end
+    return { steps = r[2], list = r[3] == 1, default = (string.unpack("<f", string.pack("<I4", low(r[4])))) }
+  end
+  -- The MPC does it a moment later -> status. touched: M.touchParam said before that a finger is on this knob
+  function M.setParam(p, n, value, touched)
+    return raw(36, p.page, p.place | n << 8 | (touched and 1 << 20 or 0) | string.unpack("<I4", string.pack("<f", math.max(0, math.min(1, value)))) << 32, p.a, p.b)[1]
+  end
+
+  -- A finger on the knob (true) or off it again (false) -> status. The MPC writes automation, when the track is set to Write, only from knobs that
+  -- are touched: touch, M.setParam(p, n, value, true) as often as you like, let go. Never forget the end, also when a page is closed
+  function M.touchParam(p, n, on) return raw(42, p.page, p.place | n << 8 | (on and 1 << 20 or 0), p.a, p.b)[1] end
+
+  -- The presets of a plugin, as in its list on the MPC. They are numbers from 0
+  function M.presets(p)                                    -- -> how many, the one that is chosen; or nil, status
+    local r = raw(44, p.page, p.place, p.a, p.b)
+    if r[1] ~= 1 then return nil, r[1] end
+    return r[2], r[3]
+  end
+  function M.presetName(p, n)                              -- -> text, or nil, status
+    local s = ""
+    for part = 0, 3 do
+      local r = raw(44, p.page, p.place | 1 << 20 | part << 24 | n << 32, p.a, p.b)
+      if r[1] ~= 1 then return nil, r[1] end
+      local piece = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+      s = s .. piece
+      if #piece < 32 then return s end
+    end
+    return (s:gsub("[\xC0-\xFF][\x80-\xBF]*$", ""))
+  end
+  -- Loads it -> status. An instrument takes it a quarter of a second later. What was changed in the plugin is gone, there is no undo for it
+  function M.setPreset(p, n) return raw(45, p.page, p.place | n << 32, p.a, p.b)[1] end
+
+  -- What a plugin only shows: meters, gain reduction, texts, curves. Akai's and AIR's have that, VSTs do not.
+  -- -> { { name, type = "number", "text", "picture" or "curve", low, high, points }, ... } from 0; empty when there is nothing; nil, status. Takes two
+  --    to four calls for each, so ask once. The numbers go from low to high, for a level that is -100 to 0 dB
+  local SHOWN = { [0] = "number", "text", "picture", "curve" }
+  function M.displays(p)
+    local out, count = {}, 1
+    local n = 0
+    while n < count do
+      local s, r = ""
+      for part = 0, 3 do
+        r = raw(38, p.page, p.place | n << 8 | part << 24, p.a, p.b)
+        if r[1] < 1 or r[1] & 0xFF ~= 1 then return nil, r[1] end
+        local piece = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+        s = s .. piece
+        if #piece < 32 then break end
+      end
+      count = r[1] >> 8 & 0xFFFF
+      if count == 0 then return out end
+      local d = raw(40, p.page, p.place | n << 8, p.a, p.b)
+      if d[1] ~= 1 then return nil, d[1] end
+      local low, high = string.unpack("<ff", string.pack("<i8", d[2]))
+      out[n] = { name = s, type = SHOWN[r[1] >> 24 & 0xFF] or "?", low = low, high = high, points = d[3] }
+      n = n + 1
+    end
+    return out
+  end
+  function M.displayValues(p, count)                       -- the numbers of the first `count` -> { [n] = number }, or nil, status
+    local out = {}
+    for n = 0, count - 1, 8 do
+      local r = raw(39, p.page, p.place | n << 8, p.a, p.b)
+      if r[1] ~= 1 then return nil, r[1] end
+      local v = { string.unpack("<ffffffff", string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5])) }
+      for i = 0, math.min(7, count - 1 - n) do out[n + i] = v[i + 1] end
+    end
+    return out
+  end
+  function M.displayText(p, n)                             -- what a display of the type "text" says now -> text, or nil, status
+    local s = ""
+    for part = 0, 3 do
+      local r = raw(38, p.page, p.place | n << 8 | 1 << 20 | part << 24, p.a, p.b)
+      if r[1] < 1 or r[1] & 0xFF ~= 1 then return nil, r[1] end
+      local piece = string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5]):match("^%Z*")
+      s = s .. piece
+      if #piece < 32 then return s end
+    end
+    return (s:gsub("[\xC0-\xFF][\x80-\xBF]*$", ""))
+  end
+  function M.displayCurve(p, n, points, want)              -- -> { [1] = ... } about `want` of its points, evenly; or nil, status
+    local out, step, have, v = {}, math.max(1, (points - 1) / math.max(1, want - 1)), -1, nil
+    local at = 0.0
+    while math.floor(at + 0.5) < points do
+      local i = math.floor(at + 0.5)
+      if i >> 3 ~= have then
+        have = i >> 3
+        local r = raw(41, p.page, p.place | n << 8 | have << 35, p.a, p.b)
+        if r[1] ~= 1 then return nil, r[1] end
+        v = { string.unpack("<ffffffff", string.pack("<i8i8i8i8", r[2], r[3], r[4], r[5])) }
+      end
+      out[#out + 1] = v[(i & 7) + 1]
+      at = at + step
+    end
+    return out
+  end
+
   -- ---------- settings
   -- -> { fixed, launch, to, arm, tap, arrange, bars, metronome, quantise }, or nil, reason (1-3, see live-library.h; 0 = no library), engines found.
   --    quantise: 1 off, 2-5 8 4 2 1 bars, 7-9 1/4 1/8 1/16; 0 or less = not known, and why
@@ -314,7 +458,7 @@ S.lib = (function()
 
   -- ---------- clip matrix: column = track (0 = the first), row 0 = the arrangement
   -- w columns from x and h rows from y -> clip states [column << 8 | row], row states [row], positions [column] (0-250 of the clip's
-  -- length, 255 = nothing plays); nil = not in this MPC OS. The states are the numbers of the MPC, docs/PROTOCOL.md has the list.
+  -- length, 255 = nothing plays); nil = not in this MPC OS. The states are the numbers of the MPC, docs/PROTOCOL.md of mpc-oxi-e16 has the list.
   function M.states(x, y, w, h)
     if not fn then return nil end
     local st, row, pos = {}, {}, {}
@@ -406,8 +550,8 @@ S.lib = (function()
   function M.removeTarget(q, n, param) return raw(32, 5, q, n - 1, param or EMPTY)[1] end -- the n-th of M.qlinks, -3 = it is another one now
   return M
 end)()
--- END tools/live-library/live-library.lua
--- BEGIN tools/live-web-server/live-web-server.lua (do not edit here: tools/embed-libs.py)
+-- END mpc-live-library/live-library.lua
+-- BEGIN mpc-live-web-server/live-web-server.lua (do not edit here: tools/embed-libs.py)
 S.host = (function()
   return function(lib, id)
     local W = { PROGRAMS = { "/data/mpc-addins/live-web-server/live-web-server" }, DIR = "/dev/shm/live-web-server/" .. id }
@@ -512,7 +656,7 @@ S.host = (function()
     return W
   end
 end)()
--- END tools/live-web-server/live-web-server.lua
+-- END mpc-live-web-server/live-web-server.lua
 -- BEGIN shared/newtrack.lua
 S.newtrack = (function()
   return function(env)
@@ -1276,7 +1420,7 @@ local function log(s) if print then pcall(print, "[" .. NAME .. "] " .. s) end e
 
 -- v1.5.0 MODE SYNC: switching the E16 page also switches the MPC's Q-Link
 -- mode. The Lua API can neither read nor switch the mode. S.link asks the MPC
--- itself through the library (tools/live-library). Without the library, or on
+-- itself through the library (mpc-live-library). Without the library, or on
 -- an MPC OS it does not know, we log once and the mode stays manual -- the
 -- mixer never breaks.
 -- Mode numbers: 4 Project 1, 5 Track, 12 Project 2, 15 Screen.
@@ -3826,7 +3970,7 @@ do
 end
 
 -- ---------------------------------------------------------------- LIVE VIEW
--- The picture of the E16 for the web editor, a small JSON text for the web server (tools/live-web-server, a program of its own; without it
+-- The picture of the E16 for the web editor, a small JSON text for the web server (mpc-live-web-server, a program of its own; without it
 -- all the rest works the same), only while somebody looks. Everything here comes from what this
 -- script knows anyway, plus the 16 Q-Link names and texts, two per tick. W.hands is the way back: what somebody turns
 -- or presses in the live view goes through the same doors as the E16's own messages, then the E16 is told.
@@ -3991,7 +4135,7 @@ do
     local x = math.tointeger(tonumber(s))
     return x and x >= a and x <= b and x or nil
   end
-  -- What the page sends (editor/web/live.js): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
+  -- What the page sends (web/live.js of mpc-live-web-e16): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
   -- "!g <page>"
   function W.hand()
     if S.learn.k then tw = {} return end                   -- a touch from here would confuse LEARN

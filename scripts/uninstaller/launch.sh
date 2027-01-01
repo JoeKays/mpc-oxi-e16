@@ -2,9 +2,10 @@
 # OXI E16 for MPC: removes everything OXIE16Setup or the Open MPC catalog installed, any version (MPC 3.11 "Launchers").
 # Started from the mode menu like the setup; MPC runs it with /bin/sh (BusyBox ash). Works from a shell too: sh launch.sh
 #   1. the add-ins                -> /data/mpc-addins/, with the names of all versions, also out of LD_PRELOAD
-#   2. the controller scripts     -> MPC Documents/Devices/OXIE16/ and WebMixer/
+#   2. the controller script      -> MPC Documents/Devices/OXIE16/
 #   3. the recorder plugin        -> VST2 Plugins/, all its names, also on USB drives and SD cards that are plugged in
 #   4. one `systemctl restart acvs` at the very end
+# The Live Web Mixer is a project of its own: if it is installed, it stays, and so do the Live Library and the Live Web Server, which it needs.
 # Stays: mapping, Q-Link layouts, track templates and recordings (yours), MPC Sidekick, Addin Restore and all other add-ins.
 # e16mixer.lua on the E16 cannot be removed from here.
 # Everything is logged next to this script (uninstall.log). POSIX sh only, LF line endings.
@@ -29,8 +30,11 @@ log "=== OXI E16 uninstaller started (pid $$, src $SRC) ==="
 KEPT=""
 
 # ---- 1. add-ins. Each has its own uninstall.sh; one that was copied by hand has none, or it can fail: the folder goes either way,
-# and the list of libraries is cleaned below. Those that put a script back at the start of MPC come first.
-for id in oxi-e16 webmixer e16layout live-web-server live-output-recorder live-library oxie16 oxie16-meter; do
+# and the list of libraries is cleaned below. The one that puts the script back at the start of MPC comes first.
+IDS="oxi-e16 e16layout live-output-recorder oxie16 oxie16-meter"; MIXER=1
+if [ ! -f "$ADDINS/webmixer/live-web-mixer.so" ]; then MIXER=0; IDS="$IDS webmixer live-web-server live-library"; fi      # without the library it is only an old page
+[ $MIXER = 0 ] || log "note: the Live Web Mixer is installed. It stays, with the Live Library and the Live Web Server"
+for id in $IDS; do
     d="$ADDINS/$id"
     [ -d "$d" ] || continue
     if [ -f "$d/uninstall.sh" ]; then
@@ -46,8 +50,9 @@ done
     die() { echo "error: $*"; exit 1; }
     . ./addin-lib.sh
     DIR="$ADDINS/live-library"; SVC=$(mpc_service); resolve_dropin_root "$SVC"; check_lib "$SVC"
-    for so in oxi-e16/oxi-e16.so webmixer/live-web-mixer.so e16layout/live-web-e16.so live-web-server/live-web-server.so live-library/live-library.so \
-              live-output-recorder/live-output-recorder.so oxie16/oxie16bridge.so oxie16/mpclib.so oxie16-meter/meter.so; do
+    GONE="oxi-e16/oxi-e16.so e16layout/live-web-e16.so live-output-recorder/live-output-recorder.so oxie16/oxie16bridge.so oxie16/mpclib.so oxie16-meter/meter.so"
+    [ $MIXER = 1 ] || GONE="$GONE webmixer/live-web-mixer.so live-web-server/live-web-server.so live-library/live-library.so"
+    for so in $GONE; do
         preload_remove "$SVC" "$ADDINS/$so"
     done
     svc daemon-reload
@@ -66,7 +71,7 @@ script() {   # folder name-of-the-script...
 for r in /nvme /storage /data/UserData /sdcard; do
     dev="$ROOT$r/MPC Documents/Devices"
     script "$dev/OXIE16" OXIE16
-    script "$dev/WebMixer" WebMixer
+    [ $MIXER = 1 ] || script "$dev/WebMixer" WebMixer
     script "$dev/OXIE16Web" OXIE16Web        # test versions between v1.9.3 and v2.0.0
 done
 
@@ -86,6 +91,7 @@ sync
 # The result is written before the restart: this script is a child of MPC and may end with it.
 if [ "$FAILED" = 0 ]; then log "=== DONE, restarting MPC ==="; echo "UNINSTALL OK $(date)" > "$SRC/STATUS.txt"
 else log "=== FINISHED WITH FAILURES (see FAIL lines above), restarting MPC ==="; echo "UNINSTALL FAILED $(date) -- see uninstall.log" > "$SRC/STATUS.txt"; fi
+[ $MIXER = 0 ] || echo "The Live Web Mixer stays, with the Live Library and the Live Web Server." >> "$SRC/STATUS.txt"
 [ -z "$KEPT" ] || echo "Your own files are still in:$KEPT" >> "$SRC/STATUS.txt"
 rm -f "$LOCK"
 sync

@@ -30,6 +30,6 @@ salt*
 # Privacy gate pattern list (local only, never committed)
 privacy-patterns
 
-# Compiled libraries: built from the committed sources (tools/live-library);
+# Compiled libraries: built from the committed sources;
 # they reach users only through the release zip
 *.so

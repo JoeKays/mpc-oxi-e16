@@ -187,18 +187,32 @@ nothing_left() {   # no file of ours, and nothing of ours in the list of MPC
 }
 
 echo "-- uninstall: this version"
-setup gone; mixer; run; V="$D/nvme/MPC Documents/Devices"; uninstall
+setup gone; run; V="$D/nvme/MPC Documents/Devices"; uninstall
 check "gone: ok" removed
 check "gone: nothing is left" nothing_left
-check "gone: the empty folders too" test ! -e "$V/OXIE16" -a ! -e "$V/WebMixer"
+check "gone: the empty folder too" test ! -e "$V/OXIE16"
 check "gone: Addin Restore stays" test -f "$V/Addin Restore/addin_restore.lua"
 check "gone: exactly one MPC restart" restarted_once
 uninstall; check "gone: a second time does no harm" removed
 
+echo "-- uninstall: with the Live Web Mixer"
+setup gone_mixer; mixer; run; V="$D/nvme/MPC Documents/Devices"
+all() { for x in webmixer live-library live-web-server; do sums "$A/$x"; done; sums "$V/WebMixer"; }
+before=$(all); uninstall
+check "gone_mixer: ok" removed
+check "gone_mixer: mixer, library and server are unchanged" test "$before" = "$(all)"
+for x in webmixer/live-web-mixer.so live-library/live-library.so live-web-server/live-web-server.so; do check "gone_mixer: $x registered" preloads "$x"; done
+check "gone_mixer: all else is gone" test "$(ls "$A" | tr '\n' ' ')" = "live-library live-web-server webmixer "
+check "gone_mixer: also from the list" sh -c "! grep -rhs LD_PRELOAD= '$D/etc' '$D/run' | grep -q -E 'oxi|e16layout|live-output'"
+check "gone_mixer: script and plugin of the E16 too" test ! -e "$V/OXIE16" -a ! -e "$D/nvme/VST2 Plugins/JoeKays - VST - Track Rec"
+check "gone_mixer: it says so" grep -q "Live Web Mixer stays" "$U/STATUS.txt"
+( cd "$A/webmixer" && ADDIN_INSTALL_TEST=1 SYSTEMD_ROOT="$D" ADDIN_MOUNTS=/dev/null MOCKBA_ROOTS="$W/none" MOCKBA_PRELOAD_FILE="$W/none/x" PATH="$T/bin:$PATH" sh uninstall.sh -y -n -t "$A/webmixer" >/dev/null 2>&1 )
+uninstall; check "gone_mixer: without the mixer the rest goes too" nothing_left
+
 echo "-- uninstall: up to v1.9.3, with files of the user, somebody else's add-in and a plugin on a drive"
 setup gone_old; V="$D/nvme/MPC Documents/Devices"; old_addin oxie16bridge.so mpclib.so ""
 F=$(grep -rls LD_PRELOAD= "$D/etc" "$D/run" | head -n 1); sed -i 's#\(LD_PRELOAD=.*\)$#\1:/data/mpc-addins/other/other.so#' "$F"
-mkdir -p "$A/other" "$A/oxie16-meter" "$V/OXIE16" "$V/Mine" "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST" "$D/nvme/VST2 Plugins/Other" "$D/media/my stick/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST"
+mkdir -p "$A/webmixer"; echo page > "$A/webmixer/web.conf"; mkdir -p "$A/other" "$A/oxie16-meter" "$V/OXIE16" "$V/Mine" "$D/nvme/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST" "$D/nvme/VST2 Plugins/Other" "$D/media/my stick/VST2 Plugins/JoeKays - VST - OXIE16 Meter/VST"
 echo x > "$A/other/other.so"; echo x > "$A/oxie16-meter/meter.so"          # copied by hand, without an uninstaller
 echo x > "$V/OXIE16/OXIE16.lua"; echo x > "$V/OXIE16/OXIE16.ini"; echo mine > "$V/OXIE16/mapping.json"; echo x > "$V/Mine/a.lua"; uninstall
 check "gone_old: ok" removed

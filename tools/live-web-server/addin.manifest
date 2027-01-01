@@ -1,8 +1,0 @@
-ADDIN_ID=live-web-server
-ADDIN_NAME="Live Web Server"
-ADDIN_VERSION=0.2.0
-ADDIN_SO=live-web-server.so
-ADDIN_CONF=live-web-server.conf
-ADDIN_FILES="live-web-server LICENSE"
-ADDIN_NETWORK=1
-ADDIN_DONE="Pages: port 8616. The MPC asks on its screen whether your network may open them (no password)."

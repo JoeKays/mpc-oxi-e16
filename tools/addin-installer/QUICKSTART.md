@@ -3,9 +3,13 @@
 `OXIE16Setup` installs all of this by itself. This folder is for those who want to do it by hand.
 
 - `live-library`: names and meters, mapped pages, Q-Link mode sync and quick learn need it. The built-in pages work without it
-- `live-web-server`: only for the page of the layout editor, which is in the folder `web/` of the zip
+- `live-web-server` and `e16layout`: the layout editor in the browser. Without the MPC: open `e16layout/index.html` on a computer
+- `output-recorder`: records the outputs, and gives the E16 their meters
+- `track-recorder`: the insert Track Rec, records tracks and gives the E16 their meters
 
-You need an MPC with 64-bit software (Gen2). Save your project first, the last line restarts MPC.
+They are projects of their own, here as in their releases, with an `INSTALL.md` in each.
+
+You need an MPC with 64-bit software (Gen2). Save your project first, the last line restarts MPC. The example installs the library and the web server.
 
 ## From a computer, over SSH
 

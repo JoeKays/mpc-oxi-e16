@@ -1,11 +1,11 @@
-// test_web_core.js -- editor/web/core.js. Run from the repo root:
+// test_web_core.js -- core.js of the layout editor (mpc-live-web-e16, in the version of scripts/get-parts.py). Run from the repo root:
 //   node tests/test_web_core.js [--write] [--lua <lua binary>]
 // --write renews tests/mapping_vectors.json (then run tests/test_mapping.lua); --lua compares rings and
 // value texts with the real scene script/e16mixer.lua.
 'use strict';
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 process.chdir(path.join(__dirname, '..'));
-const C = require('../editor/web/core.js');
+const C = require('../build/parts/e16layout/package/core.js');
 let pass = 0, bad = 0;
 const sorted = (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 const eq = (a, b, what) => { const x = JSON.stringify(a, sorted), y = JSON.stringify(b, sorted); if (x === y) pass++; else { bad++; console.log(`FAIL ${what}: got ${x.slice(0, 300)}, want ${y.slice(0, 300)}`); } };

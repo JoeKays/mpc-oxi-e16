@@ -1,6 +1,6 @@
 -- mapping.lua: the device side of the modular E16 mapping (docs: modular_track_name_matching/mapping.schema.md).
 -- Pure Lua 5.3+, no dependencies, no globals, one closure: pasting it into OXIE16.lua costs no top-level local.
--- tools/embed-libs.py copies it into OXIE16.lua (S.map). editor/web/core.js holds the same rules; tests/test_mapping.lua checks both against
+-- tools/embed-libs.py copies it into OXIE16.lua (S.map). web/core.js of mpc-live-web-e16 holds the same rules; tests/test_mapping.lua checks both against
 -- tests/mapping_vectors.json.
 --   M.resolve(map, page, slot)       -> flat slot: param, display, press, hold, valueLed, meter, label, color, sendGroup, fallback
 --   M.slots(map, page)               -> { [0..15] = resolved slot }

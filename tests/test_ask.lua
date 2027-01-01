@@ -10,7 +10,7 @@ local function setup(first)
     CloseCurrentPopup = function() w.closed = (w.closed or 0) + 1; w.pop = "No Popup" end } } }
   local lib = { exists = function() return not w.none end, start = function(_, a) w.calls[#w.calls + 1] = a or "start"; return w.code[a] or 0 end,
     read = function(p) H.eq(p, "/dev/shm/live-web-server/address"); return w.ip end }
-  local web = dofile("tools/live-web-server/live-web-server.lua")(lib, "x")
+  local web = dofile("build/parts/live-web-server/source/live-web-server.lua")(lib, "x")
   function w.run(n) for _ = 1, n do web.step() end end
   function w.did() return table.concat(w.calls, " ") end
   web.ask(function(s) w.logs[#w.logs + 1] = s end)

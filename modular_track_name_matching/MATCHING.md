@@ -1,7 +1,7 @@
 # Name-based Q-Link matching and the modular layout files
 
 Status: in use. `qmatch.lua` and `qjson.lua` are embedded into `OXIE16.lua` by `tools/embed-libs.py`; the "Q-Links" view
-of the web editor (`editor/web/qlinks.js`, the same rules) writes the file. `tests/test_qlinks.js` compares the two.
+of the web editor (`web/qlinks.js` of mpc-live-web-e16, the same rules) writes the file. `tests/test_qlinks.js` compares the two.
 
 What differs from the first draft below:
 

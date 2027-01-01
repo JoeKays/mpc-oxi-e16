@@ -940,7 +940,7 @@ our own script (the firmware listens on the fifo, but our MPC-side
 script has no file write access and no injector), the command rides
 on jhirn's mpc-sidekick add-in (MIT): its add-in runs INSIDE the MPC
 app with panel access, and its bridge.c exposes a Lua-loadable
-append function. Our `tools/live-library` is a fork of that
+append function. Our Live Library is a fork of that
 bridge, narrowed to appending one command line to
 `/dev/shm/mpc-sidekick/panel-cmd` (format `<seq> qlink mode <n>`,
 newest last, the add-in remembers the highest seq served, max 32

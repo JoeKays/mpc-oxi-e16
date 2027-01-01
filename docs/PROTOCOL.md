@@ -73,7 +73,7 @@ echo window (`qresend`/`resendQState` on the MPC).
 
 A mapping file (`/nvme/MPC Documents/Devices/OXIE16/mapping.json`, written by the web editor) gives every
 encoder of a page its own channel, parameter, label and actions. The MPC looks at the file every 2 s through
-the library (`read` in `tools/live-library/live-library.lua`) and applies a change by itself; a broken file leaves the last good mapping
+the library (`read` in `live-library.lua` of the [Live Library](https://github.com/JoeKays/mpc-live-library)) and applies a change by itself; a broken file leaves the last good mapping
 in place. **Without a file none of the messages below is ever sent.** Pages the file does not name keep their
 built-in function.
 
@@ -103,8 +103,8 @@ change the Q-Links stay hidden until their names have changed, or for 0.8 s at m
 ## Live view
 
 `S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
-web server is the [Live Web Server](../tools/live-web-server/README.md), a process of its own that starts with the MPC, else the script starts it 3 s after itself, if the layout
-editor (`editor/web/`, on the MPC `/data/mpc-addins/e16layout/`) is installed. The server knows nothing about the E16: `web.conf` of the editor names the
+web server is the [Live Web Server](https://github.com/JoeKays/mpc-live-web-server), a process of its own that starts with the MPC, else the script starts it 3 s after itself, if the layout
+editor ([Live Web E16](https://github.com/JoeKays/mpc-live-web-e16), on the MPC `/data/mpc-addins/e16layout/`) is installed. The server knows nothing about the E16: `web.conf` of the editor names the
 files, everything else goes through `/e16layout/api/events` and `/e16layout/api/do`. Without editor or server the script only leaves out this picture. It also makes none while nobody looks. At most ten pictures a second, at least one.
 
 **Without an E16** there is no such picture: the MPC loads a controller script when the port in its `.ini` appears, at the start or later.
@@ -209,7 +209,7 @@ itself: the launcher always boots on g_page 1, which is a LIVE page now
 The Lua API can neither read nor switch the Q-Link mode (verified: the
 API dump has no mode property, and QEMU panel probing found the notes
 below). `S.link` in `OXIE16.lua` therefore asks the MPC itself through the
-library (`tools/live-library`).
+library ([Live Library](https://github.com/JoeKays/mpc-live-library)).
 Back from the MPC, a new mode sends the E16 to its page with CC 30 on
 channel 0, the same as the action `gotoPage`.
 

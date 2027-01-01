@@ -26,7 +26,7 @@ the MPC service (or press this tile again).
 ## The web pages
 
 After the install the MPC serves the layout editor at `http://<address of the MPC>:8616`, for browsers in the
-same network. There is no password. See `docs/EDITOR.md` in the release zip.
+same network. There is no password. [Guide](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md)
 
 The [Live Web Mixer](https://github.com/JoeKays/mpc-live-web-mixer) is a project of its own and not in here. One that is
 on the MPC already stays as it is.
@@ -41,9 +41,8 @@ read-only root filesystem does not allow persistent systemd drop-ins.
 
 ## Build the package
 
-    python scripts/build-track-recorder.py      # build the VST plugin
-    python tools/live-library/build.py             # the library
-    sh tools/live-web-server/build.sh arm64           # the web server (WSL, docker)
+    python3 scripts/get-parts.py             # the parts from their own releases, in fixed versions
+    sh addin/build.sh arm64                  # the add-in of the E16 script (docker)
     python tools/sign_script.py MPC-from-image build/trackmap/OXIE16.lua build/trackmap/OXIE16.ini
     bash scripts/pack-launcher.sh            # assemble release/launcher/pkg/
 

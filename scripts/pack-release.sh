@@ -11,18 +11,11 @@
 #                             the maintainer's machine: build/ never enters
 #                             the repo and CI has no salt to sign with)
 #   e16mixer.lua              the E16 script, ready to install as-is
-#   add-ins/                  library and web server for an installation by hand
-#                             + a README quickstart
-#   output-recorder/          the optional Live Output Recorder
-#                             (v1.4.0): live-output-recorder.so + installer pair + a README
-#                             quickstart
-#   track-recorder/             the optional prebuilt Live Track Recorder VST2 insert
-#                             (v1.5.0): per-track/submix/return VU + a README
-#                             quickstart
+#   add-ins/                  the parts that are projects of their own, for an installation by hand: library, web server,
+#                             layout editor and both recorders, unchanged from their releases, with an INSTALL.md in each
 #   OXIE16Setup/              the one-tap MPC 3.11 Launcher installer (v1.6.0,
 #                             assembled by scripts/pack-launcher.sh)
 #   OXIE16Uninstall/          the same way to remove everything, any version
-#   editor/                   the mapping editor to open on a computer (v1.7.0)
 #   templates/                default.json, the mapping in use without a file
 #   SHA256SUMS.txt            checksums over every packed file but itself
 #   docs/                     README, LICENSE, CHANGELOG, docs/*.md,
@@ -63,35 +56,11 @@ cp docs/*.md "$rel/docs/"
 # the default mapping, as a starting point for the editor
 mkdir -p "$rel/templates"
 cp templates/default.json "$rel/templates/"
-# the editor for a computer without an MPC (the MPC serves the same files itself)
-mkdir -p "$rel/editor"
-cp editor/web/* "$rel/editor/"
-# optional VU metering add-in (v1.4.0): prebuilt live-output-recorder.so (local build
-# artifact, gitignored like build/), so a user needs no docker. Same guard
-# pattern as the signed pair: a tree without the .so packs the zip
-# without this folder, the maintainer's clobber upload completes it
-if [ -f output-recorder/build-aarch64/live-output-recorder.so ]; then
-  mkdir -p "$rel/output-recorder"
-  cp output-recorder/build-aarch64/live-output-recorder.so output-recorder/addin.manifest \
-     output-recorder/mpc-plugin.json output-recorder/install.sh \
-     output-recorder/uninstall.sh output-recorder/addin-lib.sh "$rel/output-recorder/"
-  cp output-recorder/QUICKSTART.md "$rel/output-recorder/README.md"
-else
-  echo "pack-release: no live-output-recorder.so in output-recorder/build-aarch64 — packing without the metering folder (optional)" >&2
-fi
-# optional per-track VU meter INSERT (v1.5.0): the prebuilt Live Track Recorder
-# VST2 plugin. A local build artifact under track-recorder/build
-# (gitignored like build/), so a user needs no SDK and no docker. Same
-# guard pattern as the folders above: a tree without the built plugin
-# packs the zip without this folder, the maintainer's clobber upload
-# completes it
-if [ -f "track-recorder/build/JoeKays - VST - Track Rec/VST/live-track-recorder-arm64.so" ]; then
-  mkdir -p "$rel/track-recorder"
-  cp -r "track-recorder/build/JoeKays - VST - Track Rec" "$rel/track-recorder/"
-  cp track-recorder/QUICKSTART.md "$rel/track-recorder/README.md"
-else
-  echo "pack-release: no built Live Track Recorder in track-recorder/build — packing without the track-recorder folder (optional)" >&2
-fi
+# the parts that are projects of their own, as their releases have them
+python3 scripts/get-parts.py
+mkdir -p "$rel/add-ins"
+for p in build/parts/*/; do cp -r "${p}package" "$rel/add-ins/$(basename "$p")"; done
+cp tools/addin-installer/QUICKSTART.md "$rel/add-ins/README.md"
 # the one-tap MPC 3.11 Launcher installer (v1.6.0): always re-assembled from
 # the same artifacts as the folders above, so it can never ship a stale pair.
 # CI has no signed pair and packs without it; on the maintainer's machine a
@@ -99,10 +68,6 @@ fi
 if [ -f build/trackmap/OXIE16.lua ] && [ -f build/trackmap/OXIE16.ini ]; then
   bash scripts/pack-launcher.sh
   cp -r release/launcher "$rel/OXIE16Setup"
-  # the same add-ins for an installation by hand
-  mkdir -p "$rel/add-ins"; cp -r release/launcher/pkg/live-library release/launcher/pkg/live-web-server "$rel/add-ins/"
-  cp tools/addin-installer/QUICKSTART.md "$rel/add-ins/README.md"
-  mkdir -p "$rel/web"; cp -r release/launcher/pkg/e16layout "$rel/web/"
   cmp "$rel/OXIE16.lua" "$rel/OXIE16Setup/pkg/OXIE16.lua"
 else
   echo "pack-release: no signed pair in build/trackmap — packing without OXIE16Setup (launcher)" >&2
