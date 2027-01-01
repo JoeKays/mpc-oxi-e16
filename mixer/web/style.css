@@ -35,7 +35,7 @@ p{margin:4px 0}
 #mx-go{display:flex;gap:6px;flex:none}
 #mx-go button{width:46px;padding:0;display:grid;place-items:center}
 #mixer #mx-go button.on{background:#2fb457;color:#000}
-#mixer #mx-go .rec{width:78px;font-variant-numeric:tabular-nums}
+#mixer #mx-go .rec{width:78px;padding:0;white-space:nowrap;font-variant-numeric:tabular-nums}
 #mixer #mx-go .rec[hidden]{display:none}
 #mixer #mx-go [data-go="3"],#mixer #mx-go [data-go="4"],#mixer #mx-go .rec{color:#ff5a73}
 #mixer #mx-go [data-go="3"].on,#mixer #mx-go [data-go="4"].on,#mixer #mx-go .rec.on{background:#e5173f;color:#fff}
@@ -140,13 +140,11 @@ p{margin:4px 0}
 .meter{position:absolute;left:18px;right:12px;top:0;bottom:0;display:flex;gap:2px}
 .meter div{position:relative;flex:1;overflow:hidden;background:#0b0c0d}
 .meter.mono div+div{display:none}
-.meter i{position:absolute;left:0;right:0;bottom:0;background:var(--c)}
-.meter .lit{height:100%;transform:scaleY(0);transform-origin:bottom;opacity:.9}
-.meter .top{height:2px;opacity:0}
-.meter .over{position:absolute;top:0;bottom:auto;height:6px;background:#ff2d3f;border-radius:1px;opacity:0;z-index:1;pointer-events:none}
+.meter .over{position:absolute;left:0;right:0;top:0;height:6px;background:#ff2d3f;border-radius:1px;opacity:0;z-index:1;pointer-events:none}
 .meter .over.on{opacity:1}
 .muted .meter{opacity:.3}
-.notes{position:absolute;right:3px;width:6px;top:0;bottom:0;background:repeating-linear-gradient(to top,var(--c) 0 4px,transparent 4px 7px);clip-path:inset(100% 0 0 0);pointer-events:none}
+/* levels, peaks and notes: mixer.js draws them, the bars are as wide as the two of .meter */
+.levels{position:absolute;left:18px;top:0;width:calc(100% - 21px);height:100%;pointer-events:none;will-change:transform}
 .cap{position:absolute;left:15px;right:0;height:22px;margin-bottom:-11px;pointer-events:none}
 .cap::before{content:'';position:absolute;left:0;right:6px;top:10px;height:2px;background:#fff;box-shadow:0 0 0 1px #0008}
 .cap::after{content:'';position:absolute;right:0;top:3px;width:14px;height:16px;background:#fff;border-radius:3px;box-shadow:0 0 0 1px #0008}
@@ -173,11 +171,40 @@ p{margin:4px 0}
 .v-clips #mx-go,.v-both #mx-go{margin-left:auto}
 @media(max-width:1250px){#mx-groups{display:none}#mixer #mx-jump{display:block}#mixer .v-clips #mx-jump{display:none}#mx-go{margin-left:auto}
   #mixer :is(#cl-config,#mx-follow,#mx-exit){width:46px;padding:0;display:grid;place-items:center}#mixer :is(#cl-config,#mx-follow,#mx-exit) svg{display:block}#mixer :is(#cl-config,#mx-follow,#mx-exit) span{display:none}}
-@media(max-width:1250px){#mixer #mx-go .rec{width:62px;padding:0;font-size:12px}}
+@media(max-width:1250px){#mixer #mx-go .rec{width:76px;font-size:12px}}
 @media(max-width:1100px){#mx-go button{width:40px}}
-@media(max-width:1130px){.v-both #mx-top{flex-wrap:wrap}.v-both #mx-exit{margin-left:auto}.v-both #mx-go{order:3;flex:1 0 100%}.v-both #mx-go button{flex:1}}
-@media(max-width:1040px){.v-clips #mx-top{flex-wrap:wrap}.v-clips #mx-exit{margin-left:auto}.v-clips #mx-go{order:3;flex:1 0 100%}.v-clips #mx-go button{flex:1}}
-@media(max-width:1010px){#mx-top{flex-wrap:wrap}#mx-exit{margin-left:auto}#mx-go{order:3;flex:1 0 100%}#mx-go button{flex:1}}
+/* on the screen of the MPC itself: it has real buttons for these */
+#mixer.own #mx-go button:not(.rec){display:none}
+/* fingers only, and little room: no scroll bar, the yellow line lies over the bottom, one wide button instead of [-] list [+], the number of the fader last */
+.own #mx-scroll{scrollbar-width:none}
+.own #mx-scroll::-webkit-scrollbar{display:none}
+.own #mx-note{position:absolute;left:0;right:0;bottom:0;z-index:9}
+#mixer.own .mx-to .steps button{display:none}
+.own .mx-pan{position:relative;padding:1px 3px 0}
+.own .mx-pan .bar{height:16px}
+.own .mx-pan .bar::after{opacity:.35}
+.own .mx-pan span{position:absolute;inset:1px 0 0;line-height:16px;text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000;pointer-events:none}
+.own .mx-vol{order:1;padding:2px 1px 6px;min-height:24px}
+.own.v-mixer .mx-keys{grid-template-rows:30px 30px 32px}
+#mixer.own.v-mixer .mx-keys button{height:30px}
+#mixer.own.v-mixer .mx-keys :is(.mx-stem,.mx-mon){height:32px;font-size:11px;white-space:nowrap;word-spacing:-2px}
+.own.v-mixer .mx-midi:not(.mx-out){height:36px}
+#mixer.own.v-mixer .mx-midi .mx-route{height:34px;font-size:11px}
+.own.v-mixer .mx-to{height:36px;line-height:34px;font-size:11px}
+#mixer.own.v-mixer .mx-in{height:34px}
+#mixer.own.v-mixer .mx-to select{height:34px;line-height:32px;font-size:12px}
+/* WPE WebKit cannot open the list of a select: this window does it */
+#mx-list{width:min(720px,calc(100vw - 24px));max-height:calc(100vh - 24px);box-sizing:border-box;margin:auto;padding:14px;border:1px solid #30343a;border-radius:10px;background:#1b1d20;color:#e8ebee}
+#mx-list::backdrop{background:rgba(0,0,0,.6)}
+#mx-list[open]{display:flex;flex-direction:column}
+#mx-list header{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex:none}
+#mx-list header b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mx-list .all{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;overflow-y:auto;min-height:0}
+#mixer #mx-list button{min-height:44px;padding:0 12px;background:#111315}
+#mixer #mx-list .all button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mixer #mx-list .on{background:#e8ebee;border-color:#e8ebee;color:#17191b}
+/* two lines only when one is too short: mixer.js measures it, bar() */
+#mx-top.two{flex-wrap:wrap}.two #mx-exit{margin-left:auto}.two #mx-go{order:3;flex:1 0 100%}#mixer .two #mx-go button{flex:1}
 @media(max-width:480px){#mx-go{gap:4px}#mixer #mx-go .rec{min-width:0;flex:1.5}}
 @media(max-width:480px){:is(.v-clips,.v-both) :is(#cl-bar,#mx-follow,#mx-add){order:1}#mixer #cl-bpm{width:66px}#mixer #cl-quant{width:70px}#mixer :is(#cl-met,#cl-info,#cl-config,#mx-follow){width:38px}}
 #cl-grid{gap:2px;width:max-content;min-width:100%;align-items:flex-start}

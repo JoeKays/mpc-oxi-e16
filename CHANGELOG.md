@@ -6,6 +6,10 @@
   track templates stay. It is a file of its own, `OXIE16Uninstall.zip`, also on the page of v2.1.1. ([How](https://github.com/JoeKays/mpc-oxi-e16#uninstall))
 - E16: twice as fine turns, 72 steps per revolution instead of 36, on a launcher with `launcher.fineTurns`. One revolution covers the same range as before.
   On an older launcher nothing changes. Needs the new `e16mixer.lua` on the E16.
+- Mixer: the meters need much less computing power in the browser.
+- Mixer: faders, pan and sends keep the finger until it is lifted. A clear swipe across them scrolls.
+- Mixer: messages stay long enough to be read, and the line at the top only breaks into two when its buttons do not fit.
+- Mixer: a layout of its own for a browser that runs on the MPC itself.
 - Mixer: when `Outputs` hears no sound, the message says that the MPC needs the patch Addin Restore for it.
 
 ## v2.1.1

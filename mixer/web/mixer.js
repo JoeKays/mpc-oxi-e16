@@ -32,6 +32,14 @@
     return what === 'pan' ? panText(x) : String(Math.round(x / FULL * 100));
   }
 
+  // Everything a pointer does until it is lifted. setPointerCapture alone is not enough: WPE WebKit (the built-in screen of the MPC) keeps to it
+  // with a mouse, but the moves of a finger go to whatever is under it. So listen on the whole page
+  const ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'];
+  function held(id, move, end) {
+    const m = (ev) => { if (ev.pointerId === id) move(ev); };
+    const e = (ev) => { if (ev.pointerId !== id) return; window.removeEventListener('pointermove', m, true); for (const w of ENDS) window.removeEventListener(w, e, true); end(ev); };
+    window.addEventListener('pointermove', m, true); for (const w of ENDS) window.addEventListener(w, e, true);
+  }
   // ---------------------------------------------------------------- one control: relative, so a touch never makes it jump
   function control(s, what, el, opt) {
     const c = { x: -1, until: 0, el, ptr: null };
@@ -47,28 +55,36 @@
       show(s, what, x);
       Live.mix(OP[what], s.id, x);
     };
-    let from = null, tap = 0;
+    let from = null, tap = 0, left = -1e9;
     el.addEventListener('pointerdown', (ev) => {
       if (ev.button || c.ptr !== null || c.x < 0) return;
       c.ptr = ev.pointerId; el.setPointerCapture(ev.pointerId); el.classList.add('held');
-      from = { p: opt.vertical ? -ev.clientY : ev.clientX, x: c.x, size: opt.size(), moved: false };
+      from = { p: opt.vertical ? -ev.clientY : ev.clientX, x: c.x, size: opt.size(), moved: false, side: false, at: [ev.clientX, ev.clientY] };
+      held(ev.pointerId, drag, end);
     });
-    el.addEventListener('pointermove', (ev) => {
-      if (ev.pointerId !== c.ptr) return;
+    const drag = (ev) => {
       const p = opt.vertical ? -ev.clientY : ev.clientX, d = p - from.p;
+      if (from.side) return;
+      if (!from.moved && ev.pointerType === 'touch') {         // the first bit of the way decides: clearly across = scrolling, else the control keeps the finger
+        const x = Math.abs(ev.clientX - from.at[0]), y = Math.abs(ev.clientY - from.at[1]);
+        if (Math.max(x, y) < 5) return;
+        if (opt.vertical ? x > 2 * y : y > 2 * x) { from.side = true; return; }
+      }
       if (!from.moved && Math.abs(d) < 3) return;
       from.moved = true; from.p = p;
       from.x = clamp(from.x + d / from.size * FULL * (ev.shiftKey ? 0.2 : 1), 0, FULL);
       put(from.x);
-    });
+    };
+    el.addEventListener('touchmove', (ev) => { if (c.ptr !== null && from.moved && ev.cancelable) ev.preventDefault(); }, { passive: false });   // the channels stay where they are meanwhile
     const end = (ev) => {
       if (ev.pointerId !== c.ptr) return;
-      c.ptr = null; el.classList.remove('held');
-      if (ev.type !== 'pointerup' || from.moved) { tap = 0; return; }
+      c.ptr = null; left = performance.now(); el.classList.remove('held');
+      if (ev.type !== 'pointerup' || from.moved || from.side) { tap = 0; return; }
       if (opt.home != null && ev.timeStamp - tap < 350) { put(opt.home); tap = 0; } else tap = ev.timeStamp;
     };
-    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
     el.addEventListener('wheel', (ev) => {
+      // WPE WebKit (the built-in screen of the MPC) makes wheel events out of a finger too: it must not move the control twice
+      if (c.ptr !== null || performance.now() - left < 300) { if (from && from.moved && ev.cancelable) ev.preventDefault(); return; }
       if (c.x < 0 || ev.ctrlKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || !ev.deltaY) return;   // sideways: scroll the mixer
       ev.preventDefault(); put(c.x - Math.sign(ev.deltaY) * FULL / 100);
     }, { passive: false });
@@ -113,10 +129,11 @@
     s.pos = h('i', {}); s.panText = h('span', {});
     const pan = h('div', { className: 'mx-pan' }, h('div', { className: 'bar' }, s.pos), s.panText);
     s.cap = h('i', { className: 'cap' }); s.meter = h('div', { className: 'meter' });
-    s.side = [0, 1].map(() => { const lit = h('i', { className: 'lit' }), top = h('i', { className: 'top' }); s.meter.append(h('div', {}, lit, top)); return { lit, top, u: null, level: 0, peak: 0, peakAt: 0 }; });
+    s.side = [0, 1].map(() => { s.meter.append(h('div', {})); return { u: null, level: 0, peak: 0, peakAt: 0 }; });
     s.over = { el: h('i', { className: 'over', title: 'Overload: 0 dB or more' }), at: -1e9, on: false }; s.meter.append(s.over.el);
-    s.notes = { el: h('i', { className: 'notes' }), v: 0, level: 0 };    // the notes of the track: a dashed line as high as their velocity
-    s.lane = h('div', { className: 'lane' }, s.meter, s.notes.el, s.cap);
+    s.notes = { v: 0, level: 0 };                              // the notes of the track: a dashed line as high as their velocity
+    s.sheet = h('canvas', { className: 'levels', width: 0, height: 0 }); s.pen = s.sheet.getContext('2d', { willReadFrequently: true }); s.drawn = '';     // small and many: drawn without the graphics chip
+    s.lane = h('div', { className: 'lane' }, s.meter, s.sheet, s.cap);
     s.scale = TICKS.map((db) => { const e = h('span', { className: 'tick' }, String(db)); e.style.bottom = place(db) * 100 + '%'; s.lane.prepend(e); return e; });
     const fader = h('div', { className: 'mx-fader' }, s.lane);
     s.vol = h('div', { className: 'mx-vol' });
@@ -420,10 +437,10 @@
     if (ids !== order) {
       order = ids; builtAt = now;
       const keep = new Set(mix.ch.map((c) => c[0]));
-      for (const [id, s] of strips) if (!keep.has(id)) { s.el.remove(); strips.delete(id); }
+      for (const [id, s] of strips) if (!keep.has(id)) { seen.unobserve(s.el); sized.unobserve(s.sheet); s.el.remove(); strips.delete(id); }
       let last = null;
       for (const [id] of mix.ch) {
-        if (!strips.has(id)) strips.set(id, build(id));
+        if (!strips.has(id)) { const s = build(id); strips.set(id, s); s.el.strip = s.sheet.strip = s; seen.observe(s.el); sized.observe(s.sheet); }
         const s = strips.get(id), first = GROUPS.some(([, g]) => g === id) && id > 0;
         s.el.classList.toggle('first', first);
         if (last ? last.nextSibling !== s.el : $('mx-strips').firstChild !== s.el) { if (last) last.after(s.el); else $('mx-strips').prepend(s.el); }
@@ -476,25 +493,50 @@
   }
   const bright = (c) => (c >> 16 & 255) * 0.299 + (c >> 8 & 255) * 0.587 + (c & 255) * 0.114 > 140;
 
+  // The meters of a strip are one canvas: moving elements instead made the browser paint and lay out the page again for every picture,
+  // on the built-in screen of the MPC that was most of the work. Strips outside of the window rest.
+  const seen = new IntersectionObserver((list) => {
+    for (const { target: { strip: s }, isIntersecting: on } of list) { if (on && !s.seen) for (const m of [...s.side, s.notes]) m.level = m.peak = 0; s.seen = on; }
+  }, { rootMargin: '0px 60px' });
+  const sized = new ResizeObserver((list) => {
+    for (const { target: e, contentRect: r } of list) { const d = window.devicePixelRatio || 1; e.width = Math.round(r.width * d); e.height = Math.round(r.height * d); e.strip.drawn = ''; }
+  });
+  function draw(s) {
+    const W = s.sheet.width, H = s.sheet.height, d = window.devicePixelRatio || 1, px = (x) => Math.round(x * d);
+    if (!W || !H) return;
+    const mono = s.side[1].u === null, step = px(7), notes = Math.round(s.notes.level * H);
+    const bars = (mono ? [s.side[0]] : s.side).map((m) => [Math.round(m.level * H), m.peak > 0.03 ? Math.round(m.peak * H) : 0]);
+    const sig = `${bars} ${notes} ${s.hex} ${s.on.mute}`;     // nothing moved by a pixel: nothing to draw
+    if (sig === s.drawn) return;
+    s.drawn = sig;
+    const g = s.pen, all = W - px(9), one = mono ? all : Math.round((all - px(2)) / 2), dim = s.on.mute ? 0.3 : 1;     // 9: the notes, 2: the gap, as in style.css
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = s.hex || '#8b9196';
+    bars.forEach(([level, peak], i) => {
+      const x = i ? all - one : 0;
+      g.globalAlpha = 0.9 * dim; g.fillRect(x, H - level, one, level);
+      if (peak) { g.globalAlpha = dim; g.fillRect(x, H - peak, one, px(2)); }
+    });
+    g.globalAlpha = 1;
+    for (let y = 0; y < notes; y += step) { const high = Math.min(px(4), notes - y); g.fillRect(W - px(6), H - y - high, px(6), high); }
+  }
   let clock = 0;
   function frame(now) {                                       // the meters: up at once, down gently, the peak stays a moment
     if (!open) return;
     const dt = Math.min(0.1, (now - clock) / 1000); clock = now;
     const live = Live.status === 'on';
     if (view !== 'clips') for (const s of strips.values()) {
+      if (!s.seen) continue;
       for (const m of s.side) {
         const goal = live && m.u ? place(m.u / 127 * 60 - 60) : 0;
-        const level = goal > m.level ? goal : Math.max(goal, m.level - dt * 0.9);
-        if (level >= m.peak) { m.peak = level; m.peakAt = now; } else if (now - m.peakAt > 1200) m.peak = Math.max(level, m.peak - dt * 0.5);
-        if (level === m.level && m.shown === m.peak) continue;
-        m.level = level; m.shown = m.peak;
-        m.lit.style.transform = `scaleY(${level.toFixed(4)})`;
-        m.top.style.bottom = (m.peak * 100).toFixed(2) + '%'; m.top.style.opacity = m.peak > 0.03 ? 1 : 0;
+        m.level = goal > m.level ? goal : Math.max(goal, m.level - dt * 0.9);
+        if (m.level >= m.peak) { m.peak = m.level; m.peakAt = now; } else if (now - m.peakAt > 1200) m.peak = Math.max(m.level, m.peak - dt * 0.5);
       }
+      const n = s.notes, v = live ? n.v : 0;
+      n.level = v > n.level ? v : Math.max(v, n.level - dt * 1.6);
+      draw(s);
       const over = live && now - s.over.at < 1500;             // long enough to be seen
       if (over !== s.over.on) { s.over.on = over; s.over.el.classList.toggle('on', over); }
-      const n = s.notes, v = live ? n.v : 0, to = v > n.level ? v : Math.max(v, n.level - dt * 1.6);
-      if (to !== n.level) { n.level = to; n.el.style.clipPath = `inset(${((1 - to) * 100).toFixed(1)}% 0 0 0)`; }
     }
     requestAnimationFrame(frame);
   }
@@ -554,24 +596,30 @@
   function divider() {
     const e = $('mx-split');
     let from = null;
-    e.addEventListener('pointerdown', (ev) => { if (ev.button) return; e.setPointerCapture(ev.pointerId); from = { y: ev.clientY, h: $('mx-strips').offsetHeight }; });
-    e.addEventListener('pointermove', (ev) => { if (from) high = split(from.h + from.y - ev.clientY); });
-    for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) e.addEventListener(w, () => { if (from) { from = null; save('webmixer-split', high); keep(); } });
+    e.addEventListener('pointerdown', (ev) => { if (ev.button) return; e.setPointerCapture(ev.pointerId); from = { y: ev.clientY, h: $('mx-strips').offsetHeight };
+      held(ev.pointerId, (x) => { if (from) high = split(from.h + from.y - x.clientY); }, () => { if (from) { from = null; save('webmixer-split', high); keep(); } }); });
     e.addEventListener('dblclick', () => { high = 0; split(0); save('webmixer-split', 0); keep(); });
     e.addEventListener('keydown', (ev) => { const d = { ArrowUp: 24, ArrowDown: -24 }[ev.key]; if (!d) return; ev.preventDefault(); high = split($('mx-strips').offsetHeight + d); save('webmixer-split', high); keep(); });
     new ResizeObserver(() => split(high)).observe($('mx-scroll'));
+  }
+  function bar() {                                            // the line at the top: do all of its buttons fit?
+    const e = $('mx-top');
+    e.classList.remove('two');
+    const end = e.getBoundingClientRect().right - parseFloat(getComputedStyle(e).paddingRight);
+    e.classList.toggle('two', [...e.children].some((x) => x.getBoundingClientRect().right > end + 1));
   }
   function setView(v) {
     view = v; since = performance.now(); selected = null; Clips.reset();
     for (const x of Object.keys(VIEWS)) $('mixer').classList.toggle('v-' + x, x === v);
     for (const b of $('mx-view').children) { b.classList.toggle('on', b.dataset.view === v); b.setAttribute('aria-pressed', String(b.dataset.view === v)); }
     title();
+    bar();
     split(high);
     if (Live.data && Live.data.mix) Clips.take(Live.data.mix, strips);
     if (open) ask();
   }
   // While a window is open on the MPC nothing can be changed there: the controls are locked. Views, transport and recorders go on.
-  let locked = false;
+  let locked = false, told = { text: '', at: 0 };
   function lock(x) {
     if (x === locked) return;
     locked = x;
@@ -585,7 +633,10 @@
     const text = st === 'connecting' ? 'Looking for the MPC...' : st === 'lost' ? 'No connection to the MPC. It is tried again all the time.'
       : old ? 'The MPC does not send ' + (mix ? 'clip' : 'mixer') + ' data. The script WebMixer.lua there is from another version, run the installer again.' : mix && mix.pop ? 'A window is open on the MPC. This page waits until it is closed.' : mix || strips.size && performance.now() - since < 2000 ? '' : 'Reading the channels...';
     if (failed && performance.now() - failedAt > 10000) failed = '';
-    const say = text || failed;
+    let say = text || failed;
+    if (say) { if (say !== told.text) told = { text: say, at: performance.now() }; }
+    else if (told.text && !/^(Looking|Reading)/.test(told.text) && performance.now() - told.at < 4000) say = told.text;   // long enough to be read; the controls are free already
+    else told = { text: '', at: 0 };
     if ($('mx-note').textContent !== say) $('mx-note').textContent = $('mx-note').title = say;
     $('mx-note').classList.toggle('none', !say);              // its place at the bottom stays, nothing moves
     $('mixer').classList.toggle('wait', !!text);
@@ -613,11 +664,29 @@
       let due = null;
       $('mx-scroll').addEventListener('scroll', () => { if (!due) due = setTimeout(() => { due = null; if (open) ask(); }, 150); }, { passive: true });
     }
+    const fits = new ResizeObserver(bar); for (const e of [$('mx-top'), ...$('mx-top').children]) fits.observe(e);
     setView(v);
     open = true; since = clock = performance.now();
     note();
     timer = setInterval(() => { ask(); note(); }, 1000);
     requestAnimationFrame(frame);
+  }
+  function pick(d, e) {                                        // the list of a select as a window
+    const x = h('button', { type: 'button' }, 'Close'); x.addEventListener('click', () => d.close());
+    const all = h('div', { className: 'all' }, ...[...e.options].filter((o) => o.value !== '').map((o) => {
+      const on = o.value === e.value, b = h('button', { type: 'button', className: on ? 'on' : '' }, o.textContent);
+      b.setAttribute('aria-pressed', String(on));
+      b.addEventListener('click', () => {
+        d.close();
+        if (on || !e.isConnected || ![...e.options].some((y) => y.value === o.value)) return;
+        e.value = o.value; e.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      return b;
+    }));
+    d.replaceChildren(h('header', {}, h('b', { id: 'mx-list-text' }, e.getAttribute('aria-label') || e.title), x), all);
+    d.showModal(); x.focus();
+    const now = all.querySelector('.on');
+    if (now) all.scrollTop = now.offsetTop - all.offsetTop - all.clientHeight / 2;
   }
   // ---------------------------------------------------------------- the address says which view: #mixer, #clips, #both
   const wanted = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'mixer');
@@ -627,6 +696,14 @@
   Live.listen(update);
   // A hidden page does not ask, so the MPC stops sending the channels. Back again: ask at once, and that break is no missing data
   document.addEventListener('visibilitychange', () => { if (!document.hidden && open) { since = performance.now(); if (Live.status === 'on') ask(); note(); } });
+  if (location.hostname === '127.0.0.1') {                     // a browser on the MPC itself
+    $('mixer').classList.add('own');
+    const d = h('dialog', { id: 'mx-list' });
+    d.setAttribute('aria-labelledby', 'mx-list-text'); $('mixer').append(d);
+    d.addEventListener('click', (ev) => { if (ev.target === d) d.close(); });
+    document.addEventListener('mousedown', (ev) => { if (ev.target.closest('select')) ev.preventDefault(); }, true);
+    document.addEventListener('click', (ev) => { const e = ev.target.closest('select'); if (e && !e.disabled && !d.open) { ev.preventDefault(); pick(d, e); } }, true);
+  }
   start(wanted());
   Live.connect();
 })();
