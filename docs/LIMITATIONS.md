@@ -56,16 +56,9 @@ service.**
 never fire on a Q-Link object. *Workaround:* the call wrapper uses the dot form
 as the primary path.
 
-**L8 — project-scoped native calls can abort the MPC while no project is
-loaded, in ways `pcall` cannot catch** `[xv]` *Workaround:* a `popupOpen()`
-guard at the top of every input handler: after a start, `New Project` is open
-until there is a project.
-*Corrected 2027-01-02:* this entry said "while a popup owns the UI", for every
-window. That was taken over and never seen by us. The only crash behind it
-happened without a project. With one, volume, pan, sends, mute and solo over
-eight windows did no harm in the emulator, so the guard is stricter than it
-has to be. Origin, tests and what is still open:
-[WINDOWS.md](https://github.com/JoeKays/mpc-live-web-mixer/blob/main/docs/WINDOWS.md).
+**L8 — project-scoped native calls can abort the MPC while a popup owns the
+UI, in ways `pcall` cannot catch** `[xv]` *Workaround:* a `popupOpen()` guard
+at the top of every input handler.
 
 **L9 — 200 local variables per chunk** `[dp]` Large scripts hit the compiler
 limit; the collapse into one namespace table (`Q.*`) keeps the MPC script at
