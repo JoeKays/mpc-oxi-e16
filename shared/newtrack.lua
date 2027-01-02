@@ -1,6 +1,7 @@
 -- shared/newtrack.lua -- a track as a template, for every script that wants it (tools/embed-libs.py copies the closure).
 -- The file of a track holds its output and its inserts, which no script function can set.
---   local new = newtrack{ lib = livelib, log = f(text), tell = f(text), popup = f() -> true while a window is open on the MPC, done = f() }
+--   local new = newtrack{ lib = livelib, log = f(text), tell = f(text), done = f(),
+--     popup = f() -> true while a window is open on the MPC, its name; busy = f() -> true without a project }
 --   new.save(tick)          the selected track becomes the template of its kind
 --   new.make(tick, "Drum")  a new track from it, see new.KINDS
 --   new.step(tick)          every tick; new.made ~= nil while one is being made
@@ -35,7 +36,7 @@ return (function()
       return t, n
     end
     local function free()
-      if env.popup() then tell("Close the window on the MPC first.") return false end
+      if env.busy() then tell("There is no project on the MPC yet.") return false end
       return not N.made                                    -- still busy with the last one
     end
     function N.missing(path) return select(2, env.lib.read(path)) == "none" end     -- true only when that is certain
@@ -63,9 +64,10 @@ return (function()
       if N.missing(file) then tell("There is no " .. name .. " template yet, save one in the mixer.") return end
       -- LoadTrack replaces the CURRENT track (field log 27.12.), so: make an empty one, select it, look, then load.
       local _, before = names()
+      local open, window = env.popup()                     -- one that is open already has nothing to do with this track
       local ok, r = pcall(function() return mpc.tracks.CreateTrack(name) end)
       log("template: CreateTrack " .. name .. " -> " .. tostring(ok) .. " " .. tostring(r))
-      if ok and r ~= false then N.made = { kind = name, file = file, at = tick + 10, stop = tick + 150, before = before }
+      if ok and r ~= false then N.made = { kind = name, file = file, at = tick + 10, stop = tick + 150, before = before, window = open and window }
       else tell("The MPC could not create a " .. name .. " track.") end
     end
     function N.step(tick)                                  -- the steps after CreateTrack; loads only into the track it made
@@ -78,7 +80,9 @@ return (function()
         if env.done then env.done() end
         tell(text)
       end
-      if env.popup() then                                  -- wait: it may be the window that asks for a name
+      local open, window = env.popup()
+      if not open then q.window = nil end
+      if env.busy() or open and window ~= q.window then    -- wait: a new one may be asking for a name
         if tick < q.stop then return end
         return over(q.loaded and "Track " .. (q.id + 1) .. " is there, please check its name." or "A window is open on the MPC, nothing was loaded.")
       end

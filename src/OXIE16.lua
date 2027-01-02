@@ -38,6 +38,7 @@ local CFG = {
   -- are proven safe (QWATCH baselines all 16 slots inside it), and the
   -- native Q-Link knobs write these parameters in exactly this state.
   noPopup = { [""] = true, ["No Popup"] = true, ["Insert Effect Parameter Edit"] = true },
+  busy = { ["New Project"] = true, ["Progress"] = true },   -- no project yet, or another one comes: change nothing (LIMITATIONS L8)
   hybFollowActive = false, -- V159: false = VOL A always demands HYBRID.srcPage (PROJECT 2).
   -- true = NO demand at all: the VOL A free cells mirror whatever Q-Link page is currently active
   -- (Screen = idle cells until a Q page is touched)
@@ -697,7 +698,7 @@ S.newtrack = (function()
       return t, n
     end
     local function free()
-      if env.popup() then tell("Close the window on the MPC first.") return false end
+      if env.busy() then tell("There is no project on the MPC yet.") return false end
       return not N.made                                    -- still busy with the last one
     end
     function N.missing(path) return select(2, env.lib.read(path)) == "none" end     -- true only when that is certain
@@ -725,9 +726,10 @@ S.newtrack = (function()
       if N.missing(file) then tell("There is no " .. name .. " template yet, save one in the mixer.") return end
       -- LoadTrack replaces the CURRENT track (field log 27.12.), so: make an empty one, select it, look, then load.
       local _, before = names()
+      local open, window = env.popup()                     -- one that is open already has nothing to do with this track
       local ok, r = pcall(function() return mpc.tracks.CreateTrack(name) end)
       log("template: CreateTrack " .. name .. " -> " .. tostring(ok) .. " " .. tostring(r))
-      if ok and r ~= false then N.made = { kind = name, file = file, at = tick + 10, stop = tick + 150, before = before }
+      if ok and r ~= false then N.made = { kind = name, file = file, at = tick + 10, stop = tick + 150, before = before, window = open and window }
       else tell("The MPC could not create a " .. name .. " track.") end
     end
     function N.step(tick)                                  -- the steps after CreateTrack; loads only into the track it made
@@ -740,7 +742,9 @@ S.newtrack = (function()
         if env.done then env.done() end
         tell(text)
       end
-      if env.popup() then                                  -- wait: it may be the window that asks for a name
+      local open, window = env.popup()
+      if not open then q.window = nil end
+      if env.busy() or open and window ~= q.window then    -- wait: a new one may be asking for a name
         if tick < q.stop then return end
         return over(q.loaded and "Track " .. (q.id + 1) .. " is there, please check its name." or "A window is open on the MPC, nothing was loaded.")
       end
@@ -1696,10 +1700,21 @@ local function prop(i, name)
   return nil
 end
 
-local function popupOpen()
+local function popupOpen()                            -- -> is one open, its name
   local v
   pcall(function() v = mpc.engineMode.CurrentPopup.value end)
-  return v ~= nil and not CFG.noPopup[tostring(v)]
+  return v ~= nil and not CFG.noPopup[tostring(v)], tostring(v)
+end
+
+-- A window does no harm, a missing project does: some calls end the MPC then, pcall does not catch it (L8). Right after the start
+-- there can be a question before "New Project", then no track has a name yet.
+local function noProject()
+  if not popupOpen() then return false end
+  local v, n
+  pcall(function() v = mpc.engineMode.CurrentPopup.value end)
+  if CFG.busy[tostring(v)] then return true end
+  pcall(function() n = mpc.tracks.normalTracks[0].Name.value end)
+  return type(n) ~= "string" or not n:find("%S")
 end
 
 local function q(v)                                  -- property value 0..1 -> 0..16383
@@ -2738,7 +2753,7 @@ local function pollQ()
 end
 
 local function applyToggle(k)                           -- an E16 encoder push on the Q page: toggle a boolean
-  if popupOpen() then return end
+  if noProject() then return end
   if type(k) ~= "number" or k < 0 or k > 15 then return end
   if Q.qasg[k] == false then return end               -- an unassigned Q-Link: a push is meaningless too
   local q = ql(k)
@@ -3109,8 +3124,8 @@ local function write(k, name, x)
 end
 
 local function applySet(k, x)
-  if popupOpen() then
-    if CFG.debug and dbgMsg < 40 then dbgMsg = dbgMsg + 1; log("SET ignored: a popup is open") end
+  if noProject() then
+    if CFG.debug and dbgMsg < 40 then dbgMsg = dbgMsg + 1; log("SET ignored: no project") end
     return
   end
   local d = pgd(cur)
@@ -3137,7 +3152,7 @@ end
 --     like SetPan takes its number, and the property write rides along as
 --     the fallback -- the same two-path write the pan/sends already use.
 local function applyCenter(k)                     -- a PAN-page press: pan to the center
-  if popupOpen() then return end
+  if noProject() then return end
   if type(k) ~= "number" or k < 0 or k > 15 then return end
   local d = pgd(cur)
   if not d.prop or d.q or d.prop ~= "Pan" then return end
@@ -3153,7 +3168,7 @@ local function applyCenter(k)                     -- a PAN-page press: pan to th
 end
 
 local function applyMute(k)                       -- a VOL-page press: toggle the channel's mute
-  if popupOpen() then return end
+  if noProject() then return end
   if type(k) ~= "number" or k < 0 or k > 15 then return end
   local d = pgd(cur)
   if not d.prop or d.q or d.prop ~= "Volume" then return end
@@ -3187,7 +3202,7 @@ end
 --     third row, the outputs on its top row) have no slot behind them:
 --     track(k) is nil and the press dies right here without a send.
 local function applySendToggle(k)                -- an SND-page press: toggle the send 0 <-> 100%
-  if popupOpen() then return end
+  if noProject() then return end
   if type(k) ~= "number" or k < 0 or k > 15 then return end
   local d = pgd(cur)
   if not d.prop or d.q or d.prop:sub(1, 4) ~= "Send" then return end
@@ -3584,7 +3599,7 @@ do
     if mp.page.plugin then S.pl.turn(k, x) return end
     local n = c and c.kind == "ch" and PROP[c.param]
     if not n then return end
-    if popupOpen() or mp.force[k] or tick < (mp.ign[k] or 0) then mp.drop[k] = true return end
+    if noProject() or mp.force[k] or tick < (mp.ign[k] or 0) then mp.drop[k] = true return end
     local pr = write(k, n, x / FULL)
     if not pr then return end
     c.val = q(getv(pr))
@@ -3646,7 +3661,7 @@ do
   function mp.act(k, which)                                -- which = "press" | "hold"
     local r, c = mp.cells[k], mp.st[k]
     if mp.page.plugin then S.pl.act(k, which) return end
-    if not r or not c or popupOpen() then return end
+    if not r or not c or noProject() then return end
     if r[which].action == "newTrack" then S.new.make(tick, r[which].kind) return end   -- on a place without a channel too
     if r.source.type == "qlink" and (r[which].action == "gotoPage" or r[which].action == "recStems") then
       mp.run(k, r[which])
@@ -4278,7 +4293,7 @@ do
     if L.k and k ~= L.k then L.fin = L.fin or "released" end
     if L.k or L.no == k or k > 15 then return end
     L.no = k                                               -- once per hold
-    if popupOpen() then return end
+    if noProject() then return end
     local i, mode = target(k)
     if not i or not S.link.run("qlink learn select " .. i + 1) then return end
     L.k, L.i, L.mode, L.page, L.again, L.removed, L.due = k, i, mode, cur, nil, nil, nil
@@ -4305,7 +4320,7 @@ do
     end
   end
   function L.step()
-    if L.due and tick >= L.due and connected and not popupOpen() then
+    if L.due and tick >= L.due and connected and not noProject() then
       L.due = nil
       if cur == L.page then show() end
     end
@@ -4333,7 +4348,7 @@ do
       end
     elseif L.state == "arm" then
       if L.fin then return close(L.fin) end
-      if st and st.learn and st.add and not st.range and (st.beh or "none") == "none" and not popupOpen() then
+      if st and st.learn and st.add and not st.range and (st.beh or "none") == "none" and not noProject() then
         touch()
         tell(L.k + 1)
         go("listen")
@@ -4344,7 +4359,7 @@ do
         if L.got ~= st.sig then L.got, L.due = st.sig, tick + 5 end
       end
       if age > 3000 then L.fin = L.fin or "time is up" end
-      if not L.fin and not L.got and not L.tried and tick - L.since >= CLEAR and tick - L.seen <= 20 and not popupOpen()
+      if not L.fin and not L.got and not L.tried and tick - L.since >= CLEAR and tick - L.seen <= 20 and not noProject()
         and st and st.q == L.i and st.mode == L.mode and st.n > 0 and st.sig == L.base then
         L.tried, L.on = true, false
         S.link.run("qlink learn off")
@@ -4356,7 +4371,7 @@ do
         if tick - L.last < 9 then return end
         if not L.again then
           L.again, L.last = true, tick + 12
-          if not popupOpen() then touch() end
+          if not noProject() then touch() end
           return
         end
       end
@@ -4366,7 +4381,7 @@ do
     elseif L.state == "off" or L.state == "wipe" then      -- "off": whoever lets go now keeps the assignment
       if L.fin and (L.state == "off" or L.fin ~= "released") then return close(L.fin .. ", nothing learned") end
       local here = st and st.q == L.i and st.mode == L.mode and st.learn == false
-      if here and st.n > 0 and not popupOpen() and (L.state == "off" and tick - L.seen <= 20 or L.state == "wipe" and st.sig ~= L.left) then
+      if here and st.n > 0 and not noProject() and (L.state == "off" and tick - L.seen <= 20 or L.state == "wipe" and st.sig ~= L.left) then
         local last
         for n = 1, #st.all do if st.all[n] then last = n end end
         L.left = st.sig
@@ -4485,7 +4500,7 @@ do
   function V.step()
     local e, ids = onE16(), {}
     if #e == 0 then return end
-    if V.pop == nil or tick % 5 == 0 then V.pop = popupOpen() == true end
+    if V.pop == nil or tick % 5 == 0 then V.pop = noProject() == true end
     if not V.pop then V.walk(tick) end
     for i = 1 + tick % 2, #e, 2 do ids[#ids + 1] = e[i] end
     if V.on then V.read(tick, ids, V.pop) end
@@ -4494,7 +4509,7 @@ do
     local n = V.nat[id]
     if n and n[1] and tick - n[4] < 100 and (V.heard or (id < 128 and TVU.tpv[id] or TVU.spv[id - 128]) == nil) then return n end
   end
-  S.new = S.newtrack{ lib = S.lib, log = log, popup = popupOpen }      -- an encoder can make a new track from a template
+  S.new = S.newtrack{ lib = S.lib, log = log, popup = popupOpen, busy = noProject }      -- an encoder can make a new track from a template
   function W.json()
     local cells, qs = {}, {}
     local all = table.concat(W.qn, "|", 0, 15) .. tostring(S.mp.map)
@@ -4534,7 +4549,7 @@ do
   local function twist(k)
     local t, o = tw[k], ql(k)
     if tick - t.at < 3 then return end                     -- time to settle
-    if not o or trim(getv(o.TargetName)) == "" or popupOpen() then tw[k] = nil return end
+    if not o or trim(getv(o.TargetName)) == "" or noProject() then tw[k] = nil return end
     local vs = trim(qval(o, k)):lower()
     if (vs == "on" or vs == "off") and not Q.qenum[k] then
       if (vs == "off") == (t.due > 0) then applyToggle(k) end

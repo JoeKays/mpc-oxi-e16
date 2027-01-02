@@ -650,7 +650,8 @@ H.test("select track: by name, by number, the other way, and the mixer channels"
   byNumber = false; H.eq(press(1), "Track 2,1,clip 1", "the third way"); H.eq(cur.value, 1); byName, byNumber = true, true
   tr[6].Name.value = "Track 4"; H.eq(press(6), "Track 4,6", "the same name twice"); H.eq(cur.value, 6)
   H.eq(press(8), "mix 2", "a submix"); H.eq(press(9), "mix 9", "a return"); H.eq(press(10), "mix 12", "an output")
-  H.eq(press(11), "", "no such track"); mpc.engineMode.CurrentPopup.value = "Some Window"; H.eq(press(4), "", "not while a window is open")
+  H.eq(press(11), "", "no such track"); mpc.engineMode.CurrentPopup.value = "New Project"; H.eq(press(4), "", "not without a project")
+  mpc.engineMode.CurrentPopup.value = "Track Settings"; H.eq(press(4), "Track 5", "over a window of the MPC too")
   H.eq(w.errors(), nil, "no errors")
 end)
 

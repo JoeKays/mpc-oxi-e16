@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.5.0
+
+*(Released 02.01.2027)*
+
+> **Updating:** run `OXIE16Setup` from the zip as before. `e16mixer.lua` on the E16 is the same as in v2.2.0.
+
+- **The E16 goes on while a window is open on the MPC**, for example Track Settings or the list of insert effects. Before, turning and pressing did nothing then.
+  It only waits while a project is made or loaded.
+
 ## v2.4.0
 
 *(Released 02.01.2027)*

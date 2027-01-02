@@ -109,14 +109,20 @@ H.test("a Pan pair goes through SetPan() and the property (field finding L4)", f
   H.almost(t.Pan.value, 1.0, "property also written")
 end)
 
-H.test("an open popup blocks writes (popup crash workaround)", function()
+H.test("without a project nothing is written, over a window it is (LIMITATIONS L8)", function()
   local m = fresh()
   m.connect()
   m.page(9)
-  m.env.mpc.engineMode.CurrentPopup.value = "Save As"
-  m.pair(2, 10000)                    -- channel 2 = E3 -> track 3
-  H.almost(m.tracks[M.QROT[3]].Pan.value, 0.5, "property untouched")
-  H.eq(m.tracks[M.QROT[3]].nsetpan, nil, "setter not called")
+  local function untouched(what)
+    m.pair(2, 10000)                  -- channel 2 = E3 -> track 3
+    H.almost(m.tracks[M.QROT[3]].Pan.value, 0.5, what .. ": property untouched")
+    H.eq(m.tracks[M.QROT[3]].nsetpan, nil, what .. ": setter not called")
+  end
+  for _, p in ipairs({ "New Project", "Progress" }) do m.env.mpc.engineMode.CurrentPopup.value = p; untouched(p) end
+  local first = m.tracks[0].Name.value
+  m.env.mpc.engineMode.CurrentPopup.value = "MPC Question"; m.tracks[0].Name.value = ""; untouched("a question before there is a project")
+  m.tracks[0].Name.value = first; m.pair(2, 10000)
+  H.almost(m.tracks[M.QROT[3]].Pan.value, 10000 / 16383, "a question over a project", 1e-3)
   m.env.mpc.engineMode.CurrentPopup.value = nil
 end)
 
@@ -425,9 +431,12 @@ H.test("presses on dark send channels, dark VOL channels and popups do nothing",
   n = #m.out                       -- the page change pushed its state; count from here
   m.push(14)                      -- no slot behind the channel
   H.eq(#m.out, n, "a dark channel sends nothing")
-  m.env.mpc.engineMode.CurrentPopup.value = "Save As"
-  m.push(0)                       -- a popup blocks the press like it blocks a turn
-  H.eq(m.tracks[0].nsetmute, nil, "a popup blocks the mute press")
+  m.env.mpc.engineMode.CurrentPopup.value = "New Project"
+  m.push(0)
+  H.eq(m.tracks[0].nsetmute, nil, "no mute press while there may be no project")
+  m.env.mpc.engineMode.CurrentPopup.value = "Tempo"
+  m.push(0)
+  H.ne(m.tracks[0].nsetmute, nil, "over another window it mutes")
   m.env.mpc.engineMode.CurrentPopup.value = nil
 end)
 
