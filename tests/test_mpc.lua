@@ -544,6 +544,21 @@ H.test("positional colours: the FM page walks the palette from light blue", func
   H.triple(m.colour(4), { 0, 64, 127 }, "FM12 is fm1 again = light blue")
 end)
 
+H.test("positional colours: from the top row down, and a name with -1 belongs to the 1s", function()
+  local names = { "Ratio4", "Offset4", "Level4", "FM Filtering-1", "Ratio3", "Offset3", "Level3", "FM Shaping-1", "Ratio2", "Offset2", "Level2", "Formant1", "Ratio1", "Offset1", "Level1", "PW1" }
+  local function look(list, want, what)
+    local specs = {}
+    for i, n in pairs(list) do specs[i - 1] = { name = n, text = "50%" } end
+    local m = qscenario(specs)
+    for i in pairs(list) do H.triple(m.colour(i - 1), want(i - 1), what .. list[i]) end
+  end
+  local blue, yellow, red, green = { 0, 64, 127 }, { 127, 127, 0 }, { 127, 0, 0 }, { 0, 127, 64 }
+  local rows = { [0] = green, red, yellow, blue }
+  look(names, function(i) return i % 4 == 3 and blue or rows[i // 4] end, "")
+  names[13] = nil                                          -- nothing at the top left
+  look(names, function(i) return i % 4 == 3 and blue or rows[i // 4] end, "with a gap: ")
+end)
+
 H.test("OPX-4 envelope page: ctx digit stripped, families grouped", function()
   local m = qscenario({
     [0] = { name = "Decay14", text = "64" },

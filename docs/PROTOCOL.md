@@ -100,6 +100,33 @@ The same messages serve encoders with a chosen Q-Link (`source.type` `qlink`): t
 Q-Link sits on which encoder (it binds and reads Q-Link n for channel k), the E16 sees no difference. After a mode
 change the Q-Links stay hidden until their names have changed, or for 0.8 s at most.
 
+## Plugin pages
+
+A page of the mapping with `plugin` shows the parameters of one plugin (`S.pl` in `OXIE16.lua`). The E16 knows nothing of it: it gets the messages of a mapped page,
+label, value (scale 3, no number) and color of each cell, and the finished title with the value as the plugin writes it.
+
+```json
+{ "id": "p1", "e16page": 1, "title": "{plugin} {page}", "short": "{plugin}", "slots": [], "plugin": { "slot": 2, "order": "down" } }
+```
+
+`slot` is 1 to 32. What is on it stands in `plugins.json` next to `mapping.json` (`api/file/plugins`), written by [Live Web Plugins](https://github.com/JoeKays/mpc-live-web-plugins):
+
+```json
+{ "format": "oxie16-plugins", "version": 1,
+  "slots": { "1": { "follow": true, "track": "Lead", "place": 1, "name": "AIR Reverb" }, "2": { "track": "Bass", "place": 0, "name": "OPx-4" } },
+  "banks": { "OPx-4": [{ "name": "Main", "short": "Main", "params": "12 16 - - 11 15 - - 10 14 5 - 9 13 1 -" }] } }
+```
+
+`place` is 0 for the instrument, 1-4 for an insert effect. `follow` is only for Live Web Plugins: it puts there what its page shows. `banks` belong to a plugin wherever it is;
+`params` are the numbers of 16 parameters from 0, as on the screen of the MPC, the bottom left first, `-` is nothing.
+What the layout editor changed is in `mapping.json`, so each file has one writer: `"plugins": { "OPx-4": { "labels": { "9": "M1" }, "colors": { "9": "#00F7FF" }, "banks": [...] } }`.
+`labels` and `colors` belong to a parameter, on every bank that has it; `banks` there win over those in `plugins.json`.
+
+`{plugin}` in the title and the short name is the name of the plugin, `{page}` in the title the name of the bank. `order` is `down` (also without it) for rows as on the
+screen of the MPC or `up` for rows turned around; the choice of the banks begins at the top left or at the bottom left. The plugin is looked for by the name of the track and of
+the plugin, a name that two tracks have is not used. Hold (CC 126) opens the choice of the banks, which is made of the same cells, and a press (CC 127) takes one. The library
+(`plugin` functions of the Live Library) reads and sets.
+
 ## Live view
 
 `S.web` in `OXIE16.lua` describes the E16's picture as JSON for the web editor; nothing of it touches the E16. The
@@ -117,15 +144,17 @@ again on the next `OnLoad`, or, if that does not come, after five heartbeats of 
 | --- | --- |
 | `v`, `n` | 1; a counter of seconds, so that an idle picture still shows a sign of life |
 | `on`, `page`, `map` | the E16 is there; its page 1-16; a mapped page |
+| `pb` | plugin page: the bank it shows, from 0; else `null` |
 | `ms`, `mb` | signature of the mapping file read last, `<size>:<FNV-1a>`, also the ETag of `api/file/mapping`; why it is not used |
 | `qs`, `qb`, `lay` | the same two for `qlinks.json` (`api/file/qlinks`), and the id of the Q-Link layout in use |
+| `ps` | signature of `plugins.json` (`api/file/plugins`) |
 | `mode`, `rec` | Q-Link mode demanded last (4, 5, 12, 15); 1 = the outputs, 2 = the tracks are recorded |
 | `t`, `tk`, `al` | title; encoder (0-15) whose number replaces mark 1 in it; alignment 0-2 |
 | `cells` | 16, encoder 1 first. `k`: `ch` channel, `q` Q-Link, `dark`. `l` label, `x` value 0-16383, `c` color, `m` 1 = just turned. `ch`: `s` style as CC 16, `u` meter 0-127. `q`: `q` Q-Link number, `t` value text |
 | `q` | the MPC's 16 Q-Links in their own order: full name, value text, automatic label, position 0-16383 |
 
 The way back, lines to `api/do`: `+t<encoder 0-15> <detents>`, `+f<encoder> <fine ones>`, `!p <encoder>` press, `!h <encoder>` hold,
-`!g <page 1-16>`. The script takes them every tick (`W.hand`) and passes them to `HandleMIDICC` like messages of the E16; Q-Links get a
+`!g <page 1-16>`, `!b <page>.<bank>` the bank of a plugin page, at once or when that page opens, `!r` read `plugins.json` now and not within two seconds. The script takes them every tick (`W.hand`) and passes them to `HandleMIDICC` like messages of the E16; Q-Links get a
 `Twist`, at most every 60 ms, because the native binding only hears real MIDI. What is not taken within a second is dropped.
 
 ## Next to the Live Web Mixer
@@ -254,7 +283,7 @@ QPAL = 00FFFF 0080FF FFFF00 FF0000 00FF80 0000FF
 ```
 
 Assignment is **positional and collision-free per page**: the groups take the
-palette strictly in first-appearance order from slot 2 (group 1 light blue,
+palette strictly in first-appearance order from the top left, from slot 2 (group 1 light blue,
 group 2 yellow, group 3 red, group 4 light green, then 6..12, wrap to 1 past
 12); QPAL[1] is the fallback for unassigned slots. The same family may show a
 different colour on a different page (accepted tradeoff). Colours ride the

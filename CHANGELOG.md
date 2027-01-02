@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.3.0
+
+*(Released 02.01.2027)*
+
+> **Updating:** run `OXIE16Setup` from the zip as before. `e16mixer.lua` on the E16 is the same as in v2.2.0.
+
+- **New: plugin pages.** Any of the 16 pages of the E16 can show the knobs of a plugin of your project, an instrument or an insert effect, page by page as on the
+  Q-Links of the MPC screen. Turn, press for the default, hold for the other pages of the plugin.
+  ([How](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md#plugin-pages-the-knobs-of-one-plugin))
+- There are 32 places for plugins. The editor says which page shows which place, Live Web Plugins which plugin is on it: always the same one, or the one you chose
+  there last.
+- Each plugin page has its own order: from the bottom left like the volume pages, or from the top left.
+- Parameters on plugin pages can have a label and a color of their own. They belong to the plugin, on whatever page it is.
+- Live Web Plugins can go where the E16 goes, and the E16 where the page goes.
+- To put plugins on the places you need [Live Web Plugins](https://github.com/JoeKays/mpc-live-web-plugins) 0.6.3 on the MPC. The E16 works without it.
+- The colors of the Q-Links change: the groups get them from the top row down, light blue, yellow, red, light green. Groups that are numbers get them in the order of
+  their number, so Operator 1 to 4 of a plugin always have the same ones. Names like `FM Shaping-1` belong to their number now.
+- Fixed: Q-Links for volume, pan, mute, solo and the sends use the short names from the `Mapping` tab, and a send keeps its number. Before, `Send 1` to `Send 4` were
+  `Send` four times, or only `1` to `4` on a hybrid page.
+- Brings Live Library 0.4.0 and Live Web E16 0.2.0.
+
 ## v2.2.0
 
 *(Released 01.01.2027)*

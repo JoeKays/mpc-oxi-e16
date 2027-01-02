@@ -71,6 +71,11 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   why.
 - **Your own pages** - the editor at `http://<address of the MPC>:8616` changes what
   every encoder does, see [the guide of the editor](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md).
+- **Plugin pages** - a page of your mapping can show one of 32 plugins, instruments or
+  insert effects. Turn moves a parameter, press sets its default (a switch or a
+  list goes one further), hold shows the pages of the plugin and a press takes one.
+  The editor says which of the 32 a page shows, Live Web Plugins which plugin that is, see
+  [plugin pages](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md#plugin-pages-the-knobs-of-one-plugin).
 - **Default mapping** - without a `mapping.json` the pages above are in use, and a
   page your mapping leaves out stays the one above. `templates/default.json` holds
   exactly these pages, to start your own from (editor: Mapping tab, `Load

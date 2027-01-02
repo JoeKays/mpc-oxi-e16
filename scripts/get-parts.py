@@ -18,11 +18,11 @@ import zipfile
 
 HUB = "https://github.com/JoeKays/"
 PARTS = {  # part: repository, version, its commit, zip of the release, sha256 of the zip
-    "live-library": ("mpc-live-library", "0.3.3", "a2c8b421e7ecc1616970904c55be5a4a497309c0", "Live-Library",
-                     "dae98a151239ac66c901b0d9b4fcedbc54a3e394adbbec5f33f5185a48b4a8fd"),
+    "live-library": ("mpc-live-library", "0.4.0", "3be1a6df7dd750ec4c6191a773a54403d7832d14", "Live-Library",
+                     "ade407029e75d4c46d7e43ebd9465f32be54a1f857cc86adf3b722d2bc7aaf2a"),
     "live-web-server": ("mpc-live-web-server", "0.3.0", "dce4f20b2faf9472ade153f15cd7943b3d14b30f", "Live-Web-Server",
                         "ef21a2f264618dd424fa258cd924602b18275f52cba0c8be3f51d604499851b4"),
-    "e16layout": ("mpc-live-web-e16", "0.1.1", "1689993bc2a59e5e18715a983b42db7ef1b3129a", "Live-Web-E16", "2655ed5797e3d445e9f451a57436c2a7a54b242219034fd4f10c645fd8195ec8"),
+    "e16layout": ("mpc-live-web-e16", "0.2.0", "551ae37d66840c7f7f69a2648ce81e805368648c", "Live-Web-E16", "6e321eb08f4a69277784adc867adda3a0bce42e3a2cfcd65fc8606a6be17a1e7"),
     "track-recorder": ("mpc-live-track-recorder", "0.3.1", "2c8f684f512b5a30c539ee614a58c39d69669bb3", "Live-Track-Recorder", "abc83cf6f6ae11383b292808e1aca1122e6e3d3a91025d543e06fd5f0a509774"),
     "output-recorder": ("mpc-live-output-recorder", "0.4.2", "fde48ea4afcd7bf3bc0e6964e3cbf89e12a81e59", "Live-Output-Recorder", "fa377aa32d971858c1be8cb9eb2e3093102c359fe0aade8fec226e5d2c0545dd"),
 }

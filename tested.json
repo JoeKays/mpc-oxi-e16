@@ -1,5 +1,11 @@
 [
   {
+    "version": "2.3.0",
+    "device": "MPC Live III (Gen2)",
+    "firmware": "3.11.0.12",
+    "date": "2027-01-02"
+  },
+  {
     "version": "2.2.0",
     "device": "MPC Live III (Gen2)",
     "firmware": "3.11.0.12",

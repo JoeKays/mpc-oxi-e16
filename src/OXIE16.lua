@@ -162,7 +162,7 @@ local dupSig = nil                                   -- the L17 corruption warni
 -- the libraries, copied in by tools/embed-libs.py: edit the source files, not this
 -- BEGIN mpc-live-library/live-library.lua (do not edit here: tools/embed-libs.py)
 S.lib = (function()
-  local M = { INTERFACE = 8, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
+  local M = { INTERFACE = 9, PATHS = { "/data/mpc-addins/live-library/live-library.so" } }
   local fn, file
   local function low(v) return v & 0xFFFFFFFF end
   local function ask(f, cmd, a, b, c, d)
@@ -297,6 +297,14 @@ S.lib = (function()
   end
   -- The MPC opens the window of the effect. -> status, and three numbers that say what was found
   function M.openInsert(row, slot, key) return table.unpack(raw(23, row, slot, halves(key)), 1, 4) end
+
+  -- The effect whose window the MPC opened last -> row, slot, key; nil, status (-2 = none yet, or its track is new: scan again). It stays when the window
+  -- is closed, so ask only while mpc.engineMode.CurrentPopup.value is "Insert Effect Parameter Edit"
+  function M.shownInsert()
+    local r = raw(46)
+    if r[1] ~= 1 then return nil, r[1] end
+    return r[2], r[3], r[4] .. ":" .. r[5]
+  end
 
   -- ---------- plugins and their parameters: instruments and insert effects, those of Akai and AIR as well as VSTs
   -- place 0 = the instrument of a plugin track, 1-4 = insert effect -> { name, count, id, ... } for the functions below; nil, status (-2 = there is none).
@@ -1916,6 +1924,21 @@ local function cutPrefix(s, pw)                     -- pw: the lower-cased prefi
   return s
 end
 
+-- The label of a Q-Link by itself; pre = the word that all of them begin with. Volume, pan, mute, solo and the sends have the short names of the
+-- mapping, like in the title bar, and a send keeps its number: "Send 1" -> Snd1
+local MIXKEY = { volume = "volume", pan = "pan", mute = "mute", solo = "solo" }
+local function qauto(s, pre)
+  local low = tostring(s or ""):lower()
+  local n = low:match("^send (%d)$")
+  local key = n and "send" or MIXKEY[low]
+  if key then
+    local w = S.map.paramShort(S.mp.map or {}, key):gsub("[^\32-\126]", "?"):gsub("%s+$", "")
+    w = w:sub(1, n and 3 or 4) .. (n or "")
+    if w ~= "" then return w .. string.rep(" ", 4 - #w) end
+  end
+  return qlabel(pre and cutPrefix(s, pre) or s)
+end
+
 -- thematic Q-Link colours: fixed row colours are
 -- meaningless on plugin pages, every plugin lays its parameters out
 -- differently. Parameters that belong together share a word of their raw
@@ -1963,15 +1986,19 @@ local function qtokens(s)
   for w in s:gmatch("%S+") do t[#t + 1] = w:lower() end
   return t
 end
-local function qthemeKeys()                        -- recompute the 16 group keys from the raw names
+local function qthemeKeys(own, up)                 -- recompute the 16 group keys from the raw names; own = 16 other names: -> their colours
   -- everything here counts in the MPC's own order, i = Q-Link: a parameter keeps its colour wherever a layout puts it
   local toks, raws, keys = {}, {}, {}
   for i = 0, 15 do
-    local okq, q = pcall(function() return mpc.controlSurface.qlinks[i] end)
-    if not okq then q = nil end
-    local nm = getv(q and q.TargetName)
-    if nm == nil or nm == "" then nm = select(2, callm(q, "GetTargetName")) end
+    local nm = own and own[i]
+    if not own then
+      local okq, q = pcall(function() return mpc.controlSurface.qlinks[i] end)
+      if not okq then q = nil end
+      nm = getv(q and q.TargetName)
+      if nm == nil or nm == "" then nm = select(2, callm(q, "GetTargetName")) end
+    end
     nm = qnrm(nm)                                 -- track scope off: "Audio 004 (Model)" -> "Model"
+    nm = tostring(nm or ""):gsub("(%a)%-(%d+)%s*$", "%1%2")    -- "FM Shaping-1" belongs to the 1s like Ratio1
     raws[i] = tostring(nm or ""):gsub("^%s+", ""):gsub("%s+$", "")
     -- assigned iff either name source answers OR a value text exists (the
     -- empty-API-name case, see sendFullName's diagnostic): an unassigned
@@ -1979,7 +2006,7 @@ local function qthemeKeys()                        -- recompute the 16 group key
     -- (before the first read) behaves as assigned, no page-entry races
     toks[i] = qtokens(nm)
   end
-  for k = 0, 15 do Q.qasg[k] = (raws[S.mp.qof[k] or k] or "") ~= "" or (Q.qtxt[k] or ""):match("%S") ~= nil end
+  for k = 0, own and -1 or 15 do Q.qasg[k] = (raws[S.mp.qof[k] or k] or "") ~= "" or (Q.qtxt[k] or ""):match("%S") ~= nil end
   -- the page's context digit: when EVERY digit-bearing name ends on the same
   -- digit, it identifies the page itself (OPX-4 envelope page: every name
   -- ends on the envelope's number) and all of them key it
@@ -2085,17 +2112,26 @@ local function qthemeKeys()                        -- recompute the 16 group key
     keys[i] = key
   end
   -- one colour per group, POSITIONAL: the groups take the palette STRICTLY
-  -- in first-appearance order from slot 2: group 1 LIGHT BLUE, 2 yellow,
+  -- in first-appearance order from slot 2, read like the screen of the MPC from
+  -- the TOP LEFT (up: a plugin page whose first row is at the bottom): group 1 LIGHT BLUE, 2 yellow,
   -- 3 red, 4 light green, then anything (6..12, wrap to 1 past 12).
   -- Tradeoff: the same family can show a different colour on a different
   -- page. Unassigned slots keep the plain QPAL[1] fallback.
-  local kmap, nextslot = {}, 2
-  for i = 0, 15 do
-    local k = keys[i]
+  -- Groups that are bare numbers go by their number: the 1s before the 2s, also when PW3 comes before Ratio2.
+  local kmap, groups, nums = {}, {}, {}
+  for n = 0, 15 do
+    local i = up and n or 12 - n // 4 * 4 + n % 4
+    local k = raws[i] ~= "" and keys[i]                  -- an empty place takes no colour away
     if k and kmap[k] == nil then
-      kmap[k] = nextslot
-      nextslot = nextslot % #QPAL + 1
+      kmap[k], groups[#groups + 1] = 0, k
+      if k:match("^%d+$") then nums[#nums + 1] = k end
     end
+  end
+  table.sort(nums, function(a, b) return #a == #b and a < b or #a < #b end)
+  for n, k in ipairs(groups) do kmap[k:match("^%d+$") and table.remove(nums, 1) or k] = n % #QPAL + 1 end
+  if own then
+    for i = 0, 15 do keys[i] = QPAL[kmap[keys[i]] or 1] end
+    return keys
   end
   for k = 0, 15 do                                 -- k = encoder
     Q.qkey[k] = keys[S.mp.qof[k] or k]
@@ -2506,7 +2542,7 @@ local function readQ(full)                              -- full: positions, name
     local q = ql(i)                                  -- keep the local: a bare q hits the GLOBAL q (a
     -- function on the MPC, truthy!) and qval would crash indexing it on
     -- every FULL read
-    local l = S.mp.look[i] and S.mp.look[i].label or qlabel(pfx and cutPrefix(qraw[i], pfx) or qraw[i])
+    local l = S.mp.look[i] and S.mp.look[i].label or qauto(qraw[i], pfx)
     if l ~= Q.qname[i] then
       Q.qname[i] = l
       if isQ(cur) or hyb[i] then namesChanged = true end   -- was: namesChanged = true
@@ -3191,6 +3227,7 @@ do
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
     cycleSend = true, gotoPage = true, recStems = true, recMaster = true, newTrack = true }
   local PATH, QPATH = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json"
+  local PPATH = "/nvme/MPC Documents/Devices/OXIE16/plugins.json"
   local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
 
   local function yes(v) return v == true or v == 1 end
@@ -3358,6 +3395,7 @@ do
     return n and q(getv(prop(k, n))) or 0
   end
   function mp.scan(k)                                      -- read encoder k's channel; true = its cell looks different now
+    if mp.page.plugin then return S.pl.scan(k) end
     local r, c = mp.cells[k], mp.st[k]
     local name = r and trim(getv(prop(k, "Name"))) or ""
     local kind = name ~= "" and "ch" or hyb[k] and "q" or "dark"
@@ -3398,6 +3436,7 @@ do
     cc(0, CCSTREAM + 3, #bytes)                            -- the exact count: lost bytes can cancel out in a 7-bit sum
     cc(0, CCSTREAM + 2, sum & 127)
   end
+  local function pageTitle() return mp.page.plugin and S.pl.title() or M.title(mp.page, mp.sends) end
   local function tag() return M.recTag(mp.tb, S.stem and S.stem.active, S.rec.active) end
   local function record(k)                                 -- one cell: 10 messages, the last one makes it count
     local c = mp.st[k]
@@ -3444,7 +3483,7 @@ do
         mp.namePend[n] = nil
         local p = mp.pages[n]
         if p then
-          local s = type(p.short) == "string" and p.short ~= "" and p.short or M.title(p, mp.sends)
+          local s = p.plugin and S.pl.short(p) or type(p.short) == "string" and p.short ~= "" and p.short or M.title(p, mp.sends):gsub("%s*{page}", "")
           stream(3, n - 1, 0, (s:gsub("[^\32-\126]", "?"):sub(1, 11)))
           return
         end
@@ -3455,7 +3494,7 @@ do
   function mp.flush()
     if mp.titlePend and wireCC <= 24 then
       mp.titlePend = nil
-      stream(0, 0, ALIGN[mp.tb.align] or 0, M.titleLine(mp.tb, M.title(mp.page, mp.sends), tag()))
+      stream(0, 0, ALIGN[mp.tb.align] or 0, M.titleLine(mp.tb, pageTitle(), tag()))
     end
     if mp.linePend and wireCC <= 24 and tick - mp.lineAt >= (mp.linePend == 2 and 3 or 0) then
       local kind = mp.linePend
@@ -3477,7 +3516,7 @@ do
     for k = 0, 15 do
       local c = mp.st[k]
       if wireCC > 60 then return end
-      if c.kind == "ch" and c.val ~= c.sentv then sendVal(k, c.val); c.sentv = c.val end
+      if (c.kind == "ch" or c.kind == "pl") and c.val ~= c.sentv then sendVal(k, c.val); c.sentv = c.val end
     end
   end
 
@@ -3508,7 +3547,7 @@ do
       local h = mp.tb[mp.line:sub(1, 1) == "q" and "qlink" or "mixer"] == "turning" and mp.tb.seconds or 0
       if h == 0 or tick - math.max(mp.lineT or 0, S.web.at[mp.lineK] or -1000) < h * 50 then return lineText(), mp.lineK, al end
     end
-    return M.titleLine(mp.tb, M.title(mp.page, mp.sends), tag()), nil, al
+    return M.titleLine(mp.tb, pageTitle(), tag()), nil, al
   end
   function mp.qline(k)                                     -- a Q-Link's text changed (sendFullValue / sendFullName)
     if mp.line == "q" .. k and not mp.linePend then mp.linePend = 2 end
@@ -3521,6 +3560,7 @@ do
     mp.tb, mp.abbr = M.titleBar(mp.map, mp.page), M.abbr(mp.map)
     mp.st, mp.dirty, mp.force, mp.ign, mp.drop, mp.vu = {}, {}, {}, {}, {}, {}
     mp.line, mp.linePend, mp.repeatAt, mp.titlePend, mp.fb, mp.lineAt = nil, nil, nil, true, 0, -1000
+    if mp.page.plugin then S.pl.enter() end
     for k = 0, 15 do
       mp.st[k] = {}
       mp.scan(k)
@@ -3539,6 +3579,7 @@ do
   end
   function mp.turn(k, x)
     local c = mp.st[k]
+    if mp.page.plugin then S.pl.turn(k, x) return end
     local n = c and c.kind == "ch" and PROP[c.param]
     if not n then return end
     if popupOpen() or mp.force[k] or tick < (mp.ign[k] or 0) then mp.drop[k] = true return end
@@ -3568,6 +3609,7 @@ do
   end
   function mp.act(k, which)                                -- which = "press" | "hold"
     local r, c = mp.cells[k], mp.st[k]
+    if mp.page.plugin then S.pl.act(k, which) return end
     if not r or not c or popupOpen() then return end
     if r[which].action == "newTrack" then S.new.make(tick, r[which].kind) return end   -- on a place without a channel too
     if r.source.type == "qlink" and (r[which].action == "gotoPage" or r[which].action == "recStems") then
@@ -3606,6 +3648,7 @@ do
 
   -- ---------- 20 ms
   function mp.tick()
+    if mp.page.plugin then S.pl.tick() end
     if tick % 25 == 0 then
       if mp.lastMode() then mp.seeMode() end
       if mp.hybMode() then updateHyb() end
@@ -3698,6 +3741,10 @@ do
   local function goodPage(p)
     if type(p) ~= "table" or not int(p.e16page, 1, 16) or type(p.id) ~= "string" or type(p.title) ~= "string"
       or type(p.slots) ~= "table" or not goodLook(p.defaults) then return false end
+    if p.plugin ~= nil then                                -- all 16 encoders belong to the plugin
+      p.slots, p.fallback, p.qlinkMode = {}, nil, nil
+      return S.pl.good(p.plugin)
+    end
     if p.fallback and not (type(p.fallback) == "table" and QNUM[p.fallback.mode]) then return false end
     if p.qlinkMode ~= nil and not QNUM[p.qlinkMode] then return false end
     for _, n in ipairs(type(p.sends) == "table" and p.sends or {}) do if not int(n, 1, 4) then return false end end
@@ -3792,10 +3839,335 @@ do
     mp.lysig = sig
     if text or had then mp.layouts(text) end
   end
+  function mp.pollPlugins()                                -- which plugin is on which slot
+    local text, sig = read(PPATH, S.pl.file)
+    if not sig or sig == S.pl.file then return end
+    local had = S.pl.file ~= nil and S.pl.file ~= "none"
+    S.pl.file = sig
+    if text or had then S.pl.use(text) end
+  end
   function mp.watch()
-    local ok, err = pcall(mp.poll)
+    local ok, err = pcall(mp.pollPlugins)
+    if ok then ok, err = pcall(mp.poll) end
     if ok then ok, err = pcall(mp.pollLayouts) end
     if not ok and err ~= mp.err then mp.err = err; log("mapping: " .. tostring(err)) end
+  end
+end
+
+-- ---------------------------------------------------------------- PLUGIN PAGES
+-- A mapped page with `plugin` = { slot, order }: its encoders turn the parameters of the plugin on that slot, 1-32. Which plugin that is stands in
+-- plugins.json, written by Live Web Plugins: slots = { ["1"] = { track, place, name } }, place 0 = the instrument of the track, 1-4 = insert effect,
+-- and banks = { [name] = { { name, short, params } } } with 16 parameter numbers each from the bottom left ("-" = none), as on the screen of the MPC.
+-- plugins = { [name] = { labels, colors, banks } } in mapping.json is what the layout editor changed. Names, texts and values come from the plugin
+-- itself through the library. Holding an encoder shows the banks, a press takes one.
+-- To the E16 these are mapped cells without a live number (style 3), so the title is always the plugin's own text.
+do
+  local mp, M = S.mp, S.map
+  local P = { slots = {}, banks = {}, rows = {}, bank = {}, cells = {}, fingers = {}, last = -1000, look = 0 }   -- rows[key] = row of the library, bank[page id and plugin] = the one shown last
+  S.pl = P
+  local TOP = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 }      -- reading order of the display
+  local REST, FINGER = 20, 50                              -- ticks: the E16 ignores values for 15 after a turn; until a knob counts as let go
+  local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+  local function ascii(s) return (tostring(s or ""):gsub("[^\32-\126]", "?")) end
+  local function four(s) s = ascii(s):sub(1, 4) return s .. string.rep(" ", 4 - #s) end
+
+  local function bankLabel(b)                              -- "Operator 2" -> Ope2: the number is what tells them apart
+    if b.short and b.short ~= "" then return four(b.short) end
+    local w, n = b.name:match("^(.-)%s*(%d+)$")
+    return w and w ~= "" and #n < 4 and four(trim(qlabel(w)):gsub("%s", ""):sub(1, 4 - #n) .. n) or qlabel(b.name)
+  end
+
+  function P.good(s)                                       -- from the mapping file
+    if type(s) ~= "table" or s.order ~= nil and s.order ~= "up" and s.order ~= "down" then return false end
+    s.slot = s.slot == nil and 1 or type(s.slot) == "number" and math.tointeger(s.slot) or 0
+    return s.slot >= 1 and s.slot <= 32
+  end
+  local function ready(list, up)                           -- -> banks with at[encoder] = parameter, or nil
+    if type(list) ~= "table" or #list < 1 or #list > 64 then return nil end
+    local out = {}
+    for i, b in ipairs(list) do
+      if type(b) ~= "table" or type(b.name) ~= "string" or type(b.params) ~= "string" or b.short ~= nil and type(b.short) ~= "string" then return nil end
+      local k, at = 0, {}
+      for w in b.params:gmatch("%S+") do
+        if k < 16 and #w < 6 and w:match("^%d+$") then at[up and TOP[k + 1] or k] = math.tointeger(tonumber(w)) end
+        k = k + 1
+      end
+      out[i] = { name = b.name, short = b.short, at = at }
+    end
+    return out
+  end
+  local function make(page)                                -- what the page shows now: the plugin of its slot and what the editor changed
+    local s = P.slots[tostring(page.plugin.slot)]
+    if not s then return { track = "", name = "", place = 0, banks = { { name = "", at = {} } }, labels = {}, colors = {}, key = "" } end
+    local looks, up = mp.map and mp.map.plugins, page.plugin.order == "up"
+    local look = type(looks) == "table" and type(looks[s.name]) == "table" and looks[s.name] or {}
+    local o = { track = s.track, name = s.name, place = s.place, order = page.plugin.order, labels = type(look.labels) == "table" and look.labels or {},
+      colors = type(look.colors) == "table" and look.colors or {}, banks = ready(look.banks, up) or ready(P.banks[s.name], up) or { { name = "", at = {} } } }
+    local t = { s.track, s.place, s.name }
+    for _, b in ipairs(o.banks) do
+      t[#t + 1] = b.name .. "/" .. (b.short or "")
+      for k = 0, 15 do t[#t + 1] = b.at[k] or "-" end
+    end
+    o.key = table.concat(t, "|")
+    return o
+  end
+  local function memo(page, spec) return page.id .. "|" .. spec.name end
+  local function named(s, page, spec)                      -- {plugin} in a title or a short name
+    return (s:gsub("{plugin}", function() return spec.name ~= "" and trim(ascii(spec.name):sub(1, 14)) or "SLOT " .. page.plugin.slot end))
+  end
+  function P.short(page) return named(type(page.short) == "string" and page.short ~= "" and page.short or M.title(page, mp.sends):gsub("%s*{page}", ""), page, make(page)):upper() end
+
+  local function text(d)                                   -- with its unit, if that is not in it
+    local t = trim(S.lib.paramText(P.h, d.n, "value"))
+    return t ~= "" and d.unit ~= "" and t:sub(-#d.unit) ~= d.unit and t .. " " .. d.unit or t
+  end
+  local function read(d)
+    local v = S.lib.paramValues(P.h, d.n, d.n)
+    if v then d.v = v[d.n] else P.look = tick end          -- another plugin meanwhile
+  end
+  local function names()
+    local t, b = {}, P.spec.banks[P.b]
+    for k = 0, 15 do
+      local n = b.at[k]
+      t[k] = P.h and n and n < P.h.count and trim(S.lib.paramText(P.h, n, "name")) or ""
+    end
+    return t
+  end
+  local function load()                                    -- the parameters of the bank
+    local raw, first, count = names(), nil, 0
+    P.cells, P.sig = {}, table.concat(raw, "|", 0, 15)
+    for k = 0, 15 do
+      if raw[k] ~= "" then
+        local n = P.spec.banks[P.b].at[k]
+        local i = S.lib.paramInfo(P.h, n) or { steps = 0, default = 0 }
+        P.cells[k] = { n = n, name = raw[k], unit = trim(S.lib.paramText(P.h, n, "unit")), steps = i.steps >= 2 and i.steps <= 512 and i.steps or nil, default = i.default, v = 0, turned = -1000 }
+        local w = (raw[k]:gsub("(%l)(%u)", "%1 %2"):match("^(%S+)") or ""):lower()
+        count, first = count + 1, (first == nil or first == w) and w
+      end
+    end
+    local colour, own, paint = qthemeKeys(raw, P.spec.order == "up"), P.spec.labels, P.spec.colors
+    for k, d in pairs(P.cells) do
+      local l = own[tostring(d.n)]
+      d.label = type(l) == "string" and l ~= "" and four(l) or qlabel(count > 1 and first and cutPrefix(d.name, first) or d.name)
+      local hex = tostring(paint[tostring(d.n)] or ""):match("^#(%x%x%x%x%x%x)$")
+      d.colour = hex and tonumber(hex, 16) or colour[k]
+      read(d)
+    end
+  end
+  local function all()                                     -- every encoder is something else now
+    for k = 0, 15 do
+      mp.scan(k)
+      mp.force[k], mp.dirty[k] = true, true
+    end
+    if mp.line then mp.line, mp.linePend = nil, 1 end
+    mp.titlePend = true
+  end
+  local function find(entry)
+    P.look = tick + 25
+    if P.spec.name == "" then                              -- nothing on this slot
+      P.h = nil
+      if entry then load() end
+      return
+    end
+    local key, was, h = S.lib.key(P.spec.track), P.h, nil
+    local row = P.rows[key]
+    if row then h = S.lib.plugin(row, key, P.spec.place) end
+    if h and h.name ~= P.spec.name then h = nil end
+    if not row or not h and not S.lib.track(row) then P.due = P.due or tick end
+    P.h = h
+    if entry or (h and h.id) ~= (was and was.id) or h and h.count ~= was.count then
+      log("plugin page: " .. P.spec.name .. " on " .. P.spec.track .. (h and ", " .. h.count .. " parameters" or " is not there"))
+      load()
+      if not entry then all() end
+    end
+  end
+
+  function P.enter()
+    P.page, P.spec, P.h, P.sheet, P.at = mp.page, make(mp.page), nil, nil, 0
+    P.b = math.min(P.bank[memo(P.page, P.spec)] or 1, #P.spec.banks)
+    if mp.tb.mixer == "off" then mp.tb.mixer = "turning" end    -- nowhere else is the value to be seen
+    find(true)
+  end
+  function P.use(text)                                     -- text of plugins.json, nil = there is none
+    local ok, f = pcall(S.qjson.decode, text or '{"format":"oxie16-plugins","version":1}')
+    if not ok or type(f) ~= "table" or f.format ~= "oxie16-plugins" or f.version ~= 1 then log("plugin slots: file not used") return end
+    local was, slots, n = P.slots, {}, 0
+    for i = 1, 32 do
+      local s = type(f.slots) == "table" and f.slots[tostring(i)]
+      if type(s) == "table" and type(s.track) == "string" and type(s.name) == "string" and s.name ~= "" and type(s.place) == "number" and math.tointeger(s.place)
+        and s.place >= 0 and s.place <= 4 then
+        slots[tostring(i)], n = { track = s.track, name = s.name, place = math.tointeger(s.place) }, n + 1
+      end
+    end
+    P.slots, P.banks = slots, type(f.banks) == "table" and f.banks or {}
+    log("plugin slots: " .. n .. " in use")
+    for i, p in pairs(mp.pages or {}) do
+      local a, b = p.plugin and was[tostring(p.plugin.slot)], p.plugin and slots[tostring(p.plugin.slot)]
+      if (a and a.name) ~= (b and b.name) then mp.namePend[i] = true end
+    end
+    if P.page and mp.page == P.page and not isQ(cur) and make(P.page).key ~= P.spec.key then
+      P.enter()
+      all()
+    end
+  end
+  function P.title()
+    if P.spec.name == "" then return "PLUGIN " .. P.page.plugin.slot .. " IS EMPTY" end
+    if P.sheet then return "CHOOSE A PAGE" end
+    if not P.h and P.known then return ascii(P.spec.name):sub(1, 14) .. " NOT FOUND" end
+    return (named(M.title(P.page, mp.sends), P.page, P.spec):gsub("{page}", function() return ascii(P.spec.banks[P.b].name) end))
+  end
+  function P.scan(k)
+    local c, d, b = mp.st[k], P.cells[k], P.sheet and P.choice[k]
+    if b then
+      c.kind, c.val, c.style = "bank", FULL, 3 | 16
+      local x = P.spec.banks[b]
+      c.label = x and bankLabel(x) or "MORE"
+      c.colour = b == P.b and 0xFFFFFF or x and 0x00FFFF or 0xFFD500
+    elseif d and not P.sheet then
+      c.kind, c.style, c.label, c.colour, c.val = "pl", 3, d.label, d.colour, q(d.v)
+    else c.kind, c.label, c.colour, c.val = "dark", "", 0, 0 end
+    local sig = c.kind .. "|" .. c.label .. "|" .. c.colour
+    if sig == c.sig then return false end
+    c.sig = sig
+    return true
+  end
+
+  local function place(i)                                  -- the encoder of the i-th bank: from the top left, or from the bottom left (order = "up")
+    return P.spec.order == "up" and i - 1 or TOP[i]
+  end
+  local function sheet(n)                                  -- the banks; more than 16 come in sheets of 15 and MORE
+    local count, size = #P.spec.banks, #P.spec.banks > 16 and 15 or 16
+    if (n - 1) * size >= count then n = 1 end
+    P.sheet, P.till, P.choice = n, tick + 500, {}
+    for i = 1, size do
+      local b = (n - 1) * size + i
+      if b <= count then P.choice[place(i)] = b end
+    end
+    if size == 15 then P.choice[place(16)] = 0 end
+    all()
+  end
+  local function line(k, fresh)                            -- the title shows this parameter
+    local d, id = P.cells[k], "p" .. k
+    if id ~= mp.line or fresh or tick - mp.lineAt >= 50 then
+      mp.line, mp.lineK, mp.linePend = id, k, 1
+      mp.lineV = { name = d.name, short_name = trim(d.label), param = "", short_param = "", title = P.title(), value = text(d) }
+    end
+    mp.lineT, P.textAt = tick, tick
+  end
+  local function set(d, v)                                 -- the MPC writes automation only from knobs that are touched: see P.step for letting go
+    local id = P.h.id .. "." .. d.n
+    local f = P.fingers[id]
+    if not f and S.lib.touchParam(P.h, d.n, true) == 1 then
+      f = { h = P.h, n = d.n }
+      P.fingers[id] = f
+    end
+    if f then f.till = tick + FINGER end
+    local r = S.lib.setParam(P.h, d.n, v, f ~= nil)
+    if r ~= 1 then
+      P.look = tick
+      if r ~= P.failed then P.failed = r; log("plugin page: set -> " .. tostring(r)) end
+    end
+    d.v, d.turned = v, tick
+  end
+  function P.turn(k, x)
+    local c, d = mp.st[k], P.cells[k]
+    if not P.h or P.sheet or not d or c.kind ~= "pl" then return end
+    if mp.force[k] or tick < (mp.ign[k] or 0) then mp.drop[k] = true return end
+    if d.steps then                                        -- a switch or a list: one further after three detents at most
+      local by, last = x - (c.base or c.val), d.steps - 1
+      if by * (d.sum or 0) < 0 then d.sum = 0 end
+      c.base, d.sum = x, (d.sum or 0) + by
+      local wide = math.min(FULL / last, 3 * 455)
+      local n = d.sum / wide
+      n = n < 0 and math.ceil(n) or math.floor(n)
+      d.sum, d.turned = d.sum - n * wide, tick
+      if n ~= 0 then set(d, math.max(0, math.min(last, math.floor(d.v * last + 0.5) + n)) / last) end
+      d.again = tick + REST                                -- the ring of the E16 went its own way
+    else set(d, x / FULL) end
+    c.val = q(d.v)
+    c.sentv = c.val
+    line(k)
+  end
+  local function choose(b)
+    P.b, P.bank[memo(P.page, P.spec)], P.sheet = b, b, nil
+    load()
+    all()
+  end
+  function P.go(n, b)                                      -- from a web page: bank b of page n, shown now or when that page opens
+    local p = mp.pages and mp.pages[n]
+    local spec = p and p.plugin and make(p)
+    if not spec or not spec.banks[b] then return end
+    if mp.page == p and P.page == p and not isQ(cur) then if P.b ~= b or P.sheet then choose(b) end
+    else P.bank[memo(p, spec)] = b end
+  end
+  function P.act(k, which)
+    if which == "hold" then
+      if P.sheet then P.sheet = nil; all() elseif #P.spec.banks > 1 then sheet(1) end
+      return
+    end
+    if P.sheet then
+      local b = P.choice[k]
+      if b == 0 then sheet(P.sheet + 1)
+      elseif b then choose(b) end
+      return
+    end
+    local d = P.cells[k]
+    if not P.h or not d then return end
+    read(d)
+    local last = d.steps and d.steps - 1
+    set(d, last and (math.floor(d.v * last + 0.5) + 1) % (last + 1) / last or math.max(0, math.min(1, d.default)))
+    mp.st[k].val, mp.force[k] = q(d.v), true
+    line(k, true)
+  end
+  function P.tick()                                        -- while the page is shown
+    if tick >= P.look then find() end
+    if P.sheet and tick > P.till then P.sheet = nil; all() end
+    if not P.h or P.sheet then return end
+    if tick % 50 == 13 and table.concat(names(), "|", 0, 15) ~= P.sig then load(); all() end      -- some names depend on other parameters
+    for i = 0, 3 do
+      local k = (P.at + i) % 16
+      local c, d = mp.st[k], P.cells[k]
+      if d and tick - d.turned >= REST then
+        read(d)
+        c.val = q(d.v)
+        c.base = c.val
+        if tick - d.turned > 100 then d.sum = 0 end        -- slow detents add up too
+      end
+    end
+    P.at = (P.at + 4) % 16
+    for k, d in pairs(P.cells) do
+      if d.again and tick >= d.again then d.again, mp.st[k].sentv = nil, nil end
+    end
+    local d = mp.line and mp.line:sub(1, 1) == "p" and P.cells[mp.lineK]
+    if d and (tick - P.textAt < 30 and tick % 2 == 0 or tick % 10 == 0) then     -- the MPC sets a value a moment later
+      local t = text(d)
+      if t ~= mp.lineV.value then mp.lineV.value, mp.linePend = t, mp.linePend or 2 end
+    end
+  end
+  function P.step(stop)                                    -- always: knobs that rest are let go, and where are the tracks in the library?
+    for id, f in pairs(P.fingers) do
+      if stop or tick > f.till then P.fingers[id] = nil; S.lib.touchParam(f.h, f.n, false) end
+    end
+    local w = P.walk
+    if stop or not w and not (P.due and tick >= P.due and tick - P.last >= 250) then return end
+    if not w then
+      if not S.lib.open() then P.due, P.known = nil, true return end
+      w = {}
+      P.walk, P.due, P.last = w, nil, tick
+    end
+    if not w.n then
+      if tick % 5 == 0 then w.n, w.at, w.rows = S.lib.scan(), 0, {} end
+      return
+    end
+    for _ = 1, math.min(6, w.n - w.at) do
+      local key = S.lib.track(w.at)
+      if key then w.rows[key] = w.rows[key] == nil and w.at end       -- two of one name: neither
+      w.at = w.at + 1
+    end
+    if w.at >= w.n then
+      P.rows, P.walk, P.look = w.rows, nil, tick
+      if not P.known then P.known = true; if mp.page and mp.page.plugin then mp.titlePend = true end end
+    end
   end
 end
 
@@ -4003,7 +4375,7 @@ do
     end
     if d.map then
       local c = S.mp.st[k]
-      if not c or c.kind ~= "ch" then return '{"k":"dark"}' end
+      if not c or c.kind ~= "ch" and c.kind ~= "pl" and c.kind ~= "bank" then return '{"k":"dark"}' end
       return string.format('{"k":"ch","l":%s,"x":%d,"c":%d,"s":%d,"u":%d%s}', str(c.label), c.val or 0, c.colour or 0, c.style or 0, S.mp.vu[k] or 0, moved)
     end
     if not d.prop then return '{"k":"dark"}' end
@@ -4052,7 +4424,7 @@ do
   S.new = S.newtrack{ lib = S.lib, log = log, popup = popupOpen }      -- an encoder can make a new track from a template
   function W.json()
     local cells, qs = {}, {}
-    local all = table.concat(W.qn, "|", 0, 15)
+    local all = table.concat(W.qn, "|", 0, 15) .. tostring(S.mp.map)
     if all ~= W.all then                                   -- the labels the 16 would get by themselves, as in readQ
       W.all = all
       local pre, n = nil, 0
@@ -4064,7 +4436,7 @@ do
           if pre == nil then pre = w elseif pre ~= w then pre = false end
         end
       end
-      for k = 0, 15 do local s = qnrm(W.qn[k]); W.ql[k] = qlabel(n > 1 and pre and cutPrefix(s, pre) or s) end
+      for k = 0, 15 do local s = qnrm(W.qn[k]); W.ql[k] = qauto(s, n > 1 and pre) end
     end
     for k = 0, 15 do
       cells[k + 1] = cell(k)
@@ -4077,9 +4449,9 @@ do
       local vs = tostring(Q.qtxt[lastTurn] or ""):gsub("^%s+", ""):gsub("%s+$", "")
       t = titlename(qnrm(getv(o and o.TargetName))):gsub("^%s+", ""):gsub("%s+$", "") .. " " .. (vs:match("^Bar:%s*(%d+)$") or vs)
     end
-    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}',
-      tick // 50, tostring(connected), cur,
-      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page),
+    return string.format('{"v":1,"n":%d,"on":%s,"page":%d,"pb":%s,"map":%s,"mode":%d,"ms":%s,"mb":%s,"qs":%s,"qb":%s,"lay":%s,"ps":%s,"rec":%d,"t":%s,"tk":%s,"al":%d,"cells":[%s],"q":[%s]}',
+      tick // 50, tostring(connected), cur, d.map and S.mp.page and S.mp.page.plugin and S.pl.b and tostring(S.pl.b - 1) or "null",
+      tostring(d.map == true), S.mp.qmode or 0, str(S.mp.sig), str(S.mp.bad), str(S.mp.lysig), str(S.mp.lybad), str(S.mp.ly and S.mp.ly.page), str(S.pl.file),
       (S.rec.active and 1 or 0) + (S.stem and S.stem.active and 2 or 0), str(t), tk and tostring(tk) or "null", al,
       table.concat(cells, ","), table.concat(qs, ","))
   end
@@ -4116,7 +4488,8 @@ do
         if isQ(cur) or hyb[k] then
           tw[k] = tw[k] or { due = 0, at = -1000 }
           tw[k].due = math.max(-127, math.min(127, tw[k].due + n * 127 / 36 + f))
-        elseif not pgd(cur).map and pgd(cur).prop or c and c.kind == "ch" and c.style & 16 == 0 then
+        elseif not pgd(cur).map and pgd(cur).prop or c and (c.kind == "ch" or c.kind == "pl") and c.style & 16 == 0 then
+          if c then c.base = c.val end
           local x = math.max(0, math.min(FULL, (c and c.val or last[k] or 0) + n * 455 + f * 56))   -- GAIN and GAIN // FINE of the scene
           S.HandleMIDICC(k, CCHI, x >> 7)
           S.HandleMIDICC(k, CCLO, x & 127)
@@ -4127,6 +4500,7 @@ do
     for _, a in ipairs(acts) do
       if a[1] == "p" then S.HandleMIDICC(15, CCPRESS, a[2])
       elseif a[1] == "h" then S.HandleMIDICC(15, CCLPRESS, a[2])
+      elseif a[1] == "b" then S.pl.go(a[2], a[3])
       elseif a[2] > 0 then cc(0, 30, a[2] - 1) end         -- g: the E16 opens the page and reports it
     end
     seen, W.hot = beat, tick
@@ -4136,7 +4510,7 @@ do
     return x and x >= a and x <= b and x or nil
   end
   -- What the page sends (web/live.js of mpc-live-web-e16): "+t<encoder> <detents>", "+f<encoder> <fine ones>", "!p <encoder>" press, "!h <encoder>" hold,
-  -- "!g <page>"
+  -- "!g <page>", "!b <page>.<bank of its plugin, from 0>", "!r" = plugins.json is new, read it now
   function W.hand()
     if S.learn.k then tw = {} return end                   -- a touch from here would confuse LEARN
     local turns, fine, acts = {}, {}, {}
@@ -4150,6 +4524,10 @@ do
         local w, k = key:match("^([phg]) (%d+)$")
         k = number(k, 0, w == "g" and 16 or 15)
         if k then acts[#acts + 1] = { w, k } end
+        local p, b = key:match("^b (%d+)%.(%d+)$")
+        p, b = number(p, 1, 16), number(b, 0, 63)
+        if p and b then acts[#acts + 1] = { "b", p, b + 1 } end
+        if key == "r" then pcall(S.mp.pollPlugins) end
       end
     end
     if connected and (next(turns) or next(fine) or acts[1]) then hands(turns, fine, acts) end
@@ -5016,6 +5394,8 @@ function S.HandleTimer()
   if not ok and err ~= S.link.err then S.link.err = err; log("Q-Links: " .. tostring(err)) end
   ok, err = pcall(S.learn.step)
   if not ok and err ~= S.learn.err then S.learn.err = err; log("learn error: " .. tostring(err)) end
+  ok, err = pcall(S.pl.step)
+  if not ok and err ~= S.pl.err then S.pl.err = err; log("plugin page: " .. tostring(err)) end
   ok, err = pcall(S.web.tick)
   if not ok and err ~= S.web.err then S.web.err = err; log("web: " .. tostring(err)) end
 end
@@ -5068,6 +5448,7 @@ end
 
 function S.OnUnload(...)
   pcall(S.learn.stop)
+  pcall(S.pl.step, true)
   if S.timer then callm(S.timer, "Stop") end
   bindNative(false)                                  -- never leave a binding behind
   for i = 0, 15 do hybOff(i) end

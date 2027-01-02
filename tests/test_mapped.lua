@@ -90,7 +90,7 @@ local function pair(cfg)
       collect()
     end
   end
-  function w.load(mp) local a, b = S.mp.parse(require_json(mp)); assert(a, b); S.mp.apply(a, b); collect() end
+  function w.load(mp) if mp.slotfile then S.pl.use(require_json(mp.slotfile)) end local a, b = S.mp.parse(require_json(mp)); assert(a, b); S.mp.apply(a, b); collect() end
   function w.page(p) e.showpage(p); collect() end
   function w.turn(k, d) e.turn(FLIP[k + 1], d); collect() end
   function w.push(k, ticks) e.press(16 + FLIP[k + 1]); collect(); w.ticks(ticks or 2); e.release(16 + FLIP[k + 1]); collect() end
@@ -385,7 +385,7 @@ end)
 H.test("the E16 shows the level of a track without the meter insert", function()
   local asked = 0
   local function lib(_, sym)
-    if sym == "live_library_call" then return function(cmd, page, b) if cmd == 0 then return 1, 8, 0, 0, 0 end
+    if sym == "live_library_call" then return function(cmd, page, b) if cmd == 0 then return 1, 9, 0, 0, 0 end
       if cmd == 11 and page < 0 then asked = asked + 1; return asked < 3 and -1 or 1, 0, 0, 0, 0 end
       if cmd == 11 then
         local a, c = 2166136261, 5381
@@ -554,7 +554,7 @@ local function learner(o)
   local ENUM, MODES = { [15] = 0, [4] = 1, [12] = 2, [5] = 3 }, { [0] = 15, 4, 12, 5 }
   local BEH = { none = 0, toggle = 1, trigger = 2, [0] = "none", "toggle", "trigger" }
   local function vst(cmd, a, b, c, e)
-    if cmd == 0 then return 1, 8, 0, 0, 0 end
+    if cmd == 0 then return 1, 9, 0, 0, 0 end
     if cmd == 30 then
       d.asked = (d.asked or 0) + 1
       if d.asked < 4 then return -2, 0, 0, 0, 0 end
@@ -779,6 +779,192 @@ H.test("a new layout for the open page leaves nothing of the old one", function(
   end
   w.m.tracks[2] = nil; w.ticks(200); H.eq(w.cell(14):match("%S"), nil, "a deleted track goes too"); H.eq(w.cell(13):match("%S") ~= nil, true)
   H.eq(w.errors(), nil)
+end)
+
+-- ---------------------------------------------------------------- plugin pages
+-- The library with two tracks: tracks[name][place] = { name, id, p = { { name, value, steps, default, unit } } }, parameters from 0
+local function synth(tracks)
+  local L = { tracks = tracks, order = {}, set = {}, touch = {}, down = {}, due = {} }
+  local function key(name) local a, b = 2166136261, 5381 for i = 1, #name do local c = name:byte(i) a, b = ((a ~ c) * 16777619) & 0xffffffff, (b * 33 + c) & 0xffffffff end return a, b end
+  local function four(s) local a, b, c, d = string.unpack("<i8i8i8i8", s) return a, b, c, d end
+  local function str(s, part) return four((s:sub((part or 0) * 32 + 1, (part or 0) * 32 + 32) .. ("\0"):rep(32)):sub(1, 32)) end
+  local function at(row, packed, a, b)
+    local name = L.order[(row & 0xffff) + 1]
+    if not name or not L.tracks[name] then return nil end
+    local x, y = key(name)
+    if x ~= a or y ~= b then return nil end
+    return L.tracks[name][packed & 0xff], row >> 32
+  end
+  local function float(bits) return (string.unpack("<f", string.pack("<I4", bits & 0xffffffff))) end
+  local function bits(f) return (string.unpack("<I4", string.pack("<f", f))) end
+  function L.call(cmd, a, b, c, d)
+    if cmd == 11 and a < 0 then L.scans = (L.scans or 0) + 1 return #L.order, 0, 0, 0, 0 end
+    if cmd == 11 then
+      local name = L.order[a + 1]
+      if not name or not L.tracks[name] then return 0, 0, 0, 0, 0 end
+      local x, y = key(name) return 0, 0, x, y, 1
+    end
+    if cmd < 33 or cmd > 42 then return 0, 2, 0, 0, 0 end
+    local p, id = at(a, b, c, d)
+    if not p then return -2, 0, 0, 0, 0 end
+    if cmd == 33 then return 1 | #p.p << 8 | p.id << 32, str(p.name) end
+    if id ~= p.id then return -3, 0, 0, 0, 0 end
+    local n = b >> 8 & 0xfff
+    local q = p.p[n + 1]
+    if not q then return -3, 0, 0, 0, 0 end
+    if cmd == 34 then local v = {} for i = 1, 8 do v[i] = p.p[n + i] and p.p[n + i][2] or 0 end return 1, four(string.pack("<ffffffff", table.unpack(v))) end
+    if cmd == 35 then
+      local what = b >> 20 & 15
+      return 1, str(what == 0 and q[1] or what == 2 and (q[5] or "") or what == 1 and (q[3] and "Mode " .. math.floor(q[2] * (q[3] - 1) + 1.5) or string.format("%.1f", q[2] * 100)) or p.name, b >> 24 & 15)
+    end
+    if cmd == 36 then
+      local v = float(b >> 32)
+      if q[3] then v = math.floor(v * (q[3] - 1) + 0.5) / (q[3] - 1) end
+      L.set[#L.set + 1] = { n, v, b >> 20 & 1 == 1 }; L.due[#L.due + 1] = { q, v }
+      return 1, 0, 0, 0, 0
+    end
+    if cmd == 37 then return 1, q[3] or 0, q[3] and 1 or 0, bits(q[4] or 0), 0 end
+    if cmd == 42 then L.down[n] = b >> 20 & 1 == 1 or nil; L.touch[#L.touch + 1] = { n, b >> 20 & 1 == 1 } return 1, 0, 0, 0, 0 end
+    return 0, 0, 0, 0, 0
+  end
+  function L.step() for _, x in ipairs(L.due) do x[1][2] = x[2] end L.due = {} end      -- the MPC does it a moment later
+  return L
+end
+local function plug(banks, more)                            -- the page with slot 2; more = of the page, of the slot, or what the editor changed
+  local slot, page, look = { track = "Bass", place = 0, name = "Mini D" }, { slot = 2 }, {}
+  for k, v in pairs(more or {}) do if k == "order" or k == "slot" then page[k] = v elseif k == "labels" or k == "colors" or k == "own" then look[k == "own" and "banks" or k] = v else slot[k] = v end end
+  local m = map({ plugins = { ["Mini D"] = look }, pages = { { id = "pl", e16page = 3, title = "MINI {page}", short = "MINI", slots = {}, plugin = page }, map().pages[2] } })
+  m.slotfile = { format = "oxie16-plugins", version = 1, slots = { ["2"] = slot }, banks = { ["Mini D"] = banks or { { name = "Main", params = "0 1 2 - 3" }, { name = "Env 1", short = "ENV1", params = "- - - - - - - - - - - - 4 5 6 7" } } } }
+  return m
+end
+local function miniD() return { name = "Mini D", id = 7, p = { { "Cutoff", 0.5, nil, 0.25, "%" }, { "Resonance", 0.1, nil, 0 }, { "Osc Mode", 0, 3 }, { "Glide", 0, 2 }, { "Attack", 0.2, nil, 0.1 }, { "Decay", 0.3 }, { "Sustain", 0.4 }, { "Release", 0.5 } } } end
+local function player(mp, cfg)
+  local L = synth({ Bass = { [0] = miniD() }, Lead = { [1] = { name = "Reverb", id = 9, p = { { "Mix", 0.5 } } } } })
+  L.order = { "Lead", "Bass" }
+  cfg = cfg or {}; cfg.lib = MM.lib({ call = L.call })
+  local w = pair(cfg); w.load(mp or plug())
+  function w.run(n) for _ = 1, n do w.ticks(1); L.step() end end
+  w.run(40); w.dropped = 0; w.page(3); w.run(80)
+  return w, L
+end
+local function s(x) return (x:gsub("%s+$", "")) end
+
+H.test("Q-Links of the mixer have the short names of the mapping", function()
+  local ql, pic = {}, nil
+  for i = 0, 15 do ql[i] = MM.qlink({ name = "", text = "", pos = 10 }) end
+  local function names(t) for i = 0, 15 do ql[i].TargetName.value = t[i + 1] and "Bass (" .. t[i + 1] .. ")" or "" end end
+  names({ "Volume", "Pan", "Mute", "Solo", "Send 1", "Send 2", "Send 3", "Send 4", "Send Level" })
+  local w = pair({ qlinks = ql, lib = MM.page(function(t) pic = J.decode(t) end) }); w.load(map()); w.page(16); w.ticks(330)
+  local function all(n) local t = {} for k = 0, n do t[#t + 1] = (w.cell(k):gsub("%s+$", "")) end return table.concat(t, " ") end
+  H.eq(all(8), "Vol Pan Mute Solo Snd1 Snd2 Snd3 Snd4 Send", "a send keeps its number"); H.eq(pic.q[5][3], "Snd1", "the editor too")
+  w.load(map({ params = { send = "Effect", volume = "Lev", mute = "" } })); w.ticks(120); H.eq(all(7), "Lev Pan Mute Solo Eff1 Eff2 Eff3 Eff4", "the ones of the mapping"); H.eq(pic.q[5][3], "Eff1")
+  names({ "Send 1", "Send 2", "Send 3", "Send 4" }); w.load(map()); w.ticks(120); H.eq(all(3), "Snd1 Snd2 Snd3 Snd4", "only sends: not just their numbers"); H.eq(pic.q[1][3], "Snd1")
+  names({ "Env Attack", "Env Decay" }); w.ticks(120); H.eq(all(1), "Atk Dec", "the word all begin with still goes"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: names, values and turns of the plugin", function()
+  local w, L = player()
+  H.eq(w.title(), "MINI Main", "title"); H.eq(s(w.cell(0)), "Cut", "its own short name"); H.eq(s(w.cell(2)), "~Mod"); H.eq(s(w.cell(4)), "Gli"); H.eq(w.cell(3), "", "nothing there"); H.eq(#w.e.lit(FLIP[4]), 0, "dark")
+  H.eq(#w.e.lit(FLIP[1]), 8, "the ring has the value")
+  w.mark(); for _ = 1, 10 do w.turn(0, 1); w.run(1) end w.run(8)
+  H.almost(L.tracks.Bass[0].p[1][2], (8192 + 4550) / 16383, "turned", 1e-3); H.eq(w.title(), "Cutoff 77.8 %", "the plugin's own text")
+  for _, x in ipairs(w.titles) do H.eq(x.s:match("^Cutoff [%d.]+ %%$") ~= nil or x.s == "MINI Main", true, "title: " .. x.s) end
+  only(w, function(k) return k == 0 and { "Cut" } or {} end)
+  H.eq(L.set[1][3], true, "as touched"); H.eq(L.down[0], true, "the finger is on it"); w.run(70); H.eq(L.down[0], nil, "and off again"); H.eq(#L.touch, 2)
+  w.run(60); H.eq(w.title(), "MINI Main", "the title comes back")
+  w.push(0); w.run(10); H.almost(L.tracks.Bass[0].p[1][2], 0.25, "press: the default"); H.eq(w.title(), "Cutoff 25.0 %"); H.eq(#w.e.lit(FLIP[1]), 4)
+  L.tracks.Bass[0].p[1][2] = 1; w.run(30); H.eq(#w.e.lit(FLIP[1]), 16, "moved on the MPC"); w.turn(0, -1); w.run(4); H.almost(L.tracks.Bass[0].p[1][2], 1 - 455 / 16383, "a turn starts there", 1e-3)
+  w.page(9); w.run(30); H.eq(w.title(), "PAN 1-16"); w.page(3); w.run(60); H.eq(w.title(), "MINI Main"); H.eq(w.dropped, 0); w.run(900); H.eq(w.e.pageNames[3], "MINI", "in the page picker"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: switches and lists go one further at a time", function()
+  local w, L = player()
+  local mode, glide = L.tracks.Bass[0].p[3], L.tracks.Bass[0].p[4]
+  for _ = 1, 3 do w.turn(2, 1); w.run(1) end w.run(8); H.almost(mode[2], 0.5, "three detents: the next one"); H.eq(w.title(), "Osc Mode Mode 2")
+  w.run(40); H.eq(#w.e.lit(FLIP[3]) >= 8, true, "its ring is right after a moment")
+  for _ = 1, 3 do w.turn(2, 1); w.run(30) end H.almost(mode[2], 1, "slow detents too"); for _ = 1, 9 do w.turn(2, 1); w.run(1) end w.run(30); H.almost(mode[2], 1, "the end")
+  for _ = 1, 3 do w.turn(2, -1); w.run(1) end w.run(30); H.almost(mode[2], 0.5, "back at once")
+  w.push(4); w.run(4); H.eq(glide[2], 1, "press: on"); w.push(4); w.run(4); H.eq(glide[2], 0, "off"); w.push(2); w.run(4); w.push(2); w.run(4); H.eq(mode[2], 0, "a list begins again"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: hold shows the banks, a press takes one", function()
+  local w, L = player()
+  w.push(5, 30); w.run(30); H.eq(w.title(), "CHOOSE A PAGE"); H.eq(s(w.cell(12)), "Main", "from the top left"); H.eq(s(w.cell(13)), "ENV1"); H.eq(w.cell(0), "", "the rest is dark")
+  w.turn(12, 3); w.run(5); H.eq(#L.set, 0, "nothing to turn here"); w.push(0); w.run(5); H.eq(w.title(), "CHOOSE A PAGE", "nothing there")
+  w.push(13); w.run(40); H.eq(w.title(), "MINI Env 1"); H.eq(s(w.cell(12)), "Atk"); H.eq(w.cell(0), ""); w.turn(12, 1); w.run(3); H.eq(L.set[1][1], 4, "the parameter of this bank")
+  w.page(9); w.run(30); w.page(3); w.run(40); H.eq(w.title(), "MINI Env 1", "it stays the one of this page")
+  w.push(0, 30); w.run(10); w.push(0, 30); w.run(40); H.eq(w.title(), "MINI Env 1", "hold once more: back"); w.push(0, 30); w.run(560); H.eq(w.title(), "MINI Env 1", "or after a while")
+  local many = {} for i = 1, 20 do many[i] = { name = "Page " .. i, params = tostring(i % 8) } end
+  w, L = player(plug(many)); w.push(0, 30); w.run(40); H.eq(s(w.cell(2)), "Pa15", "more than 16: " .. w.cell(2)); H.eq(w.cell(3), "MORE"); w.push(3); w.run(40); H.eq(s(w.cell(12)), "Pa16"); H.eq(w.cell(1), ""); w.push(3); w.run(40); H.eq(s(w.cell(12)), "Pag1", "round"); w.push(3); w.run(40); w.push(13); w.run(40); H.eq(w.title(), "MINI Page 17"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: order from the bottom left, and a web page that follows", function()
+  local many = {} for i = 1, 20 do many[i] = { name = "Page " .. i, params = tostring(i % 8) } end
+  local w = player(plug(nil, { order = "up" })); H.eq(s(w.cell(12)), "Cut", "its rows are turned around"); H.eq(s(w.cell(8)), "Gli"); H.eq(w.cell(0), "")
+  w = player(plug(many, { order = "up" })); w.push(0, 30); w.run(40)
+  H.eq(s(w.cell(0)), "Pag1", "the first bottom left"); H.eq(s(w.cell(14)), "Pa15"); H.eq(w.cell(15), "MORE", "top right"); w.push(15); w.run(40); H.eq(s(w.cell(0)), "Pa16"); w.push(1); w.run(40); H.eq(w.title(), "MINI Page 17"); H.eq(w.errors(), nil)
+  local function colours(order, params) local v = player(plug({ { name = "Main", params = params } }, { order = order })) local t = {} for k = 0, 15 do t[v.S.mp.st[k].label or ""] = v.S.mp.st[k].colour end return t end
+  local own = player(plug(nil, { colors = { ["0"] = "#12AB34", ["1"] = "red", ["2"] = 5 } })).S.mp.st      -- a color of its own, and what is none
+  H.eq(own[0].colour, 0x12AB34, "its own colour"); H.eq(own[1].colour ~= 0 and own[2].colour ~= 0, true, "else the automatic one")
+  H.eq(player(plug(nil, { colors = "x", labels = 5, own = { { name = 1 } } })).title(), "MINI Main", "what is none is left out")
+  local a, b = colours("down", "4 5 - - - - - - - - - - 0 1 - -"), colours("up", "4 5 - - - - - - - - - - 0 1 - -")      -- the same page both ways
+  H.eq(a["Cut "], 0x0080FF, "the first is light blue"); for l, c in pairs(a) do H.eq(b[l], c, "turned around: the same colour for " .. l) end
+  local _, pages = w.S.mp.parse(require_json(plug(nil, { order = "left" }))); H.eq(pages[3], nil, "an order nobody knows")
+  local pic, lines = nil, nil
+  local L = synth({ Bass = { [0] = miniD() } }); L.order = { "Bass" }
+  w = pair({ lib = MM.page(function(t) pic = J.decode(t) end, function() local t = lines lines = nil return t end, { call = L.call }) }); w.load(plug()); w.page(9)
+  local function run(n) for _ = 1, n do w.ticks(1); L.step() end end
+  run(300); H.eq(pic.page, 9); H.eq(pic.pb, J.null, "no plugin there")
+  lines = "!b 3.1\n!g 3\n"; run(60); H.eq(pic.page, 3, "sent to the page"); H.eq(pic.pb, 1, "and its bank"); H.eq(w.title(), "MINI Env 1")
+  lines = "!b 3.0\n"; run(40); H.eq(pic.pb, 0); H.eq(w.title(), "MINI Main", "at once when it is open"); H.eq(s(w.cell(0)), "Cut")
+  w.push(5, 30); run(30); w.push(13); run(40); H.eq(pic.pb, 1, "chosen on the E16")
+  for _, bad in ipairs({ "!b 3.9", "!b 9.0", "!b 17.0", "!b 3.64", "!b 3", "!b x.1" }) do lines = bad .. "\n"; run(10) end H.eq(pic.pb, 1); H.eq(pic.page, 3); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: the plugin goes and comes, another one, a bad file", function()
+  local w, L = player(plug(nil, { labels = { ["1"] = "RESO" } })); H.eq(w.cell(1), "RESO", "a label of its own")
+  local was = L.tracks.Bass; L.tracks.Bass = nil; L.order[2] = nil; w.run(60); H.eq(w.title(), "Mini D NOT FOUND"); H.eq(w.cell(0), ""); w.turn(0, 1); w.push(0); w.run(5); H.eq(#L.set, 0)
+  L.order = { "New", "Lead", "Bass" }; L.tracks.Bass, L.tracks.New = was, {}; w.run(400); H.eq(w.title(), "MINI Main", "back, in another row"); H.eq(s(w.cell(0)), "Cut")
+  was[0] = { name = "OPx-4", id = 8, p = { { "Other", 0 } } }; w.run(60); H.eq(w.title(), "Mini D NOT FOUND", "another plugin is not touched"); w.turn(0, 1); w.run(5); H.eq(#L.set, 0); was[0] = miniD(); was[0].id = 11; w.run(60); H.eq(w.title(), "MINI Main")
+  was[0].p[1][1] = "Brightness"; w.run(60); H.eq(s(w.cell(0)), "Brig", "a name that changed"); H.eq(w.errors(), nil, "no errors")
+  for _, bad in ipairs({ { place = 5 }, { track = 1 }, { place = "x" }, { name = "" } }) do w = player(plug(nil, bad)); H.eq(w.title(), "PLUGIN 2 IS EMPTY"); H.eq(w.errors(), nil) end
+  for _, bad in ipairs({ { slot = 0 }, { slot = 33 }, { slot = "x" }, { slot = 1.5 } }) do
+    local _, pages = w.S.mp.parse(require_json(plug(nil, bad))); H.eq(pages[3], nil); H.eq(pages[9] ~= nil, true, "the other pages stay")
+  end
+  w = pair(); w.load(plug()); w.page(3); w.ticks(200); H.eq(w.title(), "Mini D NOT FOUND", "without the library"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: the slots, another plugin while the page is open", function()
+  local w, L = player(plug(nil, { own = { { name = "Mine", params = "5" } }, labels = { ["5"] = "DCY" } })); H.eq(w.title(), "MINI Mine", "the pages of the editor win"); H.eq(w.cell(0), "DCY ")
+  local m = plug(); m.pages[1].title, m.pages[1].short = "{plugin} {page}", "{plugin}"; local f = m.slotfile
+  w, L = player(m); H.eq(w.title(), "Mini D Main"); w.run(900); H.eq(w.e.pageNames[3], "MINI D", "its name in the page picker")
+  w.push(0, 30); w.run(10); w.push(13); w.run(40); H.eq(w.title(), "Mini D Env 1")
+  w.turn(12, 1); w.run(2); H.eq(L.down[4], true)
+  f.slots["2"] = { track = "Lead", place = 1, name = "Reverb" }; f.banks.Reverb = { { name = "Room", params = "0" } }; w.S.pl.use(require_json(f)); w.run(40)
+  H.eq(w.title(), "Reverb Room", "at once"); H.eq(s(w.cell(0)), "Mix"); H.eq(w.cell(12), ""); w.run(60); H.eq(L.down[4], nil, "the knob of the other one is let go"); H.eq(w.e.pageNames[3], "REVERB")
+  L.set = {}; w.turn(0, 1); w.run(4); H.almost(L.tracks.Lead[1].p[1][2], 0.5 + 455 / 16383, "it turns the new one", 1e-3)
+  local spec = w.S.pl.spec; f.slots["9"] = f.slots["2"]; w.S.pl.use(require_json(f)); w.run(10); H.eq(w.S.pl.spec == spec, true, "another slot: nothing changes here")
+  f.slots["2"] = nil; w.S.pl.use(require_json(f)); w.run(40); H.eq(w.title(), "PLUGIN 2 IS EMPTY"); H.eq(w.cell(0), ""); w.push(0, 30); w.run(5); w.push(0); w.turn(0, 1); w.run(5); H.eq(w.title(), "PLUGIN 2 IS EMPTY")
+  w.S.pl.use("{"); w.S.pl.use('{"format":"x"}'); f.slots["2"] = { track = "Bass", place = 0, name = "Mini D" }; w.S.pl.use(require_json(f)); w.run(60); H.eq(w.title(), "Mini D Env 1", "the page it had last")
+  w.page(9); w.run(30); f.slots["2"] = { track = "Lead", place = 1, name = "Reverb" }; w.S.pl.use(require_json(f)); w.run(20); H.eq(w.title(), "PAN 1-16"); w.page(3); w.run(40); H.eq(w.title(), "Reverb Room")
+  w.S.pl.use(nil); w.run(20); H.eq(w.title(), "PLUGIN 2 IS EMPTY", "no file"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: a web page says that the slots are new", function()
+  local pic, lines, file = nil, nil, nil
+  local L = synth({ Bass = { [0] = miniD() }, Lead = { [1] = { name = "Reverb", id = 9, p = { { "Mix", 0.5 } } } } }); L.order = { "Lead", "Bass" }
+  local o = { call = L.call }; local lib = MM.page(function(t) pic = J.decode(t) end, function() local t = lines lines = nil return t end, o)
+  local old = o.read; o.read = function(path) if path:find("OXIE16/plugins.json", 1, true) then return file end return old(path) end
+  local m = plug(); m.pages[1].title = "{plugin} {page}"; local f = m.slotfile; file = require_json(f)
+  local w = pair({ lib = lib }); w.load(m); w.page(3); local function run(n) for _ = 1, n do w.ticks(1); L.step() end end
+  run(300); H.eq(w.title(), "Mini D Main"); while w.S.pl.file == nil or w.t % 100 ~= 60 do run(1) end
+  local was = pic.ps; f.slots["2"] = { track = "Lead", place = 1, name = "Reverb" }; f.banks.Reverb = { { name = "Room", params = "0" } }; file = require_json(f); lines = "!r\n"
+  run(12); H.eq(w.title(), "Reverb Room", "within a quarter of a second"); H.eq(pic.ps ~= was, true, "the web page knows"); H.eq(w.errors(), nil, "no errors")
+end)
+H.test("plugin page: a lossy wire, and turned in the live view", function()
+  local w, L = player(nil, { delay = 2 })
+  w.loss = 0.05; for i = 1, 40 do w.turn(0, i % 8 < 4 and 1 or -1); w.turn(1, 1); w.run(2) end w.push(0, 30); w.run(60); w.loss = 0; w.run(300)
+  if w.title() == "CHOOSE A PAGE" then w.push(12); w.run(100) end
+  w.run(300); H.eq(w.title(), "MINI Main"); H.eq(s(w.cell(0)), "Cut"); H.almost(#w.e.lit(FLIP[2]), math.floor(L.tracks.Bass[0].p[2][2] * 16 + 0.5), "ring", 1); H.eq(w.errors(), nil, "no errors")
+  local pic, lines = nil, nil
+  L = synth({ Bass = { [0] = miniD() } }); L.order = { "Bass" }
+  w = pair({ lib = MM.page(function(t) pic = J.decode(t) end, function() local t = lines lines = nil return t end, { call = L.call }) }); w.load(plug()); w.page(3)
+  local function run(n) for _ = 1, n do w.ticks(1); L.step() end end
+  run(300); H.eq(pic.t, "MINI Main"); H.eq(pic.cells[1].k, "ch"); H.eq(s(pic.cells[1].l), "Cut"); H.eq(pic.cells[4].k, "dark")
+  lines = "1\n+t0 4\n+t2 3\n"; run(10); H.almost(L.tracks.Bass[0].p[1][2], (8192 + 4 * 455) / 16383, "turned in the browser", 1e-3); H.almost(L.tracks.Bass[0].p[3][2], 0.5, "a list too"); H.eq(w.errors(), nil, "no errors")
 end)
 
 H.test("escaped letters, without the library utf8", function()
