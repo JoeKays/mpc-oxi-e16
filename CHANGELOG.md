@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.4.0
+
+*(Released 02.01.2027)*
+
+> **Updating:** run `OXIE16Setup` from the zip as before. `e16mixer.lua` on the E16 is the same as in v2.2.0.
+
+- **New action `Select track`** for press and hold: the MPC goes to the track, submix, return or output of this encoder. Choose it in the editor, version 0.3.0 or newer.
+- **Clear a Q-Link on the E16:** hold its encoder for 4 seconds without moving a control, and what was on it is gone. Keep holding and move a control to give it a new
+  one. Works wherever quick learn works: Project 1, Project 2 and Track.
+- Brings Live Web E16 0.3.0.
+
 ## v2.3.0
 
 *(Released 02.01.2027)*

@@ -1,6 +1,6 @@
 ADDIN_ID=oxi-e16
 ADDIN_NAME="OXI E16 for MPC"
-ADDIN_VERSION=2.3.0
+ADDIN_VERSION=2.4.0
 ADDIN_SO=oxi-e16.so
 ADDIN_FILES="OXIE16.lua OXIE16.ini e16mixer.lua default.json remove.sh LICENSE"
 ADDIN_REMOVE=remove.sh

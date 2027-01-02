@@ -22,7 +22,7 @@ PARTS = {  # part: repository, version, its commit, zip of the release, sha256 o
                      "ade407029e75d4c46d7e43ebd9465f32be54a1f857cc86adf3b722d2bc7aaf2a"),
     "live-web-server": ("mpc-live-web-server", "0.3.0", "dce4f20b2faf9472ade153f15cd7943b3d14b30f", "Live-Web-Server",
                         "ef21a2f264618dd424fa258cd924602b18275f52cba0c8be3f51d604499851b4"),
-    "e16layout": ("mpc-live-web-e16", "0.2.0", "551ae37d66840c7f7f69a2648ce81e805368648c", "Live-Web-E16", "6e321eb08f4a69277784adc867adda3a0bce42e3a2cfcd65fc8606a6be17a1e7"),
+    "e16layout": ("mpc-live-web-e16", "0.3.0", "4478dab5aa7171123468a47e131c07114ca874d2", "Live-Web-E16", "782efd56cf08edfe04a271887a658b977f86731d3b8b3a7572a78c758661f189"),
     "track-recorder": ("mpc-live-track-recorder", "0.3.1", "2c8f684f512b5a30c539ee614a58c39d69669bb3", "Live-Track-Recorder", "abc83cf6f6ae11383b292808e1aca1122e6e3d3a91025d543e06fd5f0a509774"),
     "output-recorder": ("mpc-live-output-recorder", "0.4.2", "fde48ea4afcd7bf3bc0e6964e3cbf89e12a81e59", "Live-Output-Recorder", "fa377aa32d971858c1be8cb9eb2e3093102c359fe0aade8fec226e5d2c0545dd"),
 }

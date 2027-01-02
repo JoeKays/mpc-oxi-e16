@@ -1586,6 +1586,7 @@ local function resolveB(force)
   if not force and tick - bLast < 250 then return end
   bLast, bTries = tick, bTries + 1
   SUBS, RETS, MASTS = {}, {}, {}
+  S.masterAt = {}                  -- where each of them is in masterTracks, for "Select track"
   local n = nil
   pcall(function() n = mpc.tracks.masterTracks.GetCount() end)
   if type(n) ~= "number" or n <= 0 then
@@ -1605,6 +1606,7 @@ local function resolveB(force)
       if seen then break end          -- the array ended: nothing lives past the first hole
     else
       seen = true
+      S.masterAt[mt] = i
       local ty = nil
       pcall(function() ty = mt.GetType and mt.GetType() or mt.Type end)
       if type(ty) == "table" then ty = getv(ty) end
@@ -3225,7 +3227,7 @@ do
   local ALIGN = { left = 0, center = 1, right = 2 }
   local MAXN = { track = 128, submix = 8, ["return"] = 4, output = 16, qlink = 16 }
   local ACTIONS = { none = true, toggleMute = true, toggleSolo = true, toggleMinMax = true, setValue = true,
-    cycleSend = true, gotoPage = true, recStems = true, recMaster = true, newTrack = true }
+    cycleSend = true, gotoPage = true, recStems = true, recMaster = true, newTrack = true, selectTrack = true }
   local PATH, QPATH = "/nvme/MPC Documents/Devices/OXIE16/mapping.json", "/nvme/MPC Documents/Devices/OXIE16/qlinks.json"
   local PPATH = "/nvme/MPC Documents/Devices/OXIE16/plugins.json"
   local CCSTYLE, CCRESET, CCPAGES, CCSTREAM, CCGOTO = 16, 17, 20, 24, 30
@@ -3607,6 +3609,40 @@ do
     mp.touch(k, name:lower(), on and "on" or "off", true)
     rescan()
   end
+  -- Select track: the MPC wants the name. A name that is there twice, or a firmware that wants the number, needs the other ways;
+  -- the number it tells can be 160 ms late, so look first
+  local function current()
+    local ok, i = pcall(function() return mpc.tracks.currentTrack.Index.value end)
+    return ok and type(i) == "number" and math.floor(i) or nil
+  end
+  local function selectTrack(k)
+    local s = mp.cells[k].source
+    mp.sel = nil
+    if s.type == "track" then
+      local raw = getv(prop(k, "Name"))
+      if not raw then return end
+      pcall(function() mpc.tracks.SetCurrentTrack(raw) end)
+      mp.sel = { id = s.index - 1, at = tick + 12 }
+    else
+      local i = (S.masterAt or {})[slot(k)]
+      if not i then return end
+      pcall(function() mpc.masterClipMatrix.SelectTrack(i) end)
+    end
+    mp.touch(k, "track", "selected", true)
+  end
+  local function selected()
+    local j = mp.sel
+    if not j or tick < j.at then return end
+    local now = current()
+    if now == nil or now == j.id then mp.sel = nil
+    elseif not j.again then
+      j.again, j.at = true, tick + 12
+      pcall(function() mpc.tracks.SetCurrentTrack(j.id) end)
+    else
+      mp.sel = nil
+      pcall(function() mpc.clipMatrix.SelectTrack(j.id) end)
+    end
+  end
   function mp.act(k, which)                                -- which = "press" | "hold"
     local r, c = mp.cells[k], mp.st[k]
     if mp.page.plugin then S.pl.act(k, which) return end
@@ -3627,6 +3663,7 @@ do
     local r = mp.cells[k]
     if a.action == "toggleMute" then toggle(k, "Mute")
     elseif a.action == "toggleSolo" then toggle(k, "Solo")
+    elseif a.action == "selectTrack" then selectTrack(k)
     elseif a.action == "toggleMinMax" then set(k, value(k) > 0 and 0 or 1)
     elseif a.action == "setValue" then set(k, a.value)
     elseif a.action == "cycleSend" then
@@ -3649,6 +3686,7 @@ do
   -- ---------- 20 ms
   function mp.tick()
     if mp.page.plugin then S.pl.tick() end
+    selected()
     if tick % 25 == 0 then
       if mp.lastMode() then mp.seeMode() end
       if mp.hybMode() then updateHyb() end
@@ -4179,10 +4217,14 @@ end
 -- assignment. So Add is on while learning, and the old assignment goes only after a new one has arrived. LEARN's
 -- boxes are put back afterwards. The E16 repeats CC 95 five times a second while the encoder is down: when it falls
 -- silent, LEARN goes off by itself.
+-- Held for 4 seconds without a control moved, the Q-Link is cleared: LEARN off, its assignments removed like an old one after
+-- learning (a touch with Add off does nothing once LEARN has seen the first touch), then LEARN on again, so a control
+-- found late is still learned.
 do
   local L = {}                                             -- L.k = the encoder that is learning, nil = none
   S.learn = L
   local MODES = { [4] = true, [5] = true, [12] = true }
+  local CLEAR = 175                                        -- ticks; the first CC 95 comes after half a second
   local function target(k)                                 -- -> the MPC Q-Link (0..15) behind encoder k and its mode
     local mode = isQ(cur) and QMODE[cur] or S.mp.hybMode()
     mode = mode and S.mp.seeMode() or mode                 -- the encoders show what the MPC is in, also when it was switched there
@@ -4240,6 +4282,7 @@ do
     local i, mode = target(k)
     if not i or not S.link.run("qlink learn select " .. i + 1) then return end
     L.k, L.i, L.mode, L.page, L.again, L.removed, L.due = k, i, mode, cur, nil, nil, nil
+    L.since, L.tried = tick, nil
     go("select")
   end
   function L.turned(k) if k == L.k and not L.told then L.fin = "turned" end end   -- push and turn = fine: LEARN goes off again
@@ -4301,6 +4344,12 @@ do
         if L.got ~= st.sig then L.got, L.due = st.sig, tick + 5 end
       end
       if age > 3000 then L.fin = L.fin or "time is up" end
+      if not L.fin and not L.got and not L.tried and tick - L.since >= CLEAR and tick - L.seen <= 20 and not popupOpen()
+        and st and st.q == L.i and st.mode == L.mode and st.n > 0 and st.sig == L.base then
+        L.tried, L.on = true, false
+        S.link.run("qlink learn off")
+        return go("off")
+      end
       if not L.fin then return end
       if L.fin == "released" and not L.got then            -- a last look, then the other order: control first, Q-Link second
         L.last = L.last or tick
@@ -4314,6 +4363,30 @@ do
       L.last = nil
       S.link.run("qlink learn off")
       go("tidy")
+    elseif L.state == "off" or L.state == "wipe" then      -- "off": whoever lets go now keeps the assignment
+      if L.fin and (L.state == "off" or L.fin ~= "released") then return close(L.fin .. ", nothing learned") end
+      local here = st and st.q == L.i and st.mode == L.mode and st.learn == false
+      if here and st.n > 0 and not popupOpen() and (L.state == "off" and tick - L.seen <= 20 or L.state == "wipe" and st.sig ~= L.left) then
+        local last
+        for n = 1, #st.all do if st.all[n] then last = n end end
+        L.left = st.sig
+        S.link.run(string.format("qlink learn remove %d %d", L.i + 1, last))
+        return go("wipe")
+      end
+      local empty = here and st.n == 0
+      if not empty and age <= 60 then return end
+      log(string.format("learn: encoder %d, Q-Link %d: %s", L.k + 1, L.i + 1, empty and "cleared" or "could not be cleared"))
+      if not here then return close("the MPC is somewhere else") end
+      L.base, L.known = st.sig, {}
+      for _, x in ipairs(st.all) do if x then L.known[x] = true end end
+      if empty then L.due = tick + 5; tell(L.k + 17) end
+      go("gap")
+    elseif L.state == "gap" then                           -- a second without "MOVE A CONTROL" shows that it is done
+      if L.fin then return close(L.fin) end
+      if age < 50 then return end
+      S.link.run("qlink learn on")
+      L.on = true
+      go("arm")
     elseif L.state == "tidy" then                          -- one Q-Link, one parameter: the newest stays
       if not st or st.learn ~= false then
         if age > 60 then close(L.fin .. ", LEARN did not confirm it is off") end

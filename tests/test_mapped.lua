@@ -527,7 +527,8 @@ local function learner(o)
       d.touches = (d.touches or 0) + 1
       if not d.learn then return end
       d.sel = i
-      if not d.add then d.slots[i] = { EMPTY }; names() end
+      if not d.add and not d.touched then d.slots[i] = { EMPTY }; names() end
+      d.touched = true
       if o.order == "control" and d.moved then assign(i, d.moved); d.moved = nil end
     end
   end
@@ -539,7 +540,7 @@ local function learner(o)
   local function run(c)
     local a, b = c:match("^qlink learn (%S+) ?(.*)$")
     if c:match("^qlink mode ") then d.mode = tonumber(c:match("%d+"))
-    elseif a == "on" or a == "off" then d.learn = a == "on"; d.sel, d.moved = nil, nil
+    elseif a == "on" or a == "off" then d.learn = a == "on"; d.sel, d.moved, d.touched = nil, nil, nil
     elseif a == "add" then d.add = b == "on"
     elseif a == "range" then d.range = b == "on"
     elseif a == "behaviour" then d.beh = b
@@ -600,6 +601,58 @@ for _, order in ipairs({ "touch", "control" }) do
     d.clean("two")
   end)
 end
+
+H.test("a hold of 4 seconds clears the Q-Link, and LEARN goes on", function()
+  for _, add in ipairs({ false, true }) do
+    local d, w = learner()
+    d.add = add
+    local function clean(what) H.eq(d.learn, false, what .. ": LEARN off"); H.eq(d.add, add, what .. ": Add as before"); H.eq(d.range, true); H.eq(w.errors(), nil, "no errors") end
+    w.page(11); d.run(120)
+    d.down(2); d.run(170); H.eq(d.is(2), "Param C", "3.4 seconds: still there"); d.up(2); d.run(160); H.eq(d.is(2), "Param C", "let go in time"); clean("in time")
+    d.down(2); d.run(250); H.eq(d.is(2), "", "cleared"); H.ne(label(w, 2), "C", "its name is gone"); H.ne(w.title(), "LEARN: MOVE A CONTROL", "the E16 shows that something happened")
+    d.run(70); H.eq(w.title(), "LEARN: MOVE A CONTROL", "and goes on"); d.up(2); d.run(200); H.eq(d.is(2), "", "stays cleared"); clean("cleared")
+    for i = 0, 15 do if i ~= 2 and i < 12 then H.eq(d.is(i), "Param " .. string.char(65 + i), "the others stay") end end
+    d.down(3); d.run(450); d.move("Late", 9); d.run(10); d.up(3); d.run(200); H.eq(d.is(3), "Late", "a control found late"); H.eq(label(w, 3), "Late"); clean("late")
+    d.down(4); d.run(60); d.move("Cutoff", 7); d.run(500); H.eq(d.is(4), "Param E,Cutoff", "learned: holding on clears nothing"); d.up(4); d.run(200); H.eq(d.is(4), "Cutoff"); clean("learned")
+    local n = d.touches; d.down(13); d.run(450); H.eq(d.touches, n + 1, "an empty one: nothing to clear"); d.up(13); d.run(200); clean("empty")
+    for t = 176, 230, 3 do d.down(5); d.run(t); d.up(5); d.run(200); clean("let go after " .. t); if d.is(5) == "" then d.slots[5] = { { track = "T", name = "Param F", id = 105 } }; d.assignNames(); d.run(30) end end
+    d.slots[7] = { { track = "A", name = "One", id = 1 }, { track = "B", name = "Two", id = 2 }, { track = "C", name = "Three", id = 3 } }; d.assignNames()
+    d.down(7); d.run(420); H.eq(d.is(7), "", "three assignments: all of them"); d.up(7); d.run(200); clean("three")
+    d.down(6); d.run(218); w.page(9); d.run(160); clean("page changed"); d.up(6); d.run(30)
+  end
+  local d, w = learner()                                   -- the E16 goes silent while an encoder is down
+  w.page(11); d.run(120); d.down(2); d.run(165)
+  local up = w.up; w.up = setmetatable({}, { __newindex = function() end }); d.run(200); H.eq(d.is(2), "Param C", "no answer, nothing cleared"); d.clean("silent"); w.up = up
+end)
+
+H.test("select track: by name, by number, the other way, and the mixer channels", function()
+  local SEL = { action = "selectTrack" }
+  local w = pair({ ntracks = 12 })
+  local cur, how, tr, mpc = { value = 0 }, {}, w.m.tracks, w.m.env.mpc
+  local byName, byNumber = true, true
+  mpc.tracks.currentTrack = { Index = cur }
+  mpc.tracks.SetCurrentTrack = function(x)
+    how[#how + 1] = x
+    if type(x) == "number" then if byNumber then cur.value = x end
+    elseif byName then for i = 0, 11 do if tr[i].Name.value == x then cur.value = i return end end end
+  end
+  mpc.clipMatrix = { SelectTrack = function(i) how[#how + 1] = "clip " .. i; cur.value = i end }
+  mpc.masterClipMatrix = { SelectTrack = function(i) how[#how + 1] = "mix " .. i end }
+  w.load(map({ pages = { { id = "a", e16page = 13, title = "SEL", slots = join(row(0, "track", 1, "volume", { press = SEL }, 8),
+    { slot(8, "submix", 3, "volume", { press = SEL }), slot(9, "return", 2, "pan", { press = SEL }), slot(10, "output", 1, "volume", { press = SEL }), slot(11, "track", 14, "volume", { press = SEL }) },
+    { slot(12, "track", 9, "volume", { hold = SEL }) }) } } }))
+  w.ticks(400)
+  local function press(k, n) how = {}; w.push(k, n); w.ticks(60); return table.concat(how, ",") end
+  H.eq(press(4), "Track 5", "once, by its name"); H.eq(cur.value, 4)
+  w.push(5); w.ticks(8); H.eq(w.title(), "Track 6 selected", "the title says so"); w.ticks(60)
+  H.eq(press(12, 30), "Track 9", "by hold"); H.eq(cur.value, 8)
+  byName = false; H.eq(press(2), "Track 3,2", "a firmware that wants the number"); H.eq(cur.value, 2)
+  byNumber = false; H.eq(press(1), "Track 2,1,clip 1", "the third way"); H.eq(cur.value, 1); byName, byNumber = true, true
+  tr[6].Name.value = "Track 4"; H.eq(press(6), "Track 4,6", "the same name twice"); H.eq(cur.value, 6)
+  H.eq(press(8), "mix 2", "a submix"); H.eq(press(9), "mix 9", "a return"); H.eq(press(10), "mix 12", "an output")
+  H.eq(press(11), "", "no such track"); mpc.engineMode.CurrentPopup.value = "Some Window"; H.eq(press(4), "", "not while a window is open")
+  H.eq(w.errors(), nil, "no errors")
+end)
 
 H.test("quick learn stays out of the way", function()
   local d, w = learner()

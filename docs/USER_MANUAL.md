@@ -69,6 +69,12 @@ you see on the MPC's Q-Link screen is what you get, in the same order.
   first. On a page of your mapping it learns in the mode the MPC is in. If
   holding does nothing, `journalctl -u acvs | grep "OXIE16.*learn"` tells
   why.
+- **Hold for 4 seconds (the same Q-Links)** - clears the Q-Link: if no control was
+  moved until then, what was on it is removed and its name disappears. LEARN stays on,
+  so you can still move a control and let go to give it a new one. Let go earlier
+  and nothing changes.
+- **Select a track** - with `Select track` as press or hold in your mapping, the MPC
+  goes to the track, submix, return or output of that encoder.
 - **Your own pages** - the editor at `http://<address of the MPC>:8616` changes what
   every encoder does, see [the guide of the editor](https://github.com/JoeKays/mpc-live-web-e16/blob/main/docs/EDITOR.md).
 - **Plugin pages** - a page of your mapping can show one of 32 plugins, instruments or
